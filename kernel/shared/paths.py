@@ -4,7 +4,7 @@
 让买家去 `_internal` 找权重、删配置是不合理的，所以统一改成 exe 旁边。
 
 **权重永远外置，绝不打进可执行文件**（§6.1、§12.3）：一是体积（BiRefNet 单个
-224MB），二是换权重不用重打包，三是门店机器可以只拷 `models\` 补档。
+224MB），二是换权重不用重打包，三是门店机器可以只拷 models 目录补档。
 
 缺权重**不抛异常**，一律回结构化状态：idphoto 的 `app.py --selftest` 曾因为清单里
 的权重缺文件而伪造出「N 项异常」的工单，把「没装权重」上报成「产品有 bug」。
@@ -12,6 +12,7 @@
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -55,6 +56,25 @@ def register_weights_dir(dir_: str | Path, module: str | None = None) -> Path:
     if (p, module) not in _EXTRA_DIRS:
         _EXTRA_DIRS.append((p, module))
     return p
+
+
+def _register_from_env() -> list[str]:
+    """环境变量 `ANTTOOLBOX_WEIGHT_DIRS`（os.pathsep 分隔）挂历史权重目录。
+
+    M-1 迁移期证件照权重还在 idphoto/models 里没搬过来，内核要么复制一份（浪费
+    224MB 且会漂移），要么让查找链能看见它。用环境变量而不是把机器绝对路径写进代码，
+    是因为打包态绝不能带上这行 —— 门店机器上没有 ../idphoto。
+    """
+    raw = os.environ.get("ANTTOOLBOX_WEIGHT_DIRS", "")
+    added: list[str] = []
+    for chunk in raw.split(os.pathsep):
+        chunk = chunk.strip()
+        if chunk and Path(chunk).is_dir():
+            added.append(str(register_weights_dir(chunk)))
+    return added
+
+
+_REGISTERED_FROM_ENV = _register_from_env()
 
 
 def weight_candidates(name: str, module: str | None = None) -> list[Path]:
@@ -110,41 +130,19 @@ def missing_weights(module: str | None = None) -> list[dict]:
 
 # ---------- 可写位置 ----------
 
-def _fallback_dir() -> Path:
-    if IS_FROZEN:
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parents[1]
-
-
-def writable_dir(dir_: Path | None = None) -> Path:
-    """exe 所在目录可能被塞进 Program Files 或只读盘，写不进去就退回临时目录。
-
-    不然「启动失败.log」和「自检结果.txt」这两个唯一的沟通渠道会静默消失 ——
-    店主看不到报错，只能猜。宁可日志写到 %TEMP%，也不能不写。
-    """
-    target = dir_ or APP_DIR
-    for cand in (target, _writable_fallback()):
-        try:
-            cand.mkdir(parents=True, exist_ok=True)
-            probe = cand / ".write_test"
-            probe.write_text("ok", "utf-8")
-            probe.unlink()
-            return cand
-        except OSError:
-            continue
-    # 连临时目录都写不了（极端沙箱），至少把位置报出来，别静默吞掉。
-    return Path.cwd() if _can_write(Path.cwd()) else Path(_writable_fallback())
+NOTE_ERRORS: dict[str, str] = {}
 
 
 def _writable_fallback() -> Path:
-    # Windows 打包态给 TEMP，mac/linux 上没有 TEMP 时退回 /tmp 与平台默认临时目录。
-    tmp = os.environ.get("TEMP") or os.environ.get("TMP") or None
-    base = Path(tmp) if tmp else Path(os.path.expanduser(f"~/{'.toolbox'}")) / "logs"
-    return base if base.is_absolute() else Path.cwd() / base
+    # Windows 打包态优先 %TEMP%（exe 被塞进 Program Files 时那里不可写，TEMP 一定可写）；
+    # mac/linux 用平台临时目录，不去 ~/.xxx 里凭空开一个目录吓店主。
+    tmp = os.environ.get("TEMP") or os.environ.get("TMP")
+    return Path(tmp) if tmp and Path(tmp).is_absolute() else Path(tempfile.gettempdir())
 
 
 def _can_write(dir_: Path) -> bool:
     try:
+        dir_.mkdir(parents=True, exist_ok=True)
         probe = dir_ / ".write_test"
         probe.write_text("ok", "utf-8")
         probe.unlink()
@@ -153,11 +151,36 @@ def _can_write(dir_: Path) -> bool:
         return False
 
 
-def write_note(name: str, text: str, dir_: Path | None = None) -> Path:
-    """把一条必须让人看见的信息落到可写位置（见 writable_dir 的教训）。"""
-    dst = writable_dir(dir_) / name
-    dst.write_text(text, "utf-8")
-    return dst
+def writable_dir(dir_: Path | None = None) -> Path:
+    """exe 所在目录可能被塞进 Program Files 或只读盘，写不进去就退回临时目录。
+
+    不然「启动失败.log」和「自检结果.txt」这两个唯一的沟通渠道会静默消失 ——
+    店主看不到报错，只能猜。宁可日志写到 %TEMP%，也不能不写。
+    """
+    target = Path(dir_ or APP_DIR)
+    for cand in (target, _writable_fallback()):
+        if _can_write(cand):
+            return cand
+    raise OSError(f"没有可写位置：试过 {target} 与 {_writable_fallback()}")
+
+
+def write_note(name: str, text: str, dir_: Path | None = None):
+    """把一条必须让人看见的信息落到可写位置（见 writable_dir 的教训）。
+
+    写不出去时返回 None 并把原因留在 `note_error()` 里 —— 报错渠道自己掉进沟里，
+    不该让调用方以为成功了（静默丢失就是这条要防的事）。
+    """
+    try:
+        dst = writable_dir(dir_) / name
+        dst.write_text(text, "utf-8")
+        return dst
+    except (OSError, UnicodeEncodeError) as ex:
+        NOTE_ERRORS[name] = f"{type(ex).__name__}: {ex}"
+        return None
+
+
+def note_error(name: str) -> str | None:
+    return NOTE_ERRORS.get(name)
 
 
 # ---------- rembg（只为 birefnet-general-lite 这一个 session） ----------

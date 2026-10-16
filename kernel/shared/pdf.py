@@ -1,0 +1,287 @@
+"""多页合成与 PDF 输出（§F7：按原始长宽比贴白底、安全边距、300dpi、命名规则）。
+
+**不引第三方 PDF 库**：内核环境里一个 PDF 库都没有（pypdfium2 / PyMuPDF / img2pdf 均未装），
+而「把每页 JPEG 贴到定尺寸页面上」本身只需要一个能把交叉引用表写对的壳。
+xref 偏移写错的 PDF 会被打印驱动直接拒收，所以这里只写最小结构，测试里逐条回读校验偏移。
+**读** PDF（§F1「会话里混着 PDF 文件」）需要渲染引擎，那是 imageio 的可选依赖，缺席时如实报缺。
+"""
+
+from dataclasses import dataclass
+from datetime import date as _date
+from io import BytesIO
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from kernel.shared import imageio
+
+MM_PER_IN = 25.4
+PT_PER_MM = 72.0 / MM_PER_IN               # 1mm = 2.8346pt：PDF 页面尺寸以 pt 计
+PAGE_MM = dict(imageio.PAGE_MM)            # a4 / letter，与 imageio 共用同一张表
+DEFAULT_DPI = imageio.TARGET_DPI           # 300dpi（§F7）
+DEFAULT_MARGIN_MM = 3.0
+MARGIN_MIN_MM, MARGIN_MAX_MM = 0.0, 10.0   # §F7：可调 0–10mm
+NUP_CHOICES = (1, 2)
+
+
+def page_px(page: str = "a4", dpi: int = DEFAULT_DPI, *, landscape: bool = False) -> tuple[int, int]:
+    """页面的像素尺寸；A4@300dpi 竖版 = 2480×3508。"""
+    if page not in PAGE_MM:
+        raise ValueError(f"未知纸张：{page}（可选 {sorted(PAGE_MM)}）")
+    w_mm, h_mm = PAGE_MM[page]
+    w = int(round(w_mm / MM_PER_IN * dpi))
+    h = int(round(h_mm / MM_PER_IN * dpi))
+    return (h, w) if landscape else (w, h)
+
+
+def page_pt(page: str = "a4", *, landscape: bool = False) -> tuple[float, float]:
+    w_mm, h_mm = PAGE_MM[page]
+    w, h = round(w_mm * PT_PER_MM, 2), round(h_mm * PT_PER_MM, 2)
+    return (h, w) if landscape else (w, h)
+
+
+def check_margin(margin_mm: float) -> float:
+    """安全边距限定 0–10mm（§F7）。越界就报错：静默钳值会让人以为边距生效了。"""
+    m = float(margin_mm)
+    if not (MARGIN_MIN_MM <= m <= MARGIN_MAX_MM):
+        raise ValueError(f"安全边距要在 {MARGIN_MIN_MM}–{MARGIN_MAX_MM}mm 之间，收到 {margin_mm}")
+    return m
+
+
+def margin_px(margin_mm: float, dpi: int = DEFAULT_DPI) -> int:
+    return int(round(check_margin(margin_mm) / MM_PER_IN * dpi))
+
+
+@dataclass
+class Placement:
+    """一页内容落在画布上的矩形 —— 「有没有裁到内容」这条验收判据就靠它（§8 裁切安全）。"""
+
+    rect: tuple[int, int, int, int]        # x, y, w, h（画布坐标）
+    canvas: tuple[int, int]                # 画布 w, h
+    margin: int
+    source: tuple[int, int]                # 原始 w, h
+    landscape: bool = False
+    scaled: bool = False                   # 是否被缩小过（永远只缩不放）
+
+    def inside(self) -> bool:
+        x, y, w, h = self.rect
+        cw, ch = self.canvas
+        return (x >= self.margin and y >= self.margin
+                and x + w <= cw - self.margin and y + h <= ch - self.margin)
+
+    def as_dict(self) -> dict:
+        return {"rect": list(self.rect), "canvas": list(self.canvas), "margin": self.margin,
+                "source": list(self.source), "landscape": self.landscape,
+                "scaled": self.scaled, "inside": self.inside()}
+
+
+def _as_rgb(arr) -> np.ndarray:
+    a = np.asarray(arr)
+    if a.dtype != np.uint8:
+        a = a.astype(np.uint8)
+    if a.ndim == 2:
+        a = np.repeat(a[:, :, None], 3, axis=2)
+    if a.ndim != 3 or a.shape[2] not in (3, 4):
+        raise ValueError(f"只接受 HxWx3 / HxW / HxWx4，收到 shape={a.shape}")
+    return a[:, :, :3] if a.shape[2] == 4 else a
+
+
+def compose_page(rgb, *, page: str = "a4", dpi: int = DEFAULT_DPI,
+                 margin_mm: float = DEFAULT_MARGIN_MM,
+                 orientation: str = "keep") -> tuple[np.ndarray, Placement]:
+    """把一页内容按**原始长宽比**贴到白底页面：不拉伸填满、只缩不放、四周留安全边距。
+
+    这里**一律不旋转、不放大**。方向纠正（§F5）与分辨率提升都是 engine 的事，
+    底座擅自转方向会让「预览所见即所打」变成「预览和被打的东西不是同一张」。
+
+    `orientation`：
+      keep（默认）   用纸张本身的方向（A4/Letter 都是竖版）；
+      auto          纸张方向跟随内容长轴（横版扫描件不必店员手工选）；
+      portrait / landscape  强制按该方向排版。
+    """
+    m = check_margin(margin_mm)
+    arr = _as_rgb(rgb)
+    src_h, src_w = arr.shape[:2]
+    if min(src_h, src_w) < 1:
+        raise ValueError("空白图：没有可放置的内容")
+
+    long_content = src_w >= src_h
+    if orientation == "landscape":
+        landscape = True
+    elif orientation == "portrait":
+        landscape = False
+    elif orientation == "auto":
+        landscape = long_content
+    elif orientation == "keep":
+        w0, h0 = page_px(page, dpi)
+        landscape = w0 > h0
+    else:
+        raise ValueError(f"orientation 只能是 keep/auto/portrait/landscape，收到 {orientation}")
+
+    pw, ph = page_px(page, dpi, landscape=landscape)
+    mp = margin_px(m, dpi)
+    if mp * 2 >= min(pw, ph):
+        raise ValueError(f"边距 {m}mm 在 {page}@{dpi}dpi 下把版面吃光了，请减小边距或换纸")
+
+    fitted, (fx, fy, fw, fh) = imageio.fit_within(arr, pw - 2 * mp, ph - 2 * mp)
+    canvas = np.full((ph, pw, 3), 255, dtype=np.uint8)
+    x, y = mp + fx, mp + fy
+    canvas[y:y + fh, x:x + fw] = fitted[fy:fy + fh, fx:fx + fw]
+    return canvas, Placement((x, y, fw, fh), (pw, ph), mp, (src_w, src_h), landscape,
+                             scaled=(fw < src_w or fh < src_h))
+
+
+def compose_sheet(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_DPI,
+                  margin_mm: float = DEFAULT_MARGIN_MM, gap_mm: float = 0.0,
+                  orientation: str = "keep") -> list[tuple[np.ndarray, list[Placement]]]:
+    """拼版 1合1 / 2合1，返回每张**物理页**的画布与其上各逻辑页的矩形。
+
+    2合1 由内核自己排，**不用 CUPS 的 `number-up`**：各家驱动的缩法不一样，
+    而 §F12 要求「预览与实际输出走同一渲染管线」—— 只有内核排出来的这一份
+    能同时当预览和打印输入。每张逻辑页仍各自守安全边距。
+    """
+    if nup not in NUP_CHOICES:
+        raise ValueError(f"拼版只支持 {NUP_CHOICES}，收到 {nup}")
+    m = check_margin(margin_mm)
+    imgs = list(pages)
+    if not imgs:
+        raise ValueError("没有任何页可合成")
+    if nup == 1:
+        return [(c, [pl]) for c, pl in
+                (compose_page(im, page=page, dpi=dpi, margin_mm=m, orientation=orientation)
+                 for im in imgs)]
+
+    landscape = orientation == "landscape"
+    pw, ph = page_px(page, dpi, landscape=landscape)
+    mp, gap = margin_px(m, dpi), int(round(gap_mm / MM_PER_IN * dpi))
+    slot_h = (ph - 2 * mp - gap) // 2
+    sheets = []
+    it = iter(imgs)
+    while True:
+        pair = [next(it, None), next(it, None) if nup == 2 else None]
+        if pair[0] is None:
+            break
+        sheet = np.full((ph, pw, 3), 255, dtype=np.uint8)
+        places = []
+        for slot, img in enumerate(pair):
+            if img is None:
+                continue
+            top = mp + slot * (slot_h + gap)
+            arr = _as_rgb(img)
+            fitted, (fx, fy, fw, fh) = imageio.fit_within(arr, pw - 2 * mp, slot_h)
+            x, y = mp + fx, top + fy
+            sheet[y:y + fh, x:x + fw] = fitted[fy:fy + fh, fx:fx + fw]
+            places.append(Placement((x, y, fw, fh), (pw, ph), mp,
+                                    (arr.shape[1], arr.shape[0]), landscape,
+                                    scaled=(fw < arr.shape[1] or fh < arr.shape[0])))
+        sheets.append((sheet, places))
+    return sheets
+
+
+# ---------- PDF ----------
+
+def _page_image(item, *, dpi: int, quality: int) -> tuple[bytes, int, int, str]:
+    """页 → 已编码的 JPEG 字节。已是图片文件就**原样嵌入**（不重压缩、不二次缩放）。"""
+    if isinstance(item, (str, Path)):
+        p = Path(item)
+        with Image.open(p) as im:
+            cs = "DeviceGray" if im.mode == "L" else "DeviceRGB"
+            w, h = im.size
+            if p.suffix.lower() in (".jpg", ".jpeg") and cs == "DeviceRGB":
+                return p.read_bytes(), w, h, cs
+            buf = BytesIO()
+            im.convert("L" if cs == "DeviceGray" else "RGB").save(
+                buf, "JPEG", quality=quality, dpi=(dpi, dpi))
+            return buf.getvalue(), w, h, cs
+    arr = np.asarray(item)
+    gray = arr.ndim == 2
+    a = arr if gray else _as_rgb(arr)
+    buf = BytesIO()
+    Image.fromarray(a).save(buf, "JPEG", quality=quality, dpi=(dpi, dpi))
+    return buf.getvalue(), a.shape[1], a.shape[0], ("DeviceGray" if gray else "DeviceRGB")
+
+
+def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
+           quality: int = imageio.JPEG_QUALITY, title: str | None = None) -> Path:
+    """把若干页（ndarray 或 JPEG/PNG 路径）合成一个 PDF。
+
+    版面与边距在 `compose_page`/`compose_sheet` 里已经算完，这里**不再做任何缩放**：
+    每页图像恰好铺满页面（像素尺寸与页面像素尺寸一致）。打印机再缩放一次
+    就是 §F12 禁止的「二次缩放糊字」。
+    """
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    items = [_page_image(p, dpi=dpi, quality=quality) for p in pages]
+    if not items:
+        raise ValueError("没有页可写 PDF")
+
+    wpt, hpt = page_pt(page, landscape=items[0][1] > items[0][2])
+    n = len(items)
+    first_page, first_content, first_img = 3, 3 + n, 3 + 2 * n
+    kids = " ".join(f"{first_page + i} 0 R" for i in range(n)).encode()
+
+    objs: list[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, n),
+    ]
+    for i in range(n):
+        objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] "
+                    b"/Resources << /XObject << /Im%d %d 0 R >> /ProcSet [/PDF /ImageC] >> "
+                    b"/Contents %d 0 R >>" % (wpt, hpt, i, first_img + i, first_content + i))
+    for i in range(n):
+        # /Contents 必须指向**流对象**（带 /Length 的字典 + stream/endstream）。
+        # 裸写 `q ... Q` 会被解析器当成畸形对象，页面结构合法但内容整个不显示 ——
+        # macOS Quartz 实测过：能打开、缩略图尺寸对，却是一片纯白。
+        body = b"q %.6f 0 0 %.6f 0 0 cm /Im%d Do Q" % (wpt, hpt, i)
+        objs.append(b"<< /Length %d >>\nstream\n" % len(body) + body + b"\nendstream")
+    for i, (raw, w, h, cs) in enumerate(items):
+        objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
+                    b"/ColorSpace /%s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\n"
+                    b"stream\n" % (w, h, cs.encode(), len(raw)) + raw + b"\nendstream")
+
+    buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(buf))
+        buf += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    info_id = 0
+    if title:
+        safe = str(title).encode("utf-8", "replace").replace(b"(", b"\\(").replace(b")", b"\\)")
+        info_id = len(objs) + 1
+        offsets.append(len(buf))
+        buf += (b"%d 0 obj\n<< /Title (%s) /Producer (AntToolbox kernel) >>\nendobj\n"
+                % (info_id, safe))
+    xref_at = len(buf)
+    size = len(offsets) + 1
+    buf += b"xref\n0 %d\n" % size + b"0000000000 65535 f \n"
+    for off in offsets:
+        buf += b"%010d 00000 n \n" % off
+    buf += b"trailer\n<< /Size %d /Root 1 0 R" % size
+    if info_id:
+        buf += b" /Info %d 0 R" % info_id
+    buf += b" >>\nstartxref\n%d\n%%%%EOF\n" % xref_at
+
+    out.write_bytes(bytes(buf))
+    return out
+
+
+def export(pages, out, *, page: str = "a4", dpi: int = DEFAULT_DPI,
+           margin_mm: float = DEFAULT_MARGIN_MM, nup: int = 1,
+           orientation: str = "keep", title: str | None = None) -> dict:
+    """一条命令走完「归一 → 多页 → PDF」，返回每页的放置矩形（供质检与记录）。"""
+    sheets = compose_sheet(pages, nup=nup, page=page, dpi=dpi, margin_mm=margin_mm,
+                           orientation=orientation)
+    path = to_pdf([c for c, _ in sheets], out, dpi=dpi, page=page, title=title)
+    return {"pdf": str(path), "sheets": len(sheets),
+            "placements": [[p.as_dict() for p in pls] for _, pls in sheets],
+            "cropped": [p.as_dict() for _, pls in sheets for p in pls if not p.inside()]}
+
+
+def out_name(customer: str, when=None, index: int | str = 1, ext: str = "pdf") -> str:
+    """`<客户标识>_<日期>_<页序>`（§F7）。日期 YYYYMMDD、页序补零，便于二次排序。"""
+    d = when or _date.today()
+    ds = d.strftime("%Y%m%d") if hasattr(d, "strftime") else str(d)
+    cust = "".join(c for c in str(customer).strip().replace(" ", "_") if c not in '\\/:*?"<>|')
+    idx = index if isinstance(index, str) else f"{int(index):02d}"
+    return f"{cust or '客户'}_{ds}_{idx}.{str(ext).lstrip('.')}"
