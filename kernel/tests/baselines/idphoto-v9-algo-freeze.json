@@ -1,0 +1,528 @@
+{
+  "meta": {
+    "purpose": "证件照算法层回归基线（M-1 第 1 步）。迁移后逐位对齐，不等即回归。",
+    "source_repo": "/Users/joyfor/Documents/chajian/idphoto",
+    "source_commit": "71bd49f68f23e198125cce3be231ab7b0c717f5e",
+    "source_tag": "v9-algo-freeze",
+    "recorded_at": "2026-10-16T18:54:30+00:00",
+    "models": [
+      "modnet"
+    ],
+    "weights": {
+      "modnet": "/Users/joyfor/Documents/chajian/idphoto/models/modnet.onnx"
+    },
+    "weight_sha256": {
+      "modnet": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9"
+    },
+    "env": {
+      "python": "3.12.11",
+      "numpy": "2.5.4",
+      "pillow": "12.3.0",
+      "onnxruntime": "1.31.0",
+      "providers": "CPUExecutionProvider（代码里写死，见 matting._ort）",
+      "machine": "Darwin 27.2.0 arm64"
+    },
+    "coverage": {
+      "inputs": 6,
+      "unique_inputs": 4,
+      "blur_negative_cases": 0
+    },
+    "note": "alpha 量化到 uint8 后再哈希；输出统一 PNG 编码后哈希。同机同权重应当逐位相同；跨平台/跨版本只比数值指标，别比哈希。",
+    "weakness": "这份基线只够证明「迁移前后逐位一致」，证明不了算法本身好坏：6 个文件去重后只有 4 个不同输入（张三/李四/王五是同一张图的三个副本），且模糊预检负样本 0 张（全是正样本，抓不出真糊的照片）。判定算法强弱要用 PROJECT-BRIEF §8 要求的 50 张真实样本，别拿这份基线当验收。"
+  },
+  "samples": [
+    {
+      "file": "复杂背景.png",
+      "sha256_in": "0ecbae513c8a4ea94b3e3c4308da956af8d438f4cfe5048c7ff9eb09bbe4bb06",
+      "size": [
+        690,
+        1035
+      ],
+      "face": {
+        "n": 1,
+        "box": [
+          308.18,
+          194.185,
+          431.401,
+          357.368
+        ],
+        "score": 0.999683,
+        "lm": [
+          [
+            332.251,
+            252.035
+          ],
+          [
+            383.236,
+            262.685
+          ],
+          [
+            341.134,
+            284.759
+          ],
+          [
+            324.666,
+            313.237
+          ],
+          [
+            361.655,
+            322.056
+          ]
+        ],
+        "roll": 11.7984,
+        "top_ratio": 0.18762,
+        "width_ratio": 0.17858,
+        "eye_y_ratio": 0.24866
+      },
+      "blur": {
+        "passes": true,
+        "issues": [],
+        "values": {
+          "long_side": 1035,
+          "sharp": 387.15,
+          "noise": 1.0
+        },
+        "region": "eye",
+        "lm_used": true
+      },
+      "matting": {
+        "modnet": {
+          "sha256_alpha": "befd60bf8d518bafa8ceadaaa9a193eb071a8e1f11ad2a62eb3bc92a6033ecbe",
+          "alpha_shape": [
+            1035,
+            690
+          ],
+          "coverage": 0.422029,
+          "alpha_mean": 0.420576,
+          "secs": 0.554
+        }
+      },
+      "swap_bg": {
+        "modnet": {
+          "sha256_out": "6e98b2417f505154d614fcee5935bab936957c78f121ea814f692641952c07fe",
+          "out_size": [
+            690,
+            1035
+          ],
+          "old_bg": [
+            64,
+            63,
+            35
+          ],
+          "person_h": 880,
+          "bbox": [
+            79,
+            154,
+            689,
+            1034
+          ]
+        }
+      }
+    },
+    {
+      "file": "张三.jpg",
+      "sha256_in": "02df1788aeca49cda57e4f9594cfd9a12f948dec6ccb81999b62d84ac330b1cf",
+      "size": [
+        1051,
+        1500
+      ],
+      "face": {
+        "n": 1,
+        "box": [
+          267.956,
+          196.099,
+          770.873,
+          893.32
+        ],
+        "score": 0.999989,
+        "lm": [
+          [
+            418.605,
+            489.577
+          ],
+          [
+            642.613,
+            489.816
+          ],
+          [
+            536.422,
+            616.663
+          ],
+          [
+            440.234,
+            727.456
+          ],
+          [
+            615.523,
+            728.458
+          ]
+        ],
+        "roll": 0.0612,
+        "top_ratio": 0.13073,
+        "width_ratio": 0.47851,
+        "eye_y_ratio": 0.32646
+      },
+      "blur": {
+        "passes": true,
+        "issues": [],
+        "values": {
+          "long_side": 1500,
+          "sharp": 243.3,
+          "noise": 0.0
+        },
+        "region": "eye",
+        "lm_used": true
+      },
+      "matting": {
+        "modnet": {
+          "sha256_alpha": "6372d7eb7ee38f8c49f73634a228fea0320b556dd57d936d325c2193d5762f0d",
+          "alpha_shape": [
+            1500,
+            1051
+          ],
+          "coverage": 0.644277,
+          "alpha_mean": 0.641495,
+          "secs": 0.448
+        }
+      },
+      "swap_bg": {
+        "modnet": {
+          "sha256_out": "d3c8342fa9fd598967b2340a9720b652dd95e7d318fb20f1a26b00e9b253ce3c",
+          "out_size": [
+            1051,
+            1500
+          ],
+          "old_bg": [
+            198,
+            36,
+            31
+          ],
+          "person_h": 1402,
+          "bbox": [
+            0,
+            97,
+            1050,
+            1499
+          ]
+        }
+      }
+    },
+    {
+      "file": "李四.jpg",
+      "sha256_in": "02df1788aeca49cda57e4f9594cfd9a12f948dec6ccb81999b62d84ac330b1cf",
+      "size": [
+        1051,
+        1500
+      ],
+      "face": {
+        "n": 1,
+        "box": [
+          267.956,
+          196.099,
+          770.873,
+          893.32
+        ],
+        "score": 0.999989,
+        "lm": [
+          [
+            418.605,
+            489.577
+          ],
+          [
+            642.613,
+            489.816
+          ],
+          [
+            536.422,
+            616.663
+          ],
+          [
+            440.234,
+            727.456
+          ],
+          [
+            615.523,
+            728.458
+          ]
+        ],
+        "roll": 0.0612,
+        "top_ratio": 0.13073,
+        "width_ratio": 0.47851,
+        "eye_y_ratio": 0.32646
+      },
+      "blur": {
+        "passes": true,
+        "issues": [],
+        "values": {
+          "long_side": 1500,
+          "sharp": 243.3,
+          "noise": 0.0
+        },
+        "region": "eye",
+        "lm_used": true
+      },
+      "matting": {
+        "modnet": {
+          "sha256_alpha": "6372d7eb7ee38f8c49f73634a228fea0320b556dd57d936d325c2193d5762f0d",
+          "alpha_shape": [
+            1500,
+            1051
+          ],
+          "coverage": 0.644277,
+          "alpha_mean": 0.641495,
+          "secs": 0.482
+        }
+      },
+      "swap_bg": {
+        "modnet": {
+          "sha256_out": "d3c8342fa9fd598967b2340a9720b652dd95e7d318fb20f1a26b00e9b253ce3c",
+          "out_size": [
+            1051,
+            1500
+          ],
+          "old_bg": [
+            198,
+            36,
+            31
+          ],
+          "person_h": 1402,
+          "bbox": [
+            0,
+            97,
+            1050,
+            1499
+          ]
+        }
+      }
+    },
+    {
+      "file": "王五.jpg",
+      "sha256_in": "02df1788aeca49cda57e4f9594cfd9a12f948dec6ccb81999b62d84ac330b1cf",
+      "size": [
+        1051,
+        1500
+      ],
+      "face": {
+        "n": 1,
+        "box": [
+          267.956,
+          196.099,
+          770.873,
+          893.32
+        ],
+        "score": 0.999989,
+        "lm": [
+          [
+            418.605,
+            489.577
+          ],
+          [
+            642.613,
+            489.816
+          ],
+          [
+            536.422,
+            616.663
+          ],
+          [
+            440.234,
+            727.456
+          ],
+          [
+            615.523,
+            728.458
+          ]
+        ],
+        "roll": 0.0612,
+        "top_ratio": 0.13073,
+        "width_ratio": 0.47851,
+        "eye_y_ratio": 0.32646
+      },
+      "blur": {
+        "passes": true,
+        "issues": [],
+        "values": {
+          "long_side": 1500,
+          "sharp": 243.3,
+          "noise": 0.0
+        },
+        "region": "eye",
+        "lm_used": true
+      },
+      "matting": {
+        "modnet": {
+          "sha256_alpha": "6372d7eb7ee38f8c49f73634a228fea0320b556dd57d936d325c2193d5762f0d",
+          "alpha_shape": [
+            1500,
+            1051
+          ],
+          "coverage": 0.644277,
+          "alpha_mean": 0.641495,
+          "secs": 0.402
+        }
+      },
+      "swap_bg": {
+        "modnet": {
+          "sha256_out": "d3c8342fa9fd598967b2340a9720b652dd95e7d318fb20f1a26b00e9b253ce3c",
+          "out_size": [
+            1051,
+            1500
+          ],
+          "old_bg": [
+            198,
+            36,
+            31
+          ],
+          "person_h": 1402,
+          "bbox": [
+            0,
+            97,
+            1050,
+            1499
+          ]
+        }
+      }
+    },
+    {
+      "file": "飞丝-正面.jpg",
+      "sha256_in": "9dbadef473562b4a2ab6e2da16e58bc38f89bfce1df4a072758ed9d43bcd4edb",
+      "size": [
+        960,
+        1438
+      ],
+      "face": {
+        "n": 1,
+        "box": [
+          260.971,
+          268.402,
+          712.801,
+          882.792
+        ],
+        "score": 0.999324,
+        "lm": [
+          [
+            349.558,
+            496.612
+          ],
+          [
+            549.169,
+            485.915
+          ],
+          [
+            428.331,
+            638.83
+          ],
+          [
+            390.888,
+            733.144
+          ],
+          [
+            543.982,
+            725.037
+          ]
+        ],
+        "roll": -3.0675,
+        "top_ratio": 0.18665,
+        "width_ratio": 0.47066,
+        "eye_y_ratio": 0.34163
+      },
+      "blur": {
+        "passes": true,
+        "issues": [],
+        "values": {
+          "long_side": 1438,
+          "sharp": 617.17,
+          "noise": 4.0
+        },
+        "region": "face",
+        "lm_used": true
+      },
+      "matting": {
+        "modnet": {
+          "sha256_alpha": "bc7fa0708f40893800731dc73cda7d88e4483d6dea62baa7fbbed4405d98461b",
+          "alpha_shape": [
+            1438,
+            960
+          ],
+          "coverage": 0.750869,
+          "alpha_mean": 0.746373,
+          "secs": 0.54
+        }
+      },
+      "swap_bg": {
+        "modnet": {
+          "sha256_out": "847820ea7332e1dff64d8ad42340faeb947d6f41ba2d4dba8eae346ecc593304",
+          "out_size": [
+            960,
+            1438
+          ],
+          "old_bg": [
+            230,
+            234,
+            233
+          ],
+          "person_h": 1340,
+          "bbox": [
+            0,
+            97,
+            959,
+            1437
+          ]
+        }
+      }
+    },
+    {
+      "file": "飞丝-背面.jpg",
+      "sha256_in": "c30b88cc86d898351ae67b9b429c859bacceee77fad353cbef7c6723a0bc64a7",
+      "size": [
+        960,
+        640
+      ],
+      "face": null,
+      "blur": {
+        "passes": true,
+        "issues": [],
+        "values": {
+          "long_side": 960,
+          "sharp": 637.38,
+          "noise": 1.0
+        },
+        "region": "center",
+        "lm_used": false
+      },
+      "matting": {
+        "modnet": {
+          "sha256_alpha": "6a32f4daa0adaa89ced3ec7a6fceecda2c5685d98dbbc2e2a4770be0373f02b1",
+          "alpha_shape": [
+            640,
+            960
+          ],
+          "coverage": 0.296922,
+          "alpha_mean": 0.296365,
+          "secs": 0.899
+        }
+      },
+      "swap_bg": {
+        "modnet": {
+          "sha256_out": "cf44b41c897cde2514f9b2fcccc22db941a8f7bb53d816a731eb86a4ca4677b7",
+          "out_size": [
+            960,
+            640
+          ],
+          "old_bg": [
+            49,
+            67,
+            65
+          ],
+          "person_h": 484,
+          "bbox": [
+            214,
+            155,
+            723,
+            639
+          ]
+        }
+      }
+    }
+  ]
+}

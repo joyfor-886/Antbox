@@ -1,0 +1,21 @@
+# 内核是纯 Python 服务，不打包 UI（UI 在 AntMate Web 侧）
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# 权重外置：绝不进仓库，也绝不打进可执行文件（见 ANTOOLBOX.md「分发」）
+kernel/models/*.onnx
+kernel/models/*.tflite
+kernel/models/*.ckpt
+kernel/models/*.pkl
+
+# 门店真实样张含未成年人个人信息，只留本地，不进版本库
+_samples/
+kernel/tests/actual/
+*.log
+
+.DS_Store
