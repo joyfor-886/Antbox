@@ -36,12 +36,13 @@ def build_shim(impl):
                             再把它们挂回顶层短名，因为搬过来的代码内部仍用短名互相 import）
     """
     kind, _, arg = impl.partition("=")
+    src_required = False
     if kind == "idphoto":
         root = Path(arg).resolve()
         sys.path.insert(0, str(root))
         import matting, face, blur_check, swap_bg, paths  # noqa: F401,E402
     elif kind == "kernel":
-        pkg = importlib.import_module("kernel.engine.idphoto")
+        importlib.import_module("kernel.engine.idphoto")
         matting = importlib.import_module("kernel.engine.idphoto.matting")
         face = importlib.import_module("kernel.engine.idphoto.face")
         blur_check = importlib.import_module("kernel.engine.idphoto.blur_check")
@@ -51,14 +52,13 @@ def build_shim(impl):
                            ("blur_check", blur_check), ("swap_bg", swap_bg),
                            ("paths", importlib.import_module("kernel.shared.paths"))):
             sys.modules.setdefault(short, mod)
-        # 记录器用 root/demo_in 找样张，kernel 形态下没有这个目录，必须显式给 --src
-        root = getattr(pkg, "SAMPLE_DIR", None)
-        if root is None:
-            raise SystemExit("kernel 形态必须同时给 --src 指定样张目录")
+        # 内核里没有 idphoto 那套目录约定，样张必须显式给；仓库根只用来喂 sys.path
+        root = Path(arg) if arg else Path.cwd()
+        src_required = True
     else:
         raise SystemExit(f"--impl 要用 kernel 或 idphoto=<目录>，收到 {impl!r}")
     return types.SimpleNamespace(matting=matting, face=face, blur_check=blur_check,
-                                 swap_bg=swap_bg, root=root)
+                                 swap_bg=swap_bg, root=root, src_required=src_required)
 
 
 def record(args, impl_root, out_path, src):
@@ -112,6 +112,8 @@ def main():
     args = ap.parse_args()
 
     shim = build_shim(args.impl)
+    if shim.src_required and not args.src:
+        raise SystemExit("--impl kernel 没有 idphoto 的目录约定，必须同时给 --src 指定样张目录")
     base_path = Path(args.baseline)
     baseline = json.loads(base_path.read_text("utf-8"))
 
