@@ -31,3 +31,5 @@ pack/build/
 pack/release/
 kernel/models/*.onnx
 kernel/models/*.pkl
+# 回归基线的输入样张是人像，与权重同级：留本地、不进库（期望输出已冻结在 baselines/*.json 的哈希里）
+kernel/tests/baselines/inputs/

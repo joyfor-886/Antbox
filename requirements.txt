@@ -1,0 +1,41 @@
+# 蚂蚁工具箱内核 —— 依赖清单
+#
+# 环境：Windows x64 / Python 3.12（开发机是 macOS，出包与验收在 Windows 上做）
+#
+# 装（本机 GitHub 直连会被重置，PyPI 走清华源）：
+#   .venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# 权重不走 pip，必须自己放到位（清单外的一律不进包，见 pack/assemble.py）：
+#   kernel\models\idphoto\    modnet.onnx  retinaface-resnet50.onnx  birefnet-general-lite.onnx
+#   kernel\models\docscan\    fastvit_sa24_h_e_bifpn_256_fp32.onnx  lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx
+#                             uvdoc_best_model.pkl（只在带 torch 的拉直档才需要）
+# rembg 首次用会自己去 HuggingFace 拉 224MB，但本机要走 hf-mirror.com —— 手动放文件比让它下靠谱。
+
+# ---- 直接依赖（内核代码里 import 到的）----
+numpy==2.5.4
+pillow==12.3.0
+opencv-python-headless==5.0.0.93   # 找边/自检/增强全靠 cv2；要 headless 版，别装 opencv-python
+onnxruntime==1.31.0                # 找边与抠图都直推 ONNX；rembg 不代装，必须显式列
+piexif==1.1.3                      # 只写 EXIF 的 dpi 字段
+pytest==8.3.4                      # kernel/tests，272 项
+
+# ---- 可选档，默认不装 ----
+# rembg==2.0.85      —— 只为 birefnet-general-lite 这一个 session（单张精修档，224MB、慢 30–70 倍）。
+#                       缺席时 matting.weight_ready() 返回 False，界面显示「缺权重」而不是崩。
+# torch==2.x         —— 只为 kernel/engine/docscan/uvdoc_net.py（弯曲拉直）。
+#                       默认包**不带** torch，所以默认包没有拉直、只有裁切（合同 D-4）。
+#                       缺席是设计好的降级：uvdoc_net 的 import 包在 try/except 里，如实回 reason。
+#                       要开拉直档：构建机装 torch 并 set ANTTOOLBOX_PACK_TORCH=1 再打，别改代码。
+
+# ---- 已实测淘汰，别再装回来 ----
+# PySide6 / qfluentwidgets —— UI 层整体废弃，改用 AntMate Web 栈；内核不得 import 任何 UI 框架，
+#                             打包期有断言拦（_internal 里出现 Qt6*.dll 直接构建失败）。
+# opencv-contrib-python     —— 装了会把上面的 headless 版覆盖掉，cv2 直接坏。
+# mediapipe                 —— 头顶锯齿状旧底残留，证件照那条线上已实测淘汰。
+# 任何扩散/生成式修补模型 —— 会造出看着合理但并不存在的字，试卷场景不可接受（brief §7.4）。
+# AzureExecutionProvider 一类云端 EP —— 会真往外发请求，产品路径禁止；shared/inference 已拉黑名单。
+
+# 需要逐台机器复现同样像素结果时，用完整锁替代本文件：
+#   .venv\Scripts\python.exe -m pip freeze > requirements.lock.txt
+# 注意：证件照能力的默认 provider 是 cpu 而不是 auto —— 默认自动上 GPU 会让
+# 「零回归逐位相等」这把尺子失效（合同 D-2）。
