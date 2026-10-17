@@ -350,13 +350,17 @@ def test_status_reports_weights_with_place_to_put_them(tmp_path):
 
 
 def test_status_lists_all_four_weight_domains(tmp_path):
-    """「四个能力域的权重就绪情况」：idphoto / docscan 有权重表，
-    print / kernel 无权重（也要能一眼看出是「不需要」而不是「探测挂了」）。"""
+    """「能力域的权重就绪情况」：idphoto / docscan 有权重表（docscan 那份是 M0 接线时
+    由 capabilities 显式登记的），print / kernel 无权重（也要能一眼看出是「不需要」
+    而不是「探测挂了」）。"""
     report = handlers.status_report(staging=Staging(tmp_path))
     mods = {r["module"] for r in report["weights"]}
-    assert mods == {"idphoto"}                     # docscan 的期望清单 M-1 是空的
+    assert mods == {"idphoto", "docscan"}
     assert set(report["weight_dirs"]) == {"idphoto", "docscan"}
-    assert report["weight_dirs"]["docscan"]["expected"] == []
+    assert "uvdoc_best_model.pkl" in report["weight_dirs"]["docscan"]["expected"]
+    # 找边已经没有权重了（DocAligner 三枚 ONNX 2026-10-17 出局）
+    assert "fastvit_sa24_h_e_bifpn_256_fp32.onnx" not in report["weight_dirs"]["docscan"]["expected"]
+    assert report["problems"] == [], report["problems"]
     assert {c["module"] for c in report["capabilities"]} >= {"idphoto", "docscan", "print", "kernel"}
 
 

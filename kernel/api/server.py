@@ -14,12 +14,14 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import socket
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 from kernel.api import KERNEL_API_ROUTES, cors, errors, handlers, staging as staging_mod
 from kernel.api.errors import KernelError
@@ -28,6 +30,10 @@ from kernel.shared import KERNEL_VERSION, paths
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 26791
 LOOPBACK_BIND_HOSTS = ("127.0.0.1", "::1")
+
+#: 取回暂存产物的前缀。句柄本身就是内容寻址的 sha256，所以这条路由**不给路径**、
+#: 只给 id —— 能拼进 URL 的永远是 64 位十六进制，遍历不了文件系统。
+STAGED_PREFIX = "/api/staged/"
 
 #: 暂存区清扫节奏：不是定时器（多一根线程就多一个「谁在动我的文件」的疑点），
 #: 而是「每隔 ≥60s 的第一条请求顺手清一次」。没人访问就不清，重启也会清。
@@ -92,6 +98,40 @@ class KernelHandler(BaseHTTPRequestHandler):
         status = err.status if err.domain == "transport" or err.code == "INTERNAL_ERROR" else 200
         self._write(status, err.as_envelope(), code_header=err.code)
 
+    def _write_staged(self, handle_id: str) -> None:
+        """按句柄回字节。走 staging.resolve()，所以「句柄形状不合法」「已过期」
+        这两种情况由暂存层给同一套错误码，页面不用在这里学第二套判据。"""
+        origin = self.headers.get("Origin")
+        if origin and not cors.is_allowed_origin(origin):
+            self._send_error_envelope(KernelError(
+                "ORIGIN_DENIED", f"来源 {origin!r} 不在放行名单，取不回产物", retryable=False))
+            return
+        stored = self.staging.resolve(handle_id)
+        try:
+            body = stored.path.read_bytes()
+        except OSError as ex:
+            raise KernelError("HANDLE_NOT_FOUND",
+                              f"句柄在，文件却读不到（被清理了？）：{ex}",
+                              retryable=True) from ex
+        # 文件名只用于下载建议，进不了内核的路径判定；这里清一遍纯粹是防止
+        # 引号/换行把响应头切开。
+        safe = re.sub(r"[^0-9A-Za-z._一-鿿 -]", "",
+                      Path(stored.meta.get("filename") or "").name).strip()
+        safe = (safe or f"{stored.meta['sha256'][:12]}.bin")[:120]
+        self.send_response(200)
+        for k, v in cors.cors_headers(origin).items():
+            self.send_header(k, v)
+        self.send_header("Content-Type", stored.meta.get("mime") or "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(safe)}")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Anttoolbox-Kernel", KERNEL_VERSION)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        self.close_connection = True
+
     # ── 入 ─────────────────────────────────────────────────────────────────
     def do_OPTIONS(self) -> None:                      # noqa: N802
         origin = self.headers.get("Origin")
@@ -125,10 +165,19 @@ class KernelHandler(BaseHTTPRequestHandler):
                               "hint": "GET /api/status 看权重与 provider；"
                                       "POST /api/v1/tasks 调能力；POST /api/images 传图拿句柄"})
             return
+        if path.startswith(STAGED_PREFIX):
+            try:
+                self._write_staged(unquote(path[len(STAGED_PREFIX):]))
+            except KernelError as ex:
+                self._send_error_envelope(ex)
+            except Exception as ex:                # noqa: BLE001 - 程序坏了才走这里
+                self._fail_internal(ex)
+            return
         self._send_error_envelope(KernelError("NOT_FOUND",
                                              f"没有这个端点：{path}。"
                                              "内核只提供 GET /api/status、POST /api/images、"
-                                             "POST /api/v1/tasks", retryable=False))
+                                             "POST /api/v1/tasks、GET /api/staged/<sha256>",
+                                             retryable=False))
 
     def do_POST(self) -> None:                         # noqa: N802
         self._maybe_sweep()

@@ -1,7 +1,12 @@
-"""证件照四条能力 —— 把 `kernel/engine/idphoto/` 的算法本体包成 `name@version` 可调用面。
+"""证件照五条能力 —— 把 `kernel/engine/idphoto/` 的算法本体包成 `name@version` 可调用面。
 
 **engine 一行都不改**（它在 `v9-algo-freeze` 上刚做完逐位零回归验证，改了基线就白测）。
 这一层只做四件事：句柄换像素、参数校验与归一、把异常映射成带域错误码、产物落暂存回句柄。
+
+第五条 `fit_size` 不在那四件事的延长线上，它是**流水线之后的一步**：engine 的换底把压缩
+质量写死在 95（`swap_bg.save_result`），那是冻结面，给它加一个 `quality` 参数就会把
+`EXPECTED_DIFF` 判据点红。所以定大小这条**另起一个 handler**：吃一条已经出好图的句柄，
+只重新编码、不重跑算法，现有那条线一个字没动。
 
 四条能力的 provider 都是 cpu 档（合同 D-2：证件照默认 cpu 把回归锁死，
 独显要调用方**显式**点名）；engine 内部本来就写死 CPUExecutionProvider，
@@ -9,6 +14,7 @@
 `Context.provider()` 的 `engine_note` 里如实带着，别让界面以为切了 GPU。
 """
 
+import io
 import tempfile
 from pathlib import Path
 
@@ -16,7 +22,7 @@ import numpy as np
 
 from kernel.api.errors import KernelError
 from kernel.capabilities.registry import Registry
-from kernel.shared import inference, paths
+from kernel.shared import imageio, inference, paths
 
 MODEL_DEFAULT = "modnet"
 
@@ -245,6 +251,295 @@ def swap_bg(ctx, input: dict) -> dict:
     return out
 
 
+# ── 5. 按目标文件大小重编码 ────────────────────────────────────────────────
+# 门店返工量最大的一条其实不是「拍得糊」，是**报名系统按文件大小把文件退回**
+# （店员原话：「上传说不能超过 50KB」）。这一条动不了 engine（见模块 docstring），
+# 于是做成流水线之后独立的一步：输入 = 一条已经出好的图（换底成品或任意一张成图），
+# 输出 = 重新编码后的另一条句柄。
+#
+# 三条口径写死在这里：
+#   1. **默认像素一动不动**（`keep_px` 默认 true）。报名系统除了体积还查尺寸，
+#      偷偷缩小正是那句「无法在保持 295×413px 的前提下满足 50KB」存在的理由 ——
+#      我们宁可回一句做不到的话，也不交一张被尺寸判回来的图。
+#   2. 质量档天花板取 `shared.imageio.JPEG_QUALITY`（95，与换底那一步同源）；
+#      只有「文件太小也会被退回」这种要往**大里**够的场合才临时放到 100。
+#   3. 探测与成图走**同一个编码器**：报出去的 bytes 就是文件真实字节数，
+#      店员在自己电脑上量出来必须对得上，不许有两套数。
+Q_CEILING = int(imageio.JPEG_QUALITY)          # 95
+Q_PUSH_CEILING = 100                           # 仅在下限够不着时才往上探
+Q_MIN = 1
+MAX_PROBES = 16                                # 1–100 二分 7 档就够，余量给降尺寸那几趟
+DOWNSCALE_STEPS = (0.90, 0.80, 0.70, 0.60, 0.50, 0.42, 0.35, 0.28)
+MIN_LONG_SIDE_AFTER_SCALE = 240                # 再小就不是证件照了，这条轴到此为止
+KB = 1024
+
+
+def _kb(value, *, which: str, limit_kb: int):
+    """KB → 字节。null / 缺席 = 这一头不限；非数字、0、负数、超过单件体积上限都当场拒。
+    文案里**不出现参数名**（合同 §14.1：界面可见的字符串不得带内部标识）。"""
+    if value is None:
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        raise KernelError("BAD_REQUEST", f"{which}要一个数字，单位 KB，收到 {value!r}",
+                          retryable=False) from None
+    if n != n or n in (float("inf"), float("-inf")):
+        raise KernelError("BAD_REQUEST", f"{which}要一个正常的数字，单位 KB", retryable=False)
+    if n <= 0:
+        raise KernelError("BAD_REQUEST", f"{which}要大于 0，单位 KB", retryable=False)
+    if n > limit_kb:
+        raise KernelError(
+            "BAD_REQUEST",
+            f"{which} {n:g}KB 太大：这台机器一次最多收 {limit_kb // 1024}MB 的图，"
+            "请把要求改小一点再试", retryable=False, details={"limit_kb": limit_kb})
+    return int(round(n * KB))
+
+
+def _keep_px_flag(value) -> bool:
+    """「是否保持像素尺寸」。JSON 里 true/false 是真布尔，但脚本与表单常传 "false" 字符串 ——
+    直接 `bool("false")` 会把「放开尺寸」读成「保持尺寸」（或反过来），这是会**静默改变
+    成品尺寸**的错，所以这里只认明确的几种写法，别的当场拒。"""
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "yes", "y", "on", "keep"):
+            return True
+        if text in ("0", "false", "no", "n", "off", "scale"):
+            return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value in (0, 1):
+        return bool(value)
+    raise KernelError("BAD_REQUEST", "是否保持像素尺寸要的是「勾上 / 不勾」这两种，"
+                      f"收到 {value!r}", retryable=False)
+
+
+def _flatten_alpha(path, arr: np.ndarray) -> np.ndarray:
+    """带透明通道的源（透明底成品）按**白底**铺平。
+    `imageio.open_image` 统一转 RGB，透明区底下那层是什么颜色就露什么颜色，常见是黑底 ——
+    一张黑底证件照就这样出去了。要交的文件本来就是 JPG（没有透明这一说），所以显式铺白。"""
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            if "A" not in im.getbands():
+                return arr
+            alpha = im.getchannel("A")
+            if alpha.getextrema()[0] >= 255:          # 全不透明：等于没有透明区
+                return arr
+            flat = Image.new("RGBA", im.size, (255, 255, 255, 255))
+            out = np.asarray(Image.alpha_composite(flat, im.convert("RGBA")).convert("RGB"),
+                             dtype=np.uint8)
+    except Exception:                                 # noqa: BLE001 - 铺不平就按原样继续
+        return arr
+    return out if out.shape == arr.shape else arr     # 尺寸口径不一致（解码时缩过/转过）就别动
+
+
+def _dpi_of(ref) -> int:
+    """写进文件的点数跟着**源文件**走：这一步只重压，不重新声明一张图是多少点数。
+    源文件没带点数才退回店里惯用的 300。"""
+    dpi = ref.result.source_dpi
+    for v in (dpi[0] if dpi else 0, dpi[1] if dpi else 0):
+        if v and v > 0:
+            return int(round(v))
+    return imageio.TARGET_DPI
+
+
+def _encode_jpeg(arr: np.ndarray, quality: int, dpi: int) -> bytes:
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.fromarray(np.asarray(arr, dtype=np.uint8)).save(
+        buf, format="JPEG", quality=int(quality), dpi=(dpi, dpi), optimize=True)
+    return buf.getvalue()
+
+
+def _in_range(size: int, min_b, max_b) -> bool:
+    return (max_b is None or size <= max_b) and (min_b is None or size >= min_b)
+
+
+class _Probe:
+    """质量轴上的搜索。同一份像素 + 同一个质量档只编一次码，编过的字节留着直接落盘，
+    所以「探测到的大小」与「给出的文件大小」天然是同一个数。"""
+
+    def __init__(self, dpi: int):
+        self.dpi = dpi
+        self.cache: dict[tuple[int, int, int], bytes] = {}
+        self.attempts = 0
+
+    def encode(self, arr: np.ndarray, quality: int) -> bytes:
+        h, w = arr.shape[:2]
+        key = (w, h, int(quality))
+        data = self.cache.get(key)
+        if data is None:
+            data = _encode_jpeg(arr, quality, self.dpi)
+            self.cache[key] = data
+            self.attempts += 1
+        return data
+
+    def size(self, arr: np.ndarray, quality: int) -> int:
+        return len(self.encode(arr, quality))
+
+    def best_under(self, arr: np.ndarray, cap: int, ceiling: int):
+        """固定像素下**不超过 cap** 的最高一档。连最低档都进不去 → None（不许偷偷缩）。"""
+        if self.size(arr, ceiling) <= cap:
+            return ceiling
+        if self.size(arr, Q_MIN) > cap:
+            return None
+        lo, hi = Q_MIN, ceiling
+        while hi - lo > 1 and self.attempts < MAX_PROBES:
+            mid = (lo + hi) // 2
+            if self.size(arr, mid) <= cap:
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    def smallest_over(self, arr: np.ndarray, floor: int, low: int, ceiling: int):
+        """固定像素下**不低于 floor** 的最低一档（文件太小也会被退回的场合）。
+        天花板都不够 → None：这时唯一的出路是换一张更大的原图，**不是把像素放大**。"""
+        if self.size(arr, ceiling) < floor:
+            return None
+        if self.size(arr, low) >= floor:
+            return low
+        lo, hi = low, ceiling
+        while hi - lo > 1 and self.attempts < MAX_PROBES:
+            mid = (lo + hi) // 2
+            if self.size(arr, mid) >= floor:
+                hi = mid
+            else:
+                lo = mid
+        return hi
+
+    def attempt(self, arr: np.ndarray, min_b, max_b):
+        """在这份像素上给出最理想的一档，返回 (数组, 质量, 字节数)。"""
+        if max_b is not None:
+            q = self.best_under(arr, max_b, Q_CEILING)
+            if q is None:                        # 压不进也要把最接近上限的那一档给出去
+                q = Q_MIN
+        else:
+            q = Q_CEILING
+            if min_b is not None and self.size(arr, q) < min_b:
+                up = self.smallest_over(arr, min_b, q, Q_PUSH_CEILING)
+                q = up if up is not None else Q_PUSH_CEILING
+        return arr, q, self.size(arr, q)
+
+
+def _fit_note(*, min_b, max_b, size, src_wh, out_wh, scaled, keep_px) -> str | None:
+    """给店员看的一句话。**合格且没动尺寸就回 None**（没什么要解释的别啰嗦）。
+    可见文案里不许出现内部标识（§14.1）：不写参数名、不写能力名、不写裁定号。"""
+    def kb(b):
+        return f"{b / KB:g}KB" if b is not None else ""
+    px = f"{out_wh[0]}×{out_wh[1]} 像素"
+    src_px = f"{src_wh[0]}×{src_wh[1]} 像素"
+    if _in_range(size, min_b, max_b):
+        # 压进去了，但尺寸是被放开那一档降下来的：这一点必须说，报名系统多半也查尺寸。
+        if scaled:
+            return (f"为了压进{kb(max_b)}，尺寸从{src_px}降到了{px}。"
+                    "报名系统一般也会核对像素尺寸，这一版能不能过由它说了算；"
+                    "要按原尺寸交，请勾回「保持像素尺寸」再出一版。")
+        return None
+    # 到这里一定不合格，而 `min < max` 在入口已经锁死，所以「超上限」与「不到下限」
+    # 必有其一、只有一：两条分支就是全部情况，不需要第三条兜底。
+    if max_b is not None and size > max_b:
+        how = "保持像素尺寸不动" if keep_px else f"已经一路降到{px}"
+        return (f"没能在{how}的前提下把文件压进{kb(max_b)}以内：这一版{size / KB:.1f}KB，"
+                f"是{src_px}这张图能给出的最小一档。要么把大小要求放宽一点，"
+                "要么在出图那一步就把尺寸改小；不会为了凑数偷偷把照片缩掉。")
+    both = f"在上限{kb(max_b)}以内" if max_b is not None else ""
+    return (f"这一版{size / KB:.1f}KB，达不到「不小于{kb(min_b)}」的要求："
+            f"{src_px}这张图{both}压到最高质量也只有这么大。文件偏小一般是原图本身就不够大，"
+            "建议换一张更大的原图重出（把像素放大只会更糊，不会更清楚）。")
+
+
+def fit_size(ctx, input: dict) -> dict:
+    """`toolbox.idphoto.fit_size@1`：把一条已经出好的图重压到目标文件大小。
+
+    搜索=质量轴二分（`Q_MIN`…`Q_CEILING`，只有下限够不着才探到 100）；
+    只有 `keep_px` 明确放开时才走等比降尺寸台阶。进不了区间 → `satisfied:false` + 人话
+    `note`，并把最接近要求的那一档照样给出去：**不偷偷缩图，也不偷偷超上限**。
+    """
+    ref = ctx.image_from(input)
+    limit_kb = int(ctx.staging.max_bytes // KB)
+    max_b = _kb(input.get("max_kb"), which="文件大小上限", limit_kb=limit_kb)
+    min_b = _kb(input.get("min_kb"), which="文件大小下限", limit_kb=limit_kb)
+    keep_px = _keep_px_flag(input.get("keep_px"))
+    if max_b is None and min_b is None:
+        raise KernelError("BAD_REQUEST",
+                          "没提大小要求：要么给上限（不超过多少 KB），要么给下限"
+                          "（不小于多少 KB），两个都给就是区间；什么都不填就不用压这一版",
+                          retryable=False)
+    if max_b is not None and min_b is not None and min_b >= max_b:
+        raise KernelError("BAD_REQUEST",
+                          f"大小要求里下限（{min_b / KB:g}KB）不能不低于上限（{max_b / KB:g}KB），"
+                          "这个区间里没有文件放得进去", retryable=False)
+
+    src_wh = (ref.result.width, ref.result.height)
+    arr = _flatten_alpha(ref.path, ref.rgb)
+    probe = _Probe(dpi=_dpi_of(ref))
+    out_arr, quality, size = probe.attempt(arr, min_b, max_b)
+
+    # 放开尺寸才允许走第二条轴；从大到小一档一档试，落进区间就停。
+    if not _in_range(size, min_b, max_b) and not keep_px and max_b is not None:
+        for step in DOWNSCALE_STEPS:
+            target_ls = int(round(ref.result.long_side * step))
+            if target_ls < MIN_LONG_SIDE_AFTER_SCALE:
+                break
+            small = imageio.downscale_to(arr, target_ls)      # 只缩不放（imageio 的口径）
+            if small.shape[:2] == arr.shape[:2]:
+                continue
+            out_arr, quality, size = probe.attempt(small, min_b, max_b)
+            if _in_range(size, min_b, max_b):
+                break
+
+    out_wh = (int(out_arr.shape[1]), int(out_arr.shape[0]))
+    scaled = out_wh != src_wh
+    satisfied = _in_range(size, min_b, max_b)
+    note = _fit_note(min_b=min_b, max_b=max_b, size=size, src_wh=src_wh, out_wh=out_wh,
+                     scaled=scaled, keep_px=keep_px)
+
+    data = probe.encode(out_arr, quality)          # 与探测同一个编码器：bytes 就是文件真实字节
+    if len(data) > ctx.staging.max_bytes:
+        raise KernelError("PAYLOAD_TOO_LARGE",
+                          f"这一版成品 {len(data) / 1048576:.1f}MB，超过这台机器一次能收的 "
+                          f"{ctx.staging.max_bytes // 1048576}MB，请先在出图那一步把尺寸改小",
+                          retryable=True, details={"bytes": len(data),
+                                                   "limit": ctx.staging.max_bytes})
+    dst = _tmp_path(".jpg")
+    try:
+        dst.write_bytes(data)
+        handle = ctx.put_artifact(dst, filename=f"证件照-{out_wh[0]}x{out_wh[1]}"
+                                                f"-{int(round(size / KB))}KB.jpg",
+                                  mime="image/jpeg", module="idphoto")
+    except KernelError:
+        dst.unlink(missing_ok=True)
+        raise
+    except Exception as ex:                        # noqa: BLE001
+        dst.unlink(missing_ok=True)
+        raise KernelError("INTERNAL_ERROR", f"成品写出失败：{type(ex).__name__}: {ex}") from ex
+
+    # `ref.describe()` 里的 width/height/format 是**源图**的回显，必须放在**前面**：
+    # 它要是盖上去，界面就会把 600×800 的原图当成一张 540×720 的成品（同 `ImageRef.describe`
+    # 里 `source_image` 改名避开撞键是同一件事）。成品口径以本函数这几个键为准。
+    out = {**ref.describe(),
+           "result": handle, "bytes": int(handle["bytes"]), "quality": int(quality),
+           "attempts": int(probe.attempts),
+           "target": {"max_kb": None if max_b is None else round(max_b / KB, 3),
+                      "min_kb": None if min_b is None else round(min_b / KB, 3),
+                      "keep_px": keep_px, "width": src_wh[0], "height": src_wh[1]},
+           "satisfied": bool(satisfied), "note": note,
+           "width": out_wh[0], "height": out_wh[1], "scaled_px": bool(scaled),
+           "source_bytes": int(ref.stored.get("bytes") or 0),
+           "source_size": list(src_wh), "format": "jpeg", "dpi": probe.dpi}
+    out["provider"] = ctx.provider()
+    if not satisfied:
+        ctx.warn("NEEDS_REVIEW", note or "这一版没落进要求的大小里，请人工确认后再交",
+                 bytes=size, satisfied=False)
+    return out
+
+
 # ── 注册 ───────────────────────────────────────────────────────────────────
 def register(reg: Registry) -> None:
     reg.add(name="toolbox.idphoto.detect_face", version="1", module="idphoto",
@@ -276,6 +571,18 @@ def register(reg: Registry) -> None:
                    "headroom": "0.10", "shrink": "1", "post": "false",
                    "transparent": "false", "dpi": "300", "model": "modnet"},
             note="反解前景 + 先取景再合成，都是 engine 原函数")
+    # 版本形态跟着本模块在册的四条走 `@1`（docscan 那组用 `@1.0` 是它自己的选择）：
+    # 同一个 name 在页面上只对应一个版本串，别在 idphoto 里造出第三种写法。
+    reg.add(name="toolbox.idphoto.fit_size", version="1", module="idphoto",
+            title="按目标文件大小重压（上限 / 下限 / 区间）", handler=fit_size, weights=(),
+            input={"image": "句柄（换底成品或任意一张已经出好的图）",
+                   "max_kb": "上限 KB，可为 null", "min_kb": "下限 KB，可为 null；两个都给＝区间",
+                   "keep_px": "true（默认）＝像素尺寸一动不动"},
+            note="不碰 engine：它是流水线之后的一步，只重新编码。质量在 1–95 之间二分"
+                 "（够不着下限才临时探到 100），`keep_px` 为假时才按 0.90→0.28 的等比台阶"
+                 "降尺寸（长边不低于 240px，走 imageio.downscale_to 的只缩不放）。"
+                 "进不了区间回 satisfied:false + 人话 note，并照样给出最接近要求的那一档："
+                 "既不偷偷缩图，也不偷偷超上限。探测与成图同一个编码器，bytes 就是文件真实字节")
 
 
 def _tmp_path(suffix: str) -> Path:

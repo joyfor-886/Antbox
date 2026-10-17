@@ -17,4 +17,5 @@ M-1 的空壳在这里落地（ANTOOLBOX.md §4.2/§4.3/§4.4）。三条不可�
 fastapi/flask/uvicorn 一律不引。内核不得 import 任何 UI 框架。
 """
 
-KERNEL_API_ROUTES = ("GET /api/status", "POST /api/images", "POST /api/v1/tasks")
+KERNEL_API_ROUTES = ("GET /api/status", "POST /api/images", "POST /api/v1/tasks",
+                     "GET /api/staged/<sha256>")

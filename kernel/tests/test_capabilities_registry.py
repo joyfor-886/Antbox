@@ -28,7 +28,9 @@ def ctx(tmp_path):
 def test_every_registered_name_carries_a_version():
     for cap in REGISTRY.list():
         assert "@" in cap.ref
-        assert cap.version == "1", cap.ref
+        # M0 冻结契约给 docscan 三条带的是两位版本（`detect@1.0`），其余仍是 `@1`；
+        # 唯一不许的是**没有版本**（§4.1：M4 宿主按 name@version 广播）。
+        assert cap.version in ("1", "1.0"), cap.ref
         assert cap.name.startswith("toolbox."), cap.ref
 
 
@@ -38,6 +40,9 @@ def test_all_four_contract_namespaces_are_present():
     assert {"toolbox.idphoto.detect_face@1", "toolbox.idphoto.matting@1",
             "toolbox.idphoto.blur_check@1", "toolbox.idphoto.swap_bg@1"} <= {
                 c.ref for c in REGISTRY.by_module("idphoto")}
+    assert {"toolbox.docscan.detect@1.0", "toolbox.docscan.rectify@1.0",
+            "toolbox.docscan.export_pdf@1.0"} <= {
+                c.ref for c in REGISTRY.by_module("docscan")}
 
 
 def test_exact_version_match(ctx):
@@ -64,10 +69,12 @@ def test_ambiguous_version_is_refused():
 
 
 def test_unknown_capability_lists_what_exists(ctx):
+    """版本点错了要把**在册的版本**列回去：页面上只说「没这个能力」，
+    店员和前端都只能靠猜。"""
     with pytest.raises(KernelError) as ex:
-        REGISTRY.resolve("toolbox.docscan.find_edges@2")
+        REGISTRY.resolve("toolbox.docscan.detect@2")
     assert ex.value.code == "CAPABILITY_NOT_REGISTERED"
-    assert ex.value.details["available_versions"] == ["toolbox.docscan.find_edges@1"]
+    assert ex.value.details["available_versions"] == ["toolbox.docscan.detect@1.0"]
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "@1", None, 123])
@@ -92,27 +99,49 @@ def test_input_must_be_an_object(ctx):
 
 
 # ── docscan 桩：注册了，但明说没实现 ────────────────────────────────────────
+DOCSCAN_STUBS = ("toolbox.docscan.classify_enhance@1", "toolbox.docscan.erase_handwriting@1",
+                 "toolbox.docscan.scan@1")
+
+
 def test_docscan_stubs_are_registered_and_say_not_implemented(ctx):
-    stubs = [c for c in REGISTRY.by_module("docscan")]
-    assert len(stubs) >= 6
+    """M0 接完几何段之后，仍是桩的三条：增强/擦除/整页流水线（擦除归 M2，C-2）。"""
+    stubs = [c for c in REGISTRY.by_module("docscan") if c.state == "not_implemented"]
+    assert {c.ref for c in stubs} <= set(DOCSCAN_STUBS) | {"toolbox.docscan.dewarp@1.0"}
     for cap in stubs:
-        assert cap.state == "not_implemented"
         with pytest.raises(KernelError) as ex:
             REGISTRY.invoke(cap.ref, {"image": "sha256:" + "1" * 64}, ctx)
         err = ex.value
         assert err.code == "CAPABILITY_NOT_IMPLEMENTED"
         assert err.status == 200                      # 业务域：走信封，别丢响应体
-        assert "kernel/engine/docscan/" in err.message  # 说清去哪儿接线
-        assert "签名归主线定" in err.message            # 不替另一条泳道定形状
+        assert "kernel/engine/docscan/" in err.message or "未随包提供" in err.message
+        if "kernel/engine/docscan/" in err.message:
+            assert "签名归主线定" in err.message          # 不替另一条泳道定形状
 
 
-def test_docscan_weight_table_is_still_empty(ctx):
-    """M-1 的 docscan 权重清单是空的（选型归主线）。状态端点要如实显示，
-    但不能因此把 docscan 报成「坏了」—— 桩不是故障。"""
+def test_wired_docscan_capabilities_have_handlers():
+    ready = [c for c in REGISTRY.by_module("docscan") if c.state == "ready"]
+    assert {"toolbox.docscan.detect@1.0", "toolbox.docscan.rectify@1.0",
+            "toolbox.docscan.export_pdf@1.0"} <= {c.ref for c in ready}
+    for cap in ready:
+        assert callable(cap.handler), f"{cap.ref} 标了 ready 却没接线"
+        assert "geometry" in cap.note or "shared/pdf" in cap.note
+
+
+def test_docscan_weight_table_is_registered_at_wiring_time():
+    """M0 接线时把 docscan 的权重清单登记进底座（§4.3「缺哪个、放哪儿」）。
+
+    登记动作由 capabilities 触发（geometry 自己的注释就写了「副作用留给主线在装配
+    capability 时显式调用」），所以这里断言的是**装配之后**的表，且不许重复登记。
+    """
+    from kernel.engine.docscan import geometry
     from kernel.shared import paths
-    assert paths.EXPECTED_WEIGHTS["docscan"] == []
-    rows = [r for r in paths.weights_status("docscan")]
-    assert rows == []
+    rows = {r["weight"]: r for r in paths.weights_status("docscan")}
+    assert set(rows) >= {geometry.UVDOC_WEIGHT}
+    assert not [w for w in rows if w.endswith(".onnx")], \
+        "找边不许再登记权重（DocAligner 三枚 ONNX 2026-10-17 因许可出局，见 §6 C-4）"
+    for row in rows.values():
+        assert row["put_it_at"] and row["why"]
+    assert len(paths.EXPECTED_WEIGHTS["docscan"]) == len(set(paths.EXPECTED_WEIGHTS["docscan"]))
 
 
 # ── 错误码分域（§4.4：算法判不出来 ≠ 程序坏了）─────────────────────────────
@@ -207,5 +236,7 @@ def test_status_reports_the_capability_table(tmp_path):
     report = handlers.status_report(staging=Staging(tmp_path))
     assert report["kernel"]["process"] == "anttoolbox-kernel"
     refs = {c["ref"] for c in report["capabilities"]}
-    assert "toolbox.docscan.find_edges@1" in refs
-    assert report["capability_count"]["not_implemented"] >= 6
+    assert "toolbox.docscan.detect@1.0" in refs
+    assert "toolbox.docscan.export_pdf@1.0" in refs
+    assert report["capability_count"]["not_implemented"] >= 3
+    assert report["capability_count"]["ready"] >= 7

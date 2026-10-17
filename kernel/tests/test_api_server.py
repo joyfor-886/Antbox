@@ -251,3 +251,84 @@ def test_status_endpoint_never_raises_even_if_probing_breaks(live, monkeypatch):
     report = json.loads(body)
     assert report["weights"] == []
     assert any("weights_status 失败" in p for p in report["problems"])
+
+
+# ── GET /api/staged/<sha256>：把产物取回页面 ────────────────────────────────
+def _put(st, data=b"%PDF-1.4 fake", filename="试卷_20261017_01.pdf",
+         mime="application/pdf"):
+    return st.put(data, filename=filename, mime=mime, module="docscan",
+                  kind="artifact")
+
+
+def test_staged_route_is_advertised():
+    assert "GET /api/staged/<sha256>" in server.KERNEL_API_ROUTES
+
+
+def test_staged_get_returns_the_bytes_verbatim(live):
+    base, st, _srv = live
+    stored = _put(st)
+    status, hdr, body = get(f"{base}/api/staged/{stored.id}")
+    assert status == 200
+    assert body == b"%PDF-1.4 fake"
+    assert hdr["Content-Type"] == "application/pdf"
+    assert hdr["Content-Length"] == str(len(body))
+    assert hdr["Cache-Control"] == "no-store"
+
+
+def test_staged_get_refreshes_ttl_so_a_slow_download_survives(live):
+    base, st, _srv = live
+    stored = _put(st)
+    before = st.resolve(stored.id, refresh=False).meta["expires_at"]
+    get(f"{base}/api/staged/{stored.id}")
+    assert st.resolve(stored.id, refresh=False).meta["expires_at"] >= before
+
+
+def test_staged_get_missing_handle_is_an_envelope_not_a_dropped_connection(live):
+    """回归用例：早先 do_GET 没有错误兜底，不存在的句柄会让线程抛出去、
+    连接被直接掐断，页面只能报「连不上内核」——那是最容易被误诊成装机坏了。"""
+    base, _st, _srv = live
+    status, _hdr, body = get(f"{base}/api/staged/sha256:{'0' * 64}")
+    assert status == 200                     # 业务错误走 200 信封，页面才拿得到「重新上传」
+    assert json.loads(body)["error"]["code"] == "HANDLE_NOT_FOUND"
+
+
+@pytest.mark.parametrize("junk", ["notahandle",
+                                  "../../../etc/passwd",
+                                  "%2f%2e%2e%2fetc%2fpasswd",
+                                  "sha256:zz" + "0" * 62,
+                                  ""])
+def test_staged_get_refuses_anything_that_is_not_a_sha256_handle(live, junk):
+    """句柄是唯一能拼进文件系统路径的入参，所以形状不对必须在 resolve 之前就被拒。"""
+    base, _st, _srv = live
+    status, _hdr, body = get(f"{base}/api/staged/{junk}")
+    assert status == 400
+    assert json.loads(body)["error"]["code"] == "BAD_REQUEST"
+
+
+def test_staged_get_denies_foreign_origin(live):
+    base, st, _srv = live
+    stored = _put(st)
+    status, _hdr, body = get(f"{base}/api/staged/{stored.id}",
+                             headers={"Origin": "https://evil.example"})
+    assert status == 403
+    assert json.loads(body)["error"]["code"] == "ORIGIN_DENIED"
+
+
+def test_staged_get_allows_loopback_origin_and_echoes_it(live):
+    base, st, _srv = live
+    stored = _put(st)
+    status, hdr, _body = get(f"{base}/api/staged/{stored.id}",
+                             headers={"Origin": "http://127.0.0.1:5175"})
+    assert status == 200
+    assert hdr["Access-Control-Allow-Origin"] == "http://127.0.0.1:5175"
+
+
+def test_staged_filename_header_cannot_be_injected(live):
+    """文件名只用于下载建议，但带引号/换行的名字会把响应头切开 —— 必须洗。"""
+    base, st, _srv = live
+    evil = 'a.pdf"\r\nX-Injected: yes\r\n名前.xlsx'
+    stored = _put(st, filename=evil)
+    _status, hdr, _body = get(f"{base}/api/staged/{stored.id}")
+    assert "X-Injected" not in hdr
+    disp = hdr["Content-Disposition"]
+    assert "\r\n" not in disp and '"' not in disp

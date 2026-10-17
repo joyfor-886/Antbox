@@ -1,7 +1,7 @@
 """试卷扫描 · 几何段引擎（找边 / 几何自检 / 裁切 / 拉直）。
 
 对应 ANTOOLBOX.md §6 **C-4**（找边不训练：几何自检 + 手动四角是主路径）与 **C-1**（打印门禁
-据 `needs_review` 阻断）。实测依据全部来自 `anttoolbox-probe/edge-real/REPORT.md`：
+据 `needs_review` 阻断）。
 
 * DocAligner 现成件在 25 张真实样张上返回满四角 **11/25 = 44%**，角点误差中位 **127.6px**，
   **0 张自带 ≥2mm 安全边**，8 张可靠检出里 **6 张会切进内容**。
@@ -16,8 +16,26 @@ UI 侧拖出来的**手动四角**走同一个 `check_quad` —— 它是主路�
 绝不藏在模型分支里。
 
 运行时：权重寻址、provider 探测与降级、缺权重不抛异常，全部委托 `kernel.shared.inference`
-与 `kernel.shared.paths`，本模块不自己写。找边走 ONNX Runtime（不依赖 `docaligner` 包，
-只照抄它的 pre/postprocess 语义）；拉直依赖 torch，缺席时**降级为原样返回**而不是报错。
+与 `kernel.shared.paths`，本模块不自己写。拉直依赖 torch，缺席时**降级为原样返回**而不是报错。
+
+**2026-10-17 之后的找边实现**：DocAligner 的三枚 ONNX 权重因许可未闭环整体出局（§6 C-4，
+店主裁定「不使用、不询问、不下载替代模型」），`find_edges` 改走 `classical.py` 的**纯几何**
+三路候选 + 像素证据打分，运行时不加载任何找边权重。同一批 25 张真实样张、同一份 GT、
+同一个角点误差口径（4 个规范角到 GT 的欧氏距离取均值）的实测，数快照在
+`kernel/tests/artifacts/classical_bench.json`：
+
+* 返回满四角 **25/25 = 100%**（DocAligner 11/25 = 44%）—— 但这条**没有意义**，
+  无模型档对每张都给框，判不判得出去是几何自检的事。
+* 过完整自检且 `confidence ≥ 0.6` 的**自动放行 6/25 = 24%**；DocAligner 过**同一个门**
+  是 **3/25 = 12%**（它的 44% 是「返回满四角」口径，不是放行口径，别混着比）。
+* 放行样本角点误差中位 **18.6px**（只有 2 张有可用 GT；DocAligner 同口径 10.5px），
+  全量返回口径中位 **114.1px**（DocAligner 127.5px）。
+* 单张总耗时中位 **0.074s**、最大 0.139s（DocAligner 0.279s）。
+
+**结论要如实说**：无模型档没有把找边做准，它做的是「不再依赖没有授权的权重」+
+「`confidence` 从模型 softmax 换成三个可复算的量」（四边边缘命中率 / 跨边亮度落差 /
+跨尺度 IoU，见 `classical.py`）。放行率 24% 仍然意味着 3/4 的页要人拖一次手柄，
+那正是 §C-4 定的主交互，不是这条实现的失败。
 
 坐标口径：所有 quad 都是**像素坐标**、顺序 **TL / TR / BR / BL**、`float`。
 """
@@ -29,19 +47,17 @@ import time
 import cv2
 import numpy as np
 
+from kernel.engine.docscan import classical
 from kernel.shared import inference, paths
 
 MODULE = "docscan"
 
 # ---------- 权重（文件名即 key，位置交给 paths 的查找链）----------
-HEATMAP_WEIGHT = "fastvit_sa24_h_e_bifpn_256_fp32.onnx"   # 实测中位 0.28s，主线默认
-POINT_WEIGHT = "lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx"  # 实测 0.0085s，工程压缩档
-LCNET100_WEIGHT = "lcnet100_h_e_bifpn_256_fp32.onnx"      # 对照组
+# 找边**不再有权重**：DocAligner 三枚 ONNX 于 2026-10-17 因许可未闭环出局，已隔离到仓库外，
+# 不许回来、也不许被任何「等价替代」下载回来。这里只剩拉直一条。
 UVDOC_WEIGHT = "uvdoc_best_model.pkl"                     # MIT，32MB
 
 EXPECTED = [
-    (HEATMAP_WEIGHT, "找边主档（DocAligner heatmap fastvit_sa24），缺失则自动找边不可用、只能手动四角"),
-    (POINT_WEIGHT, "找边提速档（point lcnet050，约快 30 倍），检出集与主档不同，可选"),
     (UVDOC_WEIGHT, "弯曲拉直（UVDoc），缺失则跳过拉直、裁切不受影响"),
 ]
 
@@ -58,13 +74,9 @@ def register_expected_weights() -> None:
             table.append(row)
 
 
-# ---------- 推理参数（照抄 docaligner.heatmap_reg.infer 的语义）----------
-IMG_SIZE_INFER = (256, 256)
-HEATMAP_THRESHOLD = 0.3          # docaligner postprocess 默认
-POINT_HAS_OBJ = 0.5              # docaligner point postprocess 门限
-EDGE_MODEL = "heatmap"           # 可切 "point"（工程压缩档）
-
-CONF_THRESHOLD = 0.6             # §C-4 裁定 1：阈值 0.6，人工确认约 64% 是可接受产品形态
+# ---------- 找边参数（无模型档）----------
+EDGE_MODEL = "classical"       # 只有一档了；保留常量是给 capability 的回显字段用
+CONF_THRESHOLD = 0.6           # §C-4 裁定 1：阈值 0.6，人工确认约 64% 是可接受产品形态
 
 # ---------- 输出尺寸与安全边 ----------
 TARGET_DPI = 300
@@ -115,84 +127,8 @@ def _as_rgb(rgb) -> np.ndarray:
 
 
 def _bgr(rgb: np.ndarray) -> np.ndarray:
-    """DocAligner 权重是在 cv2.imread 的 BGR 序上训的，喂 RGB 会系统性偏角点。"""
+    """cv2 的 warp/remap 一路按 BGR 处理（历史约定），出参处再转回 RGB。"""
     return rgb[:, :, ::-1]
-
-
-# ================= 找边：模型侧 =================
-
-def _edge_session(weight: str):
-    return inference.open_model(weight, module=MODULE)
-
-
-def _preprocess(bgr: np.ndarray) -> dict:
-    """照抄 docaligner.preprocess：等比不管的 256² resize + CHW + /255。"""
-    img = cv2.resize(bgr, (IMG_SIZE_INFER[1], IMG_SIZE_INFER[0]), interpolation=cv2.INTER_LINEAR)
-    x = np.transpose(img, axes=(2, 0, 1)).astype(np.float32)[None] / 255.0
-    return {"x": x, "size_ori": (bgr.shape[0], bgr.shape[1])}
-
-
-def _corner_from_heatmap(ch: np.ndarray, size_hw: tuple[int, int]):
-    """单角热图 → 像素坐标：阈值化 → Otsu → 最大连通轮廓 → 矩心（与参考实现同构）。
-
-    与 docaligner 一致的两个「丢角」分支：没有任何点过阈值（全零 → Otsu 阈值 0 → 空掩膜）、
-    以及最大面积出现平局（多块同面积 → 参考实现返回 >2 个数被丢弃）。丢角即 `n<4`。
-    """
-    pred = cv2.resize(np.asarray(ch, np.float32), (size_hw[1], size_hw[0]),
-                      interpolation=cv2.INTER_LINEAR)
-    pred = np.where(pred < HEATMAP_THRESHOLD, 0.0, pred)
-    u8 = np.uint8(np.clip(pred, 0.0, 1.0) * 255.0)
-    _, binary = cv2.threshold(u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cs = [c for c in contours if c.shape[0] > 1]
-    if not cs:
-        return None
-    areas = np.array([cv2.contourArea(c) for c in cs], np.float64)
-    keep = [c for c, a in zip(cs, areas) if a == areas.max()]
-    if len(keep) != 1:
-        return None
-    m = cv2.moments(keep[0])
-    if m["m00"] <= 0:
-        return None
-    return [m["m10"] / m["m00"], m["m01"] / m["m00"]]
-
-
-def _peak(ch: np.ndarray, size_hw: tuple[int, int]) -> float:
-    return float(cv2.resize(np.asarray(ch, np.float32), (size_hw[1], size_hw[0]),
-                            interpolation=cv2.INTER_LINEAR).max())
-
-
-def _run_heatmap(sess, bgr: np.ndarray) -> tuple[np.ndarray, list[float], float]:
-    """→ (poly Nx2 或空数组, 四角热图峰值, has_obj/None)。"""
-    info = _preprocess(bgr)
-    outs = sess.run({sess.input_names[0]: info["x"]})
-    hm = np.asarray(outs[0], np.float32)
-    if hm.ndim == 3:
-        hm = hm[None]
-    if hm.shape[1] != 4 and hm.shape[-1] == 4:      # 个别导出是 (1,H,W,4)
-        hm = np.transpose(hm, (0, 3, 1, 2))
-    peaks, poly = [], []
-    for c in range(4):
-        ch = hm[0, c]
-        peaks.append(_peak(ch, info["size_ori"]))
-        pt = _corner_from_heatmap(ch, info["size_ori"])
-        if pt is None:
-            continue
-        poly.append(pt)
-    return np.asarray(poly, np.float32), peaks, None
-
-
-def _run_point(sess, bgr: np.ndarray) -> tuple[np.ndarray, list[float], float]:
-    info = _preprocess(bgr)
-    names = list(sess.input_names)
-    outs = sess.run({names[0]: info["x"]})
-    by_name = dict(zip(sess.output_names, outs))
-    has_obj = float(np.asarray(by_name.get("has_obj", outs[0])).ravel()[0])
-    pts = np.asarray(by_name.get("points", outs[-1]), np.float32).reshape(4, 2)
-    h, w = info["size_ori"]
-    poly = (pts * np.array([w, h], np.float32)[None]) if has_obj > POINT_HAS_OBJ else np.zeros((0, 2), np.float32)
-    peaks = [float(np.clip(has_obj, 0.0, 1.0))] * 4
-    return poly, peaks, has_obj
 
 
 # ================= 几何自检：与置信度无关 =================
@@ -419,59 +355,49 @@ def check_quad(rgb, quad) -> dict:
 # ================= 对外三个函数 =================
 
 def find_edges(rgb, *, model: str = EDGE_MODEL, confidence: float = CONF_THRESHOLD) -> dict:
-    """找边 + 几何自检。任何缺件/失败都回 `quad=None` 且 `needs_review=True`，不抛异常。
+    """找边（**无模型**）+ 几何自检。任何失败都回 `quad=None` 且 `needs_review=True`，不抛异常。
 
-    `confidence` 只做记录与「低置信 → 人工确认」的下限判决；**静默出错靠 `flags` 拦**，
-    实测这 4 例的置信度与干净检出完全重叠（REPORT §4）。
+    `confidence` 的语义在 2026-10-17 换了：它不再是模型 softmax，而是 `classical.detect_quad`
+    里三个可复算像素证据的加权和 —— 四边到最近边缘像素的命中率 0.45、跨边法线的亮度落差
+    0.35、换工作尺度后同一个框的 IoU 0.20，各自线性归一后相加。所以 0.6 这条阈值线现在
+    含义是「三条边以上真有边缘 + 真有明暗分界 + 换个尺度框还基本不动」，比原来的
+    「热图峰值过 0.6」可解释，但**它依然不是正确率**：静默出错照旧靠 `flags` 拦（§C-4）。
     """
     arr = _as_rgb(rgb)
-    bgr = _bgr(arr)
-    weight = POINT_WEIGHT if model == "point" else HEATMAP_WEIGHT
     timings = {"model": 0.0, "check": 0.0}
 
     t0 = time.perf_counter()
-    sess = _edge_session(weight)
-    if not sess.ready:
-        timings["model"] = time.perf_counter() - t0
-        res = check_quad(arr, None)
-        res["flags"] = ["weight_missing"] + res["flags"]
-        return {"quad": None, "confidence": 0.0, "flags": res["flags"], "needs_review": True,
-                "reason": f"找边权重不在位：{weight}", "timings": timings,
-                "metrics": res["metrics"], "model": model, "weight": weight}
     try:
-        poly, peaks, has_obj = (_run_point(sess, bgr) if model == "point"
-                                else _run_heatmap(sess, bgr))
-    except Exception as ex:                              # noqa: BLE001 - 推理挂了也是「判不出来」
-        timings["model"] = time.perf_counter() - t0
+        det = classical.detect_quad(arr)
+    except Exception as ex:                              # noqa: BLE001 - 检测挂了也是「判不出来」
+        timings["model"] = round(time.perf_counter() - t0, 4)
         return {"quad": None, "confidence": 0.0,
-                "flags": ["model_error", "edge_not_found"], "needs_review": True,
-                "reason": f"找边推理失败（{type(ex).__name__}: {ex}）", "timings": timings,
-                "metrics": {}, "model": model, "weight": weight}
+                "flags": ["detector_error", "edge_not_found"], "needs_review": True,
+                "reason": f"无模型找边失败（{type(ex).__name__}: {ex}）", "timings": timings,
+                "metrics": {}, "model": model, "weight": None}
     timings["model"] = round(time.perf_counter() - t0, 4)
 
-    conf = round(float(min(peaks)) if len(peaks) == 4 else 0.0, 4)
-    quad = poly if len(poly) == 4 else None
+    quad = det["quad"]
+    conf = round(float(det["confidence"]), 4)
 
     t1 = time.perf_counter()
     chk = check_quad(arr, quad)
     timings["check"] = round(time.perf_counter() - t1, 4)
 
     flags = list(chk["flags"])
-    if quad is None:
-        conf = round(conf, 4)
-    elif conf < confidence:
+    if quad is not None and conf < confidence:
         flags.append("low_confidence")
     review = bool(flags)
     reason = chk["reason"] if quad is None else (
-        f"置信度 {conf:.2f} 低于阈值 {confidence}" if "low_confidence" in flags and not
+        f"边缘证据 {conf:.2f} 低于阈值 {confidence}" if "low_confidence" in flags and not
         [f for f in flags if f != "low_confidence"] else
         ("几何自检判疑：" + "、".join(f for f in flags if f != "low_confidence")
          if len(flags) > 1 else None))
     return {"quad": chk["quad"], "confidence": conf, "flags": flags, "needs_review": review,
             "reason": reason if review else None, "timings": timings,
-            "metrics": {**chk["metrics"], "peaks": [round(p, 4) for p in peaks],
-                        "has_obj": has_obj, "n_points": int(len(poly))},
-            "model": model, "weight": weight}
+            "metrics": {**chk["metrics"], "method": det["method"],
+                        "evidence": det["evidence"]},
+            "model": model, "weight": None}
 
 
 def _dilate_quad(q: np.ndarray, delta: float, W: int, H: int) -> np.ndarray:
@@ -712,8 +638,8 @@ def describe() -> dict:
         return str(p) if p else None
 
     return {
-        "edge": {"weight": HEATMAP_WEIGHT, "path": _found(HEATMAP_WEIGHT)},
-        "edge_point": {"weight": POINT_WEIGHT, "path": _found(POINT_WEIGHT)},
+        "edge": {"model": "classical", "weights": [], "path": None,
+                 "note": "无模型档：不加载任何找边权重（DocAligner 权重 2026-10-17 出局）"},
         "dewarp": {"weight": UVDOC_WEIGHT, "path": _found(UVDOC_WEIGHT),
                    "ready": _uvdoc_available()},
         "conf_threshold": CONF_THRESHOLD,

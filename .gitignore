@@ -33,3 +33,7 @@ kernel/models/*.onnx
 kernel/models/*.pkl
 # 回归基线的输入样张是人像，与权重同级：留本地、不进库（期望输出已冻结在 baselines/*.json 的哈希里）
 kernel/tests/baselines/inputs/
+
+# 内核绑不上端口时写的人话排障说明（server.py:305 paths.write_note）。
+# 打包态落在用户可写目录，开发态会落到源码目录 —— 它是诊断产物，不进版本库。
+kernel/*内核-起不来.txt

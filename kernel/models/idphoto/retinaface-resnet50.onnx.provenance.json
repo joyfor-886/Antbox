@@ -1,0 +1,14 @@
+{
+  "name": "RetinaFace-ResNet50 人脸度量",
+  "source": "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/retinaface-resnet50.onnx",
+  "sourceRevision": "pretrained-model（HivisionIDPhotos 的权重 release tag，发布于 2023-07-03；上游未随附件公布校验和）",
+  "sourceModelSha256": "40f825cf7dd0a88b26fb61db9a3aaedc2cad35162091113f4017b3c26a4f792d",
+  "conversion": {
+    "tool": "无转换：直接取上游导出的 ONNX（导出者未在任何文件里声明）",
+    "version": "pytorch 1.6（读自 ONNX producer_version / ir_version 6）",
+    "opset": 11
+  },
+  "onnxSha256": "40f825cf7dd0a88b26fb61db9a3aaedc2cad35162091113f4017b3c26a4f792d",
+  "license": "UNVERIFIED",
+  "licenseFile": "https://github.com/Zeyi-Lin/HivisionIDPhotos/blob/master/LICENSE（正文 Apache-2.0 已读，但那是**分发方仓库**的许可；这份权重在 release 附件上没有许可字段、README 只说「下载后放到 weights 目录」，hivision/creator/retinaface/ 的代码也没写上游出处，权重作者的授权链因此追不下去 —— 按「读不到原文就写 UNVERIFIED、绝不猜」处理）"
+}

@@ -90,7 +90,7 @@ function OnlineView({ report }: { report: KernelStatusReport | undefined }) {
           </span>
         </div>
         {weights.length === 0 ? (
-          <p className="py-3 text-xs/relaxed text-muted-foreground">内核未登记任何期望权重（docscan M-1 为空壳，属正常）。</p>
+          <p className="py-3 text-xs/relaxed text-muted-foreground">内核没有登记需要的外部模型文件。</p>
         ) : (
           <div className="divide-y divide-border">
             {weights.map((row) => (

@@ -71,19 +71,19 @@ export function EditToolSlots() {
         icon={<Move />}
         name="找边四角手柄"
         milestone="M0"
-        detail="归一化四点 TL/TR/BR/BL，拖动回吐 EdgeQuadHandlesProps.onChange。"
+        detail="四个角点按左上、右上、右下、左下排列，拖动后回传新位置。"
       />
       <Slot
         icon={<Eraser />}
         name="涂抹 / 恢复笔刷"
         milestone="M2·M3"
-        detail="erase|restore 两态，路径点回吐 BrushStrokeProps.onStroke。"
+        detail="擦除与恢复两种笔，回传笔迹经过的路径点。"
       />
       <Slot
         icon={<Columns2 />}
         name="擦除前后滑动对比"
         milestone="M3"
-        detail="before/after 双图 + 0..1 分割位置，BeforeAfterSliderProps.onChange。"
+        detail="左右两图对比，中间一条可拖的分割线。"
       />
     </div>
   )

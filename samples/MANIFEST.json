@@ -1,0 +1,478 @@
+{
+  "project": "蚂蚁工具箱 样张基线",
+  "collected_at": "2026-10-17",
+  "count": 25,
+  "verification": "全部经 Read 工具逐张目视验真（真实相机/手机拍摄的纸质文档），PIL 解码校验尺寸+sha256",
+  "caveat": "own_*/course_notes_* 共11张来自前一个 agent 的 _work/cand，目视验真为实拍照片，但来源仓库与许可无法溯源，标记为未声明，仅限内部测试使用",
+  "samples": [
+    {
+      "file": "real/own_img1.jpg",
+      "sha256": "9c2d2832224e17d84ef0018f925eafd6961a381b8c67db8020c0ebb3855c6c82",
+      "width": 876,
+      "height": 1280,
+      "long_side": 1280,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "强阴影",
+        "纸张弯曲",
+        "四角被画面裁掉",
+        "黑色笔手写答案",
+        "手写压住印刷题干",
+        "微信压缩图"
+      ],
+      "has_handwriting": true,
+      "note": "手机拍波斯语数学教辅内页，红毯背景，页面大幅倾斜、顶部暗阴影，页边有黑笔手写解题笔记压在印刷内容上；长边1280，尺寸特征与聊天软件压缩一致（未证实微信）"
+    },
+    {
+      "file": "real/own_img4.jpg",
+      "sha256": "a122b353c21b819aaa3a819499e44c777635b01593ceb431e4ada6a34d2e0b36",
+      "width": 1042,
+      "height": 1112,
+      "long_side": 1112,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "强阴影",
+        "灰底",
+        "纸张弯曲",
+        "四角被画面裁掉",
+        "背面透印",
+        "微信压缩图"
+      ],
+      "has_handwriting": false,
+      "note": "暗色桌面拍摄 refactoring.guru 设计模式书摊开页，左页背面文字透印可见，左边缘被裁，强阴影；长边1112"
+    },
+    {
+      "file": "real/own_img10.jpg",
+      "sha256": "66297639b661aa3134b48711bc7baebcde7f615abb7e60d651a9cca2137d2dfc",
+      "width": 805,
+      "height": 564,
+      "long_side": 805,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "四角被画面裁掉",
+        "蓝笔手写",
+        "手写压住印刷题干",
+        "印刷填空下划线与表格线密集",
+        "微信压缩图"
+      ],
+      "has_handwriting": true,
+      "note": "波斯语计算机教材（CPU/总线框图、密集印刷表格），蓝笔手写批注直接压在印刷文字和表格上，地毯背景，画面裁掉多角；长边805"
+    },
+    {
+      "file": "real/own_img14.jpg",
+      "sha256": "fdcda43b7979747caece0af1cc164b83188db55912405897fc79bc26cacc08dd",
+      "width": 577,
+      "height": 900,
+      "long_side": 900,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "蓝笔手写",
+        "四角被画面裁掉",
+        "微信压缩图"
+      ],
+      "has_handwriting": true,
+      "note": "红毯上两页散纸的手写波斯语笔记（蓝/黑笔），构图严重歪斜，四角出画；长边900"
+    },
+    {
+      "file": "real/own_img18.jpg",
+      "sha256": "a1611fc96865c8f167b36581cc7d0de20e692f9206719a57bc4dfe46d759c476",
+      "width": 577,
+      "height": 877,
+      "long_side": 877,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "强阴影",
+        "灰底",
+        "蓝笔手写",
+        "四角被画面裁掉",
+        "微信压缩图"
+      ],
+      "has_handwriting": true,
+      "note": "暗光+RGB键盘灯环境下拍的螺旋笔记本，蓝笔英文手写（软件工程笔记），页面倾斜、左下被裁；长边877"
+    },
+    {
+      "file": "real/own_img21.jpg",
+      "sha256": "bb8127b232d33a8889dfc36185bfacf5b4b86362bf894e27fbb5123799f3adfa",
+      "width": 577,
+      "height": 887,
+      "long_side": 887,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "强阴影",
+        "纸张弯曲",
+        "四角被画面裁掉",
+        "蓝笔手写",
+        "手写压住印刷题干",
+        "微信压缩图"
+      ],
+      "has_handwriting": true,
+      "note": "Clean Code 书摊开页拍于地毯，蓝笔手写 'programming is more ... class' 压在印刷正文上，页面弯曲、阴影重，多角出画；长边887"
+    },
+    {
+      "file": "real/own_img24.jpg",
+      "sha256": "3659419fa1477457e2f534074558f8daa779639b268ee0c0ff63e53d0894c66e",
+      "width": 577,
+      "height": 822,
+      "long_side": 822,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "强阴影",
+        "灰底",
+        "蓝笔手写",
+        "四角被画面裁掉",
+        "微信压缩图"
+      ],
+      "has_handwriting": true,
+      "note": "暗桌面+键盘旁拍螺旋本，蓝笔英文手写（安全笔记），光照不均、阴影重；长边822"
+    },
+    {
+      "file": "real/own_img26.jpg",
+      "sha256": "07f86e72a820d147ff92f0b42613c0c6c6cb033fb8d47814adda31f4d5221fb0",
+      "width": 1042,
+      "height": 1222,
+      "long_side": 1222,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "严重歪斜",
+        "强阴影",
+        "纸张弯曲",
+        "四角被画面裁掉",
+        "蓝笔手写",
+        "手写压住印刷题干",
+        "印刷填空下划线与表格线密集",
+        "背面透印",
+        "彩色卷",
+        "微信压缩图"
+      ],
+      "has_handwriting": true,
+      "note": "English File 练习册（彩色插图+GLOSSARY表格+填空下划线），蓝笔手写答案填在印刷下划线上（Exercise 3/4），左页透印、螺旋装订、地毯背景；最贴近'手写答案试卷'场景，长边1222"
+    },
+    {
+      "file": "real/course_notes_1.jpg",
+      "sha256": "11e4a031764fb4328751a11d38251fb0792af91dbf3011a4d8f8041647de37b4",
+      "width": 2480,
+      "height": 3521,
+      "long_side": 3521,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "蓝笔手写",
+        "黑色笔手写答案",
+        "红笔手写",
+        "灰底"
+      ],
+      "has_handwriting": true,
+      "note": "英文手写课程笔记（图着色/邻域），蓝黑红青多色圆珠笔，手绘红蓝网格表格密集，纸放灰桌面拍，顶部阴影条；长边3521"
+    },
+    {
+      "file": "real/course_notes_9.jpg",
+      "sha256": "d771dbce7b535ac9f0da4bca6d2184deb37d4883d1315bc5007fd85b56c0a614",
+      "width": 2480,
+      "height": 3617,
+      "long_side": 3617,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "黑色笔手写答案",
+        "红笔手写",
+        "蓝笔手写",
+        "灰底"
+      ],
+      "has_handwriting": true,
+      "note": "英文手写笔记（IRLS/加权最小二乘），黑笔公式为主+红框+蓝号，灰桌面背景；长边3617"
+    },
+    {
+      "file": "real/course_notes_25.jpg",
+      "sha256": "5c0551c83ff4cecb8d014003896e1c1c396936964894d161fae10d9fa640b8c5",
+      "width": 2433,
+      "height": 3504,
+      "long_side": 3504,
+      "source_url": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "source_repo": "unknown（前一个 agent 未记录来源；其 dl.py 显示经 raw.githubusercontent.com 下载，GitHub 仓库名未能溯源核实）",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "黑色笔手写答案",
+        "灰底"
+      ],
+      "has_handwriting": true,
+      "note": "英文手写笔记（相机矩阵P=K[R,t]），几乎纯黑笔，灰桌面背景；长边3504"
+    },
+    {
+      "file": "real/pagedewarp_boston_a.jpg",
+      "sha256": "b7e3aac880412b7967c49b0b3271fb58a333a614fab0abf58e2bd137de3482f3",
+      "width": 3264,
+      "height": 2448,
+      "long_side": 3264,
+      "source_url": "https://github.com/mzucker/page_dewarp/tree/master/example_input",
+      "source_repo": "mzucker/page_dewarp",
+      "license": "MIT (page_dewarp LICENSE.txt: 'MIT License Copyright (c) 2016, Matt Zucker')",
+      "buckets": [
+        "严重歪斜",
+        "纸张弯曲",
+        "强阴影",
+        "灰底",
+        "四角被画面裁掉"
+      ],
+      "has_handwriting": false,
+      "note": "旧食谱书(Boston Cooking-School Cook Book)整页实拍，画面旋转90°，书页弯曲、边缘阴影、背景为桌面；长边3264"
+    },
+    {
+      "file": "real/pagedewarp_boston_b.jpg",
+      "sha256": "5a518c607a701c26b5e60c366df06e64c1b8124d4452d1a3d06c427c975fce38",
+      "width": 3264,
+      "height": 2448,
+      "long_side": 3264,
+      "source_url": "https://github.com/mzucker/page_dewarp/tree/master/example_input",
+      "source_repo": "mzucker/page_dewarp",
+      "license": "MIT (page_dewarp LICENSE.txt: 'MIT License Copyright (c) 2016, Matt Zucker')",
+      "buckets": [
+        "严重歪斜",
+        "纸张弯曲",
+        "强阴影",
+        "灰底",
+        "四角被画面裁掉"
+      ],
+      "has_handwriting": false,
+      "note": "同书另一页实拍，弯曲+阴影+旋转构图；长边3264"
+    },
+    {
+      "file": "real/pagedewarp_ling_a.jpg",
+      "sha256": "ca26ff9def88a52b9c64d7161036974fe6efd6843b4997e6415fc73f10fc3de8",
+      "width": 3456,
+      "height": 4608,
+      "long_side": 4608,
+      "source_url": "https://github.com/mzucker/page_dewarp/tree/master/example_input",
+      "source_repo": "mzucker/page_dewarp",
+      "license": "MIT (page_dewarp LICENSE.txt: 'MIT License Copyright (c) 2016, Matt Zucker')",
+      "buckets": [
+        "纸张弯曲",
+        "灰底",
+        "强阴影",
+        "背面透印",
+        "印刷填空下划线与表格线密集"
+      ],
+      "has_handwriting": false,
+      "note": "语言学论文摊开页实拍，页面明显弯曲、光照不均，左页背面透印，右页为密集印刷对照表；长边4608"
+    },
+    {
+      "file": "real/pagedewarp_ling_b.jpg",
+      "sha256": "445884e6fc2771527b42a0442dfeec7abb63e4df479d680e31f83e13c0ab3aac",
+      "width": 3456,
+      "height": 4608,
+      "long_side": 4608,
+      "source_url": "https://github.com/mzucker/page_dewarp/tree/master/example_input",
+      "source_repo": "mzucker/page_dewarp",
+      "license": "MIT (page_dewarp LICENSE.txt: 'MIT License Copyright (c) 2016, Matt Zucker')",
+      "buckets": [
+        "纸张弯曲",
+        "灰底",
+        "强阴影",
+        "背面透印"
+      ],
+      "has_handwriting": false,
+      "note": "同一论文另一页，弯曲+暗角阴影+左页透印；长边4608"
+    },
+    {
+      "file": "real/dewarpnet_1_1.png",
+      "sha256": "e241c565dc595cc28b5302344cafa8c7745011688232ed398353de499fee8492",
+      "width": 1137,
+      "height": 1521,
+      "long_side": 1521,
+      "source_url": "https://github.com/cvlab-stonybrook/DewarpNet/tree/master/eval/inp",
+      "source_repo": "cvlab-stonybrook/DewarpNet",
+      "license": "MIT (DewarpNet LICENSE: 'MIT License Copyright (c) 2019 CVLab@StonyBrook'; 仓库未对数据单独声明)",
+      "buckets": [
+        "纸张弯曲",
+        "灰底",
+        "强阴影"
+      ],
+      "has_handwriting": false,
+      "note": "飞利浦电动牙刷英文说明书折页实拍（与 DocUNet 1_1 为同一场景照片的另一版本），纸面弯曲、笔记本电脑灰背景、阴影；长边1521"
+    },
+    {
+      "file": "real/dewarpnet_4_2.png",
+      "sha256": "3ae2a70c541c2bc13961cdae68867adb4bc7c51fd256a9ef6db393351d5eb781",
+      "width": 796,
+      "height": 1609,
+      "long_side": 1609,
+      "source_url": "https://github.com/cvlab-stonybrook/DewarpNet/tree/master/eval/inp",
+      "source_repo": "cvlab-stonybrook/DewarpNet",
+      "license": "MIT (DewarpNet LICENSE: 'MIT License Copyright (c) 2019 CVLab@StonyBrook'; 仓库未对数据单独声明)",
+      "buckets": [
+        "纸张弯曲",
+        "强阴影",
+        "灰底",
+        "四角被画面裁掉"
+      ],
+      "has_handwriting": false,
+      "note": "皱褶热敏小票(Empire Pavilion)实拍，纸板背景，纸面多折痕；长边1609"
+    },
+    {
+      "file": "real/dewarpnet_13_2.png",
+      "sha256": "f11d9ebd12cdbb91bd292a41f5c716aba211dd64b1e787ee0763d123c0a7a114",
+      "width": 1416,
+      "height": 2115,
+      "long_side": 2115,
+      "source_url": "https://github.com/cvlab-stonybrook/DewarpNet/tree/master/eval/inp",
+      "source_repo": "cvlab-stonybrook/DewarpNet",
+      "license": "MIT (DewarpNet LICENSE: 'MIT License Copyright (c) 2019 CVLab@StonyBrook'; 仓库未对数据单独声明)",
+      "buckets": [
+        "彩色卷",
+        "纸张弯曲",
+        "四角被画面裁掉"
+      ],
+      "has_handwriting": false,
+      "note": "彩色优惠券页(Alka-Seltzer/One A Day，蓝橙大图+条码)实拍，瓦楞纸背景，纸边翘起；长边2115"
+    },
+    {
+      "file": "real/dewarpnet_14_2.png",
+      "sha256": "55442d582e09b9cc530360084ad490150caade55254a3d31ac4084dcf56e89e0",
+      "width": 1122,
+      "height": 1455,
+      "long_side": 1455,
+      "source_url": "https://github.com/cvlab-stonybrook/DewarpNet/tree/master/eval/inp",
+      "source_repo": "cvlab-stonybrook/DewarpNet",
+      "license": "MIT (DewarpNet LICENSE: 'MIT License Copyright (c) 2019 CVLab@StonyBrook'; 仓库未对数据单独声明)",
+      "buckets": [
+        "彩色卷",
+        "纸张弯曲",
+        "严重歪斜"
+      ],
+      "has_handwriting": false,
+      "note": "Ulta 彩色美妆目录页实拍，木地板背景，页面波浪形弯曲、构图歪斜；长边1455"
+    },
+    {
+      "file": "real/docunet_12_1.png",
+      "sha256": "12e628748e7cdbb63ee3ffc1a4d756c457b622ea8524a00860786b94001e7b10",
+      "width": 2008,
+      "height": 3102,
+      "long_side": 3102,
+      "source_url": "https://huggingface.co/datasets/AndrewDufren/DocUnet (mirror; zip 内目录 DocUNet_from_DocAligner，即 DocsaidLab 重打包的 DocUNet benchmark 实拍输入图)",
+      "source_repo": "AndrewDufren/DocUnet (DocUNet benchmark)",
+      "license": "镜像 README 声明 license: apache-2.0；DocUNet 原始数据集(CVPR2019)条款未在镜像中声明",
+      "buckets": [
+        "纸张弯曲",
+        "强阴影",
+        "灰底",
+        "四角被画面裁掉"
+      ],
+      "has_handwriting": false,
+      "note": "社区报纸页(Keeping You Posted, Pennysaver 2017-10-19)实拍，纸面弯曲、右侧阴影、上下出画；长边3102"
+    },
+    {
+      "file": "real/docunet_28_1.png",
+      "sha256": "ce19350f24dbe8aa041f92377c563534dc6654c7ca56213635191403ba3ea52d",
+      "width": 2384,
+      "height": 3190,
+      "long_side": 3190,
+      "source_url": "https://huggingface.co/datasets/AndrewDufren/DocUnet (mirror; zip 内目录 DocUNet_from_DocAligner，即 DocsaidLab 重打包的 DocUNet benchmark 实拍输入图)",
+      "source_repo": "AndrewDufren/DocUnet (DocUNet benchmark)",
+      "license": "镜像 README 声明 license: apache-2.0；DocUNet 原始数据集(CVPR2019)条款未在镜像中声明",
+      "buckets": [
+        "彩色卷",
+        "强阴影",
+        "纸张弯曲"
+      ],
+      "has_handwriting": false,
+      "note": "SPIE 杂志彩色跨页(OPTICS of Autonomous Vehicles)实拍，反光眩光+折痕+阴影；长边3190"
+    },
+    {
+      "file": "real/docunet_58_1.png",
+      "sha256": "5a89eca6fcdf2cc7e9d5a9a0aee5d3d8b471acf70c917bf9c0907a1fa21cdfec",
+      "width": 2550,
+      "height": 3300,
+      "long_side": 3300,
+      "source_url": "https://huggingface.co/datasets/AndrewDufren/DocUnet (mirror; zip 内目录 DocUNet_from_DocAligner，即 DocsaidLab 重打包的 DocUNet benchmark 实拍输入图)",
+      "source_repo": "AndrewDufren/DocUnet (DocUNet benchmark)",
+      "license": "镜像 README 声明 license: apache-2.0；DocUNet 原始数据集(CVPR2019)条款未在镜像中声明",
+      "buckets": [
+        "彩色卷",
+        "纸张弯曲",
+        "灰底"
+      ],
+      "has_handwriting": false,
+      "note": "日文游戏杂志彩色页(北林達也/池原きこと访谈)实拍，轻微弯曲、灰背景；长边3300"
+    },
+    {
+      "file": "real/docunet_65_1.png",
+      "sha256": "d78a24a3dac44f49453bcca4f30360d5384b5b05b36fb2adf039b441bc6041e3",
+      "width": 700,
+      "height": 2821,
+      "long_side": 2821,
+      "source_url": "https://huggingface.co/datasets/AndrewDufren/DocUnet (mirror; zip 内目录 DocUNet_from_DocAligner，即 DocsaidLab 重打包的 DocUNet benchmark 实拍输入图)",
+      "source_repo": "AndrewDufren/DocUnet (DocUNet benchmark)",
+      "license": "镜像 README 声明 license: apache-2.0；DocUNet 原始数据集(CVPR2019)条款未在镜像中声明",
+      "buckets": [
+        "纸张弯曲",
+        "强阴影",
+        "四角被画面裁掉"
+      ],
+      "has_handwriting": false,
+      "note": "皱褶 Shell 加油站小票实拍，折痕阴影重，上下出画；长边2821"
+    },
+    {
+      "file": "real/wechat_synth_course_notes_9.jpg",
+      "sha256": "92eab7131fec07d6be3ffb7f45c4cbfdc0487d06596fee577c1d2b42636979b8",
+      "width": 878,
+      "height": 1280,
+      "long_side": 1280,
+      "source_url": "derived: real/course_notes_9.jpg",
+      "source_repo": "synthetic",
+      "license": "未声明（来源无法溯源，勿对外再分发）",
+      "buckets": [
+        "微信压缩图",
+        "黑色笔手写答案",
+        "红笔手写",
+        "蓝笔手写",
+        "灰底"
+      ],
+      "has_handwriting": true,
+      "note": "模拟件：由 course_notes_9 重采样到长边1280+JPEG q72 重编码，模拟微信传输压缩，不冒充真实微信图",
+      "synthetic_downscale": true
+    },
+    {
+      "file": "real/wechat_synth_pagedewarp_ling_a.jpg",
+      "sha256": "389145851e708b2488d8819b35ee240dac9a0f9575420d70f70476f1016c4dba",
+      "width": 960,
+      "height": 1280,
+      "long_side": 1280,
+      "source_url": "derived: real/pagedewarp_ling_a.jpg",
+      "source_repo": "synthetic",
+      "license": "MIT (派生自 page_dewarp 图)",
+      "buckets": [
+        "微信压缩图",
+        "纸张弯曲",
+        "灰底",
+        "背面透印"
+      ],
+      "has_handwriting": false,
+      "note": "模拟件：由 pagedewarp_ling_a 重采样到长边1280+JPEG q72，模拟聊天软件压缩",
+      "synthetic_downscale": true
+    }
+  ]
+}

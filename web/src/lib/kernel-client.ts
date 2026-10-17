@@ -163,6 +163,11 @@ const KERNEL_ORIGIN: string =
   (import.meta.env?.VITE_KERNEL_ORIGIN as string | undefined)?.replace(/\/$/, '') ??
   'http://127.0.0.1:26791';
 
+/** 按句柄取回产物的绝对地址（内核 `GET /api/staged/<sha256>`）。 */
+export function kernelStagedUrl(handleId: string): string {
+  return `${KERNEL_ORIGIN}/api/staged/${encodeURIComponent(handleId)}`;
+}
+
 /**
  * 开发态端点约定。**内核 `kernel/api/` 目前是空壳**（见 kernel/api/__init__.py），
  * 这两个端点 + 上传端点等内核在 M-1/M0 补齐。路径与 M4 宿主转发口径对齐

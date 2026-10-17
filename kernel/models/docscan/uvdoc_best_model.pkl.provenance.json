@@ -1,0 +1,14 @@
+{
+  "name": "UVDoc best_model（弯曲拉直，本仓重命名为 uvdoc_best_model.pkl）",
+  "source": "https://github.com/tanguymagne/UVDoc/blob/main/model/best_model.pkl",
+  "sourceRevision": "4c9b82b537057aff2526e6dd118a847cdd072e82",
+  "sourceModelSha256": "7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23",
+  "conversion": {
+    "tool": "无转换：直接取仓库内 git blob 的原始 torch checkpoint（非 LFS，实测 load_state_dict 通过）",
+    "version": "torch 2.14.1 实测可加载（probe geometry REPORT「UVDoc」段）",
+    "opset": null
+  },
+  "onnxSha256": "7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23",
+  "license": "MIT",
+  "licenseFile": "https://github.com/tanguymagne/UVDoc/blob/main/LICENSE（读的是 LICENSE 正文：\"MIT License, Copyright (c) 2023 Tanguy MAGNE\"；权重与仓库同许可，未随包声明例外）"
+}

@@ -53,13 +53,35 @@ def test_provider_degradation_is_visible(report):
 
 
 def test_capability_domains_are_all_reported(report):
-    """四个能力域都要在报告里出现：idphoto 就绪、docscan 是桩、print 只有门禁、kernel 自述。"""
+    """四个能力域都要在报告里出现：idphoto 就绪、docscan 几何段已接线（M0）、
+    print 只有门禁、kernel 自述。"""
     by_module = {}
     for cap in report["capabilities"]:
         by_module.setdefault(cap["module"], []).append(cap["state"])
     assert set(by_module) >= {"idphoto", "docscan", "print", "kernel"}
     assert set(by_module["idphoto"]) == {"ready"}
-    assert set(by_module["docscan"]) == {"not_implemented"}
+    # M0 接线后：detect/rectify/export_pdf 是 ready，拉直按 D-4 视本机 torch 而定，
+    # 增强/擦除/整页流水线三条仍是桩 —— 「注册了但没实现」必须继续如实显示。
+    docscan = {c["ref"]: c["state"] for c in report["capabilities"] if c["module"] == "docscan"}
+    assert docscan["toolbox.docscan.detect@1.0"] == "ready"
+    assert docscan["toolbox.docscan.rectify@1.0"] == "ready"
+    assert docscan["toolbox.docscan.export_pdf@1.0"] == "ready"
+    assert docscan["toolbox.docscan.erase_handwriting@1"] == "not_implemented"
+    assert "not_implemented" in set(docscan.values()) and "ready" in set(docscan.values())
+
+
+def test_dewarp_state_matches_whether_torch_ships(report):
+    """§D-4：不带 torch 时，拉直在**能力清单**里显示为「未随包提供」，
+    不许显示成「已尝试且无需拉直」，也不许整条从清单里消失。"""
+    import importlib.util
+
+    dewarp = [c for c in report["capabilities"] if c["ref"] == "toolbox.docscan.dewarp@1.0"]
+    assert len(dewarp) == 1, "拉直这条必须在册 —— 消失就等于装看不见"
+    shipped = importlib.util.find_spec("torch") is not None
+    assert dewarp[0]["state"] == ("ready" if shipped else "not_implemented")
+    if not shipped:
+        assert "未随包提供" in dewarp[0]["note"]
+        assert "ANTTOOLBOX_PACK_TORCH" in dewarp[0]["note"]
 
 
 def test_serving_block_says_loopback_only(report):

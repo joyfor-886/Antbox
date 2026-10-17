@@ -1,0 +1,14 @@
+{
+  "name": "MODNet 人像抠图（ photographic portrait matting）",
+  "source": "https://github.com/Zeyi-Lin/HivisionIDPhotos/releases/download/pretrained-model/modnet_photographic_portrait_matting.onnx",
+  "sourceRevision": "pretrained-model（HivisionIDPhotos 的权重 release tag，发布于 2023-07-03；上游未随附件公布校验和）",
+  "sourceModelSha256": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
+  "conversion": {
+    "tool": "无转换：直接取上游导出的 ONNX（本仓只重命名去掉了 photographic_portrait_matting 后缀）",
+    "version": "pytorch 1.7（读自 ONNX producer_version / ir_version 6）",
+    "opset": 11
+  },
+  "onnxSha256": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
+  "license": "Apache-2.0",
+  "licenseFile": "https://github.com/ZHKKKe/MODNet/blob/master/LICENSE（正文 Apache-2.0 已读；MODNet README 的 License 段明写 \"The code, models, and demos in this repository ... are released under the Apache License 2.0\"，即权重本身也在覆盖内。分发方 HivisionIDPhotos 仓根 LICENSE 同为 Apache-2.0，两处一致）"
+}

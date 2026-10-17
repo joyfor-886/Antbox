@@ -41,37 +41,21 @@ def make_page(w=900, h=700, *, tilt=6.0, paper=240, desk=90, inset=0):
     return np.ascontiguousarray(rgb), q.astype(np.float32)
 
 
-# ---------- 假推理会话：把 find_edges 的判决路径与真权重解绑 ----------
+# ---------- 假检测器：把 find_edges 的判决路径与「候选怎么来的」解绑 ----------
 
 
-def fake_heatmap(shape_hw, quad, peaks, sigma=4.0):
-    """32×32 热图上按角点放高斯团；`_run_heatmap` 反解回近似四角与峰值（=置信度代理）。"""
-    H, W = shape_hw[0], shape_hw[1]
-    gh = gw = 32
-    hm = np.zeros((1, 4, gh, gw), np.float32)
-    ys, xs = np.mgrid[0:gh, 0:gw].astype(np.float32)
-    for i, (x, y) in enumerate(np.asarray(quad, np.float32).reshape(-1, 2)):
-        fx, fy = x / (W - 1) * (gw - 1), y / (H - 1) * (gh - 1)
-        hm[0, i] = np.exp(-((xs - fx) ** 2 + (ys - fy) ** 2) / (2.0 * sigma ** 2)) * peaks[i]
-    return hm
+def fake_detect(quad, conf, method="fake"):
+    """返回一个替身 `detect_quad`：给定四角与 confidence，只看判决不看来源。"""
+
+    def _det(rgb, **kw):
+        return {"quad": None if quad is None else np.asarray(quad, np.float32),
+                "confidence": float(conf), "method": method,
+                "evidence": {"stub": True}}
+    return _det
 
 
-class FakeSession:
-    def __init__(self, heatmap):
-        self.hm = heatmap
-        self.input_names = ("img",)
-        self.output_names = ("heatmap",)
-
-    @property
-    def ready(self):
-        return True
-
-    def run(self, feeds):
-        return [self.hm]
-
-
-def use_fake(monkeypatch, heatmap):
-    monkeypatch.setattr(G, "_edge_session", lambda weight: FakeSession(heatmap))
+def use_detect(monkeypatch, quad, conf):
+    monkeypatch.setattr(G.classical, "detect_quad", fake_detect(quad, conf))
 
 
 # ================= 1. 退化四边形必被 flag =================
@@ -139,10 +123,9 @@ def test_aspect_out_of_paper_range_flagged():
 # ================= 2. find_edges：判决顺序与降级 =================
 
 
-def test_find_edges_auto_pass_via_fake_model(monkeypatch):
+def test_find_edges_auto_pass_from_detector(monkeypatch):
     rgb, q = make_page()
-    H, W = rgb.shape[:2]
-    use_fake(monkeypatch, fake_heatmap((H, W), q, [0.92] * 4))
+    use_detect(monkeypatch, q, 0.92)
     res = G.find_edges(rgb)
     assert res["quad"] is not None and len(res["quad"]) == 4
     assert res["confidence"] > G.CONF_THRESHOLD, res["confidence"]
@@ -151,14 +134,12 @@ def test_find_edges_auto_pass_via_fake_model(monkeypatch):
     assert set(res["timings"]) == {"model", "check"}
     assert {"quad", "confidence", "flags", "needs_review", "reason", "timings"} <= set(res)
     got = np.asarray(res["quad"], np.float32)
-    # 32×32 的角点热图粒度约 28px/格，反解回的四角容差按 2 格算
-    assert float(np.abs(got - q).max()) < 60.0, "假热图反解回的四角应当落在输入四角附近"
+    assert float(np.abs(got - q).max()) < 1.0, "四角必须原样过自检，不许被改写"
 
 
 def test_low_confidence_goes_to_review_even_with_good_shape(monkeypatch):
     rgb, q = make_page()
-    H, W = rgb.shape[:2]
-    use_fake(monkeypatch, fake_heatmap((H, W), q, [0.52, 0.9, 0.9, 0.9]))
+    use_detect(monkeypatch, q, 0.52)
     res = G.find_edges(rgb)
     assert res["confidence"] < G.CONF_THRESHOLD
     assert "low_confidence" in res["flags"] and res["needs_review"] is True
@@ -170,46 +151,44 @@ def test_geometry_gate_overrules_high_confidence(monkeypatch):
     用满配 confidence 喂一个 13_2 式退化四边形 —— 阈值说了算的话它就会自动放行。
     """
     rgb, _ = make_page()
-    H, W = rgb.shape[:2]
     bad = np.array([[140, 120], [520, 130], [500, 430], [141, 124]], np.float32)
-    use_fake(monkeypatch, fake_heatmap((H, W), bad, [0.97] * 4))
+    use_detect(monkeypatch, bad, 0.97)
     res = G.find_edges(rgb)
     assert res["confidence"] > G.CONF_THRESHOLD, res["confidence"]
     assert "degenerate_quad" in res["flags"] and res["needs_review"] is True
 
 
-def test_find_edges_short_heatmap_is_edge_not_found(monkeypatch):
-    """只给 3 个角团 → 第 4 角反解不出来 → 满四角不成立，判人工确认（不硬猜第四角）。"""
-    rgb, q = make_page()
-    H, W = rgb.shape[:2]
-    hm = fake_heatmap((H, W), q, [0.9, 0.9, 0.9, 0.05])
-    use_fake(monkeypatch, hm)
+def test_find_edges_no_candidate_is_edge_not_found(monkeypatch):
+    """检测器给不出框（三路候选全空）→ 判人工确认，不硬猜四个角。"""
+    rgb, _ = make_page()
+    use_detect(monkeypatch, None, 0.0)
     res = G.find_edges(rgb)
     assert res["quad"] is None and "edge_not_found" in res["flags"]
     assert res["needs_review"] is True
 
 
-def test_find_edges_missing_weight_does_not_raise(monkeypatch):
-    """缺权重 = 一条结构化状态，不是故障（§4.4 WEIGHT_MISSING / paths 的教训）。"""
-    rgb, _ = make_page()
-    monkeypatch.setattr(G, "HEATMAP_WEIGHT", "definitely_not_installed.onnx")
+def test_find_edges_needs_no_weight(monkeypatch):
+    """找边这一路**没有权重可缺**：DocAligner 出局后不许再留「缺权重」这条假告警。"""
+    rgb, q = make_page()
+    from kernel.shared import paths
+    monkeypatch.setattr(paths, "weight_path", lambda name, module=None: None)
+    use_detect(monkeypatch, q, 0.9)
     res = G.find_edges(rgb)
-    assert res["quad"] is None
-    assert res["flags"][0] == "weight_missing"
-    assert res["needs_review"] is True and "权重" in res["reason"]
-    assert set(res["timings"]) == {"model", "check"}
+    assert "weight_missing" not in res["flags"], res["flags"]
+    assert res["weight"] is None and res["needs_review"] is False
+    assert set(G.describe()) >= {"edge", "dewarp"}
+    assert G.describe()["edge"]["weights"] == []
 
 
-def test_find_edges_swallows_inference_error(monkeypatch):
+def test_find_edges_swallows_detector_error(monkeypatch):
     rgb, _ = make_page()
 
-    class Boom(FakeSession):
-        def run(self, feeds):
-            raise RuntimeError("EP 崩了")
+    def boom(arr, **kw):
+        raise RuntimeError("检测器炸了")
 
-    monkeypatch.setattr(G, "_edge_session", lambda weight: Boom(None))
+    monkeypatch.setattr(G.classical, "detect_quad", boom)
     res = G.find_edges(rgb)
-    assert res["quad"] is None and "model_error" in res["flags"] and res["needs_review"] is True
+    assert res["quad"] is None and "detector_error" in res["flags"] and res["needs_review"] is True
 
 
 # ================= 3. rectify：自带 ≥2mm 安全边 =================
@@ -362,8 +341,8 @@ def test_naive_resize_upsample_is_the_wrong_convention():
 def test_describe_reports_weights_without_loading():
     d = G.describe()
     assert d["conf_threshold"] == 0.6 and d["safety_px"] == 24
-    for key in ("edge", "edge_point", "dewarp"):
-        assert key in d and "weight" in d[key]
+    assert d["edge"]["weights"] == [] and d["edge"]["model"] == "classical"
+    assert "weight" in d["dewarp"]
     assert d["a4_portrait"] == [2480, 3508]
 
 
@@ -374,7 +353,9 @@ def test_register_expected_weights_is_idempotent():
     G.register_expected_weights()
     after = paths.EXPECTED_WEIGHTS["docscan"]
     assert len(after) == len(set(after)) >= len(before)
-    assert sum(1 for w in after if w[0] == G.HEATMAP_WEIGHT) == 1
+    assert sum(1 for w in after if w[0] == G.UVDOC_WEIGHT) == 1
+    assert not [w for w in after if w[0].endswith(".onnx")], \
+        "找边不许再登记任何 ONNX 权重（DocAligner 已出局）"
 
 
 def test_kernel_engine_imports_no_ui_framework():
@@ -385,26 +366,77 @@ def test_kernel_engine_imports_no_ui_framework():
 
 # ================= 7. 25 张真实样张复现（闸门式，默认 skip）=================
 
-ARTIFACT = os.path.join(os.path.dirname(__file__), "artifacts", "geometry_result.json")
+ARTIFACT = os.path.join(os.path.dirname(__file__), "artifacts", "classical_bench.json")
+SAMPLES = os.environ.get(
+    "ANTTOOLBOX_SAMPLES",
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), "samples", "real"),
+)
+
+
+def test_bench_artifact_is_self_consistent():
+    """产物里的数必须自洽：放行样本的角点误差、DocAligner 对照数都从同一份 GT 来。
+
+    这条**不需要样张**，所以默认就跑 —— 它守的是「写进 docstring 的那几个数还成立吗」。
+    """
+    import json
+    d = json.load(open(ARTIFACT, encoding="utf-8"))
+    assert d["meta"]["n_samples"] == 25
+    assert d["meta"]["corner_err_metric"] == "mean of 4 canonical-corner euclid dist vs GT px"
+    accepted = [r for r in d["rows"] if r["accepted"]]
+    assert len(accepted) == d["meta"]["auto_accepted"]
+    with_gt = [r for r in accepted if r["corner_err_mean_px"] is not None]
+    assert all(r["corner_err_mean_px"] <= 100.0 for r in with_gt), \
+        "自动放行里不许有角点误差 >100px 的（静默出错）"
+    assert d["meta"]["docaligner"]["auto_accepted_same_gate"] == 3
+    assert d["meta"]["docaligner"]["corner_err_median_returned_px"] == pytest.approx(127.6, abs=0.2)
+
+
+@pytest.mark.skipif(not os.path.isdir(SAMPLES), reason=f"样张不在位：{SAMPLES}")
+def test_classical_bench_gate():
+    """真跑 25 张：验收的是**没有静默放行**，不是放行率（§C-4：失败的产品答案是手动四角）。
+
+    样张不进版本库（§7 隐私），所以这条只在挂了样张的机器上跑；数值快照存在
+    `artifacts/classical_bench.json`，由 `tools/` 之外的一次性脚本生成。
+    """
+    import json
+    d = json.load(open(ARTIFACT, encoding="utf-8"))
+    gt = {r["name"]: r for r in d["gt"]["records"]}
+    errs, accepted = [], []
+    for row in d["rows"]:
+        f = next((x for x in os.listdir(SAMPLES) if x.startswith(row["name"] + ".")), None)
+        assert f, row["name"]
+        img = cv2.imread(os.path.join(SAMPLES, f))
+        res = G.find_edges(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        acc = res["quad"] is not None and not res["flags"] and res["confidence"] >= 0.6
+        assert acc == row["accepted"], f"{row['name']} 放行判决变了：{res['flags']}"
+        if not acc:
+            continue
+        accepted.append(row["name"])
+        g = gt.get(row["name"])
+        if g and g.get("gt") in ("refined", "coarse"):
+            errs.append(float(np.mean([np.hypot(*(np.array(g["corners"][c]) -
+                                                 np.array(res["quad"][i])))
+                                       for i, c in enumerate(("tl", "tr", "br", "bl"))])))
+    assert len(accepted) >= 5, f"无模型档放行数退化了：{accepted}"
+    assert not [e for e in errs if e > 100.0], f"自动放行里出现静默出错：{errs}"
 
 
 @pytest.mark.skipif(not os.environ.get("ANTTOOLBOX_GEO_BENCH"),
                     reason="真样张复跑：ANTTOOLBOX_GEO_BENCH=1 时校验产物与两条硬验收")
 def test_geometry_artifact_gate():
-    """产物由主线用 geo venv 生成（要 onnx 权重 + 25 张样张，样张不进版本库 §7 隐私）。
+    """产物由 `tools` 之外的一次性脚本生成（要 25 张样张，样张不进版本库 §7 隐私）。
 
-    断言的是**验收本身**：4 例静默出错全被 flag，2 张干净检出全放行。
+    断言的是**验收本身**：DocAligner 那 4 例静默出错在无模型档里不许变成静默放行。
     """
     import json
-    if not os.path.isfile(ARTIFACT):
-        pytest.skip(f"产物不在位：{ARTIFACT}")
     rows = json.load(open(ARTIFACT, encoding="utf-8"))["rows"]
     assert len(rows) == 25
     by = {r["name"]: r for r in rows}
     silent = ("dewarpnet_13_2", "dewarpnet_14_2", "dewarpnet_1_1", "own_img1")
-    clean = ("dewarpnet_4_2", "own_img24")
-    assert all(by[n]["needs_review"] for n in silent), "4 例静默出错必须全部被 flags 逮住"
-    assert all(not by[n]["needs_review"] for n in clean), "干净检出不许被误推人工确认"
+    for n in silent:
+        r = by[n]
+        assert not r["accepted"] or (r["corner_err_mean_px"] or 0) <= 60.0, \
+            f"{n}：既不能静默放行，也不能放行时角点误差还很大"
+    assert by["own_img24"]["needs_review"] is False, "干净检出不许被误推人工确认"
     assert all("flags" in r and "confidence" in r and "timings" in r for r in rows)
-    # 找边确实跑在真权重上：模型耗时不可能是 0
-    assert any(r["timings"]["model"] > 0.01 for r in rows)
+    assert any(r["timings"]["model"] > 0.0 for r in rows)

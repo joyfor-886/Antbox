@@ -3,7 +3,7 @@
 来源：UVDoc 官方仓库 `model.py`（**MIT**，见 ANTOOLBOX.md §8「权重在 git 里、许可最干净」），
 逐行照抄、未改结构 —— 改了 `load_state_dict` 就对不上 `uvdoc_best_model.pkl` 的键。
 之所以 vendored 进来而不是 `sys.path` 去探针目录里 import：内核不能依赖某台机器上的
-外部 checkout，Windows 打包态更没有 `anttoolbox-probe/`。
+外部 checkout，Windows 打包态更没有研究目录。
 
 只在 `torch` 可用时才 import 到；主运行 venv 没有 torch 时 `geometry.dewarp` 直接降级，
 这个模块连加载都不会发生。

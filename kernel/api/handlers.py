@@ -29,6 +29,15 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
     inference_status: dict = {}
     formats: dict = {}
     layout: dict = {}
+    # 能力表**先**加载：docscan 的权重清单是在装配 capability 时登记进
+    # `shared.paths.EXPECTED_WEIGHTS` 的（geometry 明写这个副作用归装配方），
+    # 顺序反过来会让 `/api/status` 这一次回答「docscan 无期望权重」、下一次又报有。
+    capabilities = []
+    try:
+        from kernel.capabilities import REGISTRY
+        capabilities = [c.describe() for c in REGISTRY.list()]
+    except Exception as ex:  # noqa: BLE001
+        problems.append(f"能力表加载失败：{type(ex).__name__}: {ex}")
     try:
         weights = paths.weights_status()
         missing = [r for r in weights if not r["ready"] and not r["optional"]]
@@ -48,19 +57,22 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
     except Exception as ex:  # noqa: BLE001
         problems.append(f"位置探测失败：{type(ex).__name__}: {ex}")
 
-    capabilities = []
-    try:
-        from kernel.capabilities import REGISTRY
-        capabilities = [c.describe() for c in REGISTRY.list()]
-    except Exception as ex:  # noqa: BLE001
-        problems.append(f"能力表加载失败：{type(ex).__name__}: {ex}")
-
     try:
         algo = algo_const_check()
     except Exception as ex:  # noqa: BLE001
         algo = {"ok": False, "error": f"{type(ex).__name__}: {ex}", "mismatches": []}
     for miss in algo.get("mismatches", []):
         problems.append(f"算法常量与源码不一致（陈旧字节码）：{miss['module']}.{miss['name']}")
+
+    try:
+        provenance_report = provenance_check()
+    except Exception as ex:  # noqa: BLE001
+        # 连核对本身都挂了（目录权限、磁盘不可读）也要变成一条 problems：
+        # 只把异常吞进一个 `error` 字段，界面看见的就是「一切正常」。
+        problems.append(f"权重溯源核对失败：{type(ex).__name__}: {ex}")
+        provenance_report = {"ok": False, "error": f"{type(ex).__name__}: {ex}", "problems": []}
+    for p in provenance_report.get("problems", []):
+        problems.append(p)
 
     plan = (inference_status.get("plan") or {})
     return {
@@ -73,6 +85,7 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
         "weights": weights,
         "missing": missing,
         "weight_dirs": _weight_dirs(),
+        "weight_provenance": provenance_report,
         "algo_freeze": algo,
         "inference": {"plan": plan, "default_prefer": inference.DEFAULT_PREFER,
                       "env_override": inference_status.get("env_override"),
@@ -119,10 +132,9 @@ def _ui_free() -> dict:
 def _weight_dirs() -> dict:
     """每个模块目录里**实际在盘上**的文件。
 
-    为什么需要这一栏：`shared.paths.EXPECTED_WEIGHTS` 里 docscan 的期望清单还是空的
-    （选型归主线，M0 之后由接线方登记），只报「docscan 无期望权重」会掩盖另一件事——
-    目录里其实已经躺了 DocAligner/UVDoc 的权重文件。状态端点要说的是「盘上有什么」，
-    不是「我以为该有什么」。
+    为什么需要这一栏：`EXPECTED_WEIGHTS` 是「我们期望有什么」，盘上有什么是另一件事
+    （手工补档、半途中断、遗留旧权重都会让两者不一样）。状态端点要说的是「盘上有什么」，
+    不是「我以为该有什么」；`weight_provenance` 那一栏再把每份文件对到它的溯源旁证上。
     """
     out = {}
     for m in paths.MODULES:
@@ -194,6 +206,20 @@ def algo_const_check() -> dict:
     return {"ok": not mismatches, "checked": checked, "mismatches": mismatches,
             "why": "比对「源码顶层数字常量」与「进程里生效值」，抓 __pycache__ 落后于源码的假回归",
             "fix_if_mismatch": "删掉 kernel/**/__pycache__ 后重启内核（不要改 engine 源码）"}
+
+
+def provenance_check() -> dict:
+    """权重溯源旁证（§8.1 第 4 条）：**盘上每份权重旁边必须有一份 `.provenance.json`，
+    且里面的 `onnxSha256` 等于文件本体**。
+
+    为什么值得进状态端点：这条路线的代价是「权重外置、换档不用重打包」，
+    代价的另一面就是「这台机器上这份 onnx 从哪儿来、许可是什么」要当场答得出来。
+    证件照那条线上 RVM 的「只有 GPL-3.0、权重无单独授权」最后是**下架不发** ——
+    这类问题在装机当场看见比在法务邮件里看见便宜得多。机制与陈旧字节码那条同构：
+    只如实上报，不抛异常。
+    """
+    from kernel.shared import provenance
+    return provenance.check()
 
 
 # ── POST /api/images ────────────────────────────────────────────────────────
