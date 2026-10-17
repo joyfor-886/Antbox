@@ -1,0 +1,410 @@
+"""`kernel/engine/docscan/geometry.py` 的测试：几何自检必须逮住静默出错、裁切必须自带 2mm、
+拉直必须 gate 在裁边之后、remap 必须等价于 torch、缺权重不许抛异常。
+
+主运行 venv 没有 torch（只有 onnxruntime），所以：
+* 找边的**判决逻辑**用假热图会话测，不碰真权重 —— 快且逐位确定；
+* 真权重/真样张那两条（remap 等价、25 张复现产物）用 `importorskip` / 环境变量闸门，
+  缺依赖就 skip，**绝不把「没装依赖」报成「算法坏了」**（§4.4 同一口径）。
+"""
+
+import os
+
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+
+from kernel.engine.docscan import geometry as G   # noqa: E402
+
+# ---------- 合成样张：灰桌 + 略歪的白纸（带正文），是自检的稳定底座 ----------
+
+
+def make_page(w=900, h=700, *, tilt=6.0, paper=240, desk=90, inset=0):
+    """返回 (rgb, 纸的真四角 TL/TR/BR/BL)。inset>0 时四角整体往里缩 = 「框画在纸内部」。
+
+    纸只占画面 2/3：四角离画框足够远，喂给假热图时角团不会被网格边界切掉。
+    """
+    rgb = np.full((h, w, 3), desk, np.uint8)
+    cx, cy = w / 2.0, h / 2.0
+    pw, ph = w * 0.66, h * 0.72
+    box = cv2.boxPoints(((cx, cy), (pw, ph), tilt))
+    cv2.fillPoly(rgb, [np.int32(box)], (paper, paper, paper))
+    for k in range(12):                                # 「正文」：等距黑条，给墨密度用
+        y = int(cy - ph / 2 + 30 + k * (ph - 60) / 11)
+        cv2.line(rgb, (int(cx - pw / 2 + 46), y), (int(cx + pw / 2 - 46), y), (28, 28, 28), 4)
+    order = np.array([box[1], box[2], box[3], box[0]], np.float32)
+    q = G.order_points(order)
+    if inset:
+        c = q.mean(0)
+        span = max(float(np.hypot(*(q[2] - q[0]))), 1.0)
+        q = c + (q - c) * (1.0 - inset / span)
+    return np.ascontiguousarray(rgb), q.astype(np.float32)
+
+
+# ---------- 假推理会话：把 find_edges 的判决路径与真权重解绑 ----------
+
+
+def fake_heatmap(shape_hw, quad, peaks, sigma=4.0):
+    """32×32 热图上按角点放高斯团；`_run_heatmap` 反解回近似四角与峰值（=置信度代理）。"""
+    H, W = shape_hw[0], shape_hw[1]
+    gh = gw = 32
+    hm = np.zeros((1, 4, gh, gw), np.float32)
+    ys, xs = np.mgrid[0:gh, 0:gw].astype(np.float32)
+    for i, (x, y) in enumerate(np.asarray(quad, np.float32).reshape(-1, 2)):
+        fx, fy = x / (W - 1) * (gw - 1), y / (H - 1) * (gh - 1)
+        hm[0, i] = np.exp(-((xs - fx) ** 2 + (ys - fy) ** 2) / (2.0 * sigma ** 2)) * peaks[i]
+    return hm
+
+
+class FakeSession:
+    def __init__(self, heatmap):
+        self.hm = heatmap
+        self.input_names = ("img",)
+        self.output_names = ("heatmap",)
+
+    @property
+    def ready(self):
+        return True
+
+    def run(self, feeds):
+        return [self.hm]
+
+
+def use_fake(monkeypatch, heatmap):
+    monkeypatch.setattr(G, "_edge_session", lambda weight: FakeSession(heatmap))
+
+
+# ================= 1. 退化四边形必被 flag =================
+
+
+@pytest.mark.parametrize("quad,label", [
+    # 两个角重合 + 一条塌边：dewarpnet_13_2 的真实形状
+    ([[140, 120], [520, 130], [500, 430], [141, 124]], "collapsed_corner"),
+    # 只框到上半张：dewarpnet_14_2 的形状（上下边明显不等 → 梯形）
+    ([[200, 120], [560, 130], [640, 300], [160, 305]], "half_page_trapezoid"),
+    # 极窄薄片
+    ([[300, 100], [340, 100], [345, 480], [295, 480]], "sliver"),
+    # 上下边差约 30% 的梯形：透视上不像任何一张纸
+    ([[200, 120], [600, 130], [700, 430], [120, 420]], "uneven_opposite_edges"),
+])
+def test_degenerate_quad_is_always_flagged(quad, label):
+    rgb, _ = make_page()
+    res = G.check_quad(rgb, np.array(quad, np.float32))
+    assert "degenerate_quad" in res["flags"], label
+    assert res["needs_review"] is True
+
+
+def test_clean_rect_quad_passes_gate():
+    rgb, q = make_page()
+    res = G.check_quad(rgb, q)
+    assert res["flags"] == [], res["flags"]
+    assert res["needs_review"] is False and res["reason"] is None
+
+
+def test_inset_quad_flagged_as_crop_inside_page():
+    """四角整体往纸里缩：裁下去必然切进正文 —— 靠像素证据逮，不靠置信度。"""
+    rgb, q = make_page(inset=150)
+    res = G.check_quad(rgb, q)
+    assert set(res["flags"]) & {"crop_line_inside_page", "no_crop_boundary",
+                                "crop_hides_content"}, res["flags"]
+    assert res["needs_review"] is True
+
+
+def test_full_frame_quad_and_tiny_target_flagged():
+    rgb, _ = make_page()
+    W, H = rgb.shape[1], rgb.shape[0]
+    frame = G.check_quad(rgb, np.array([[0, 0], [W - 1, 0], [W - 1, H - 1], [0, H - 1]],
+                                       np.float32))
+    assert "quad_is_frame" in frame["flags"]
+    tiny = G.check_quad(rgb, np.array([[430, 330], [470, 330], [470, 370], [430, 370]],
+                                      np.float32))
+    assert "target_too_small" in tiny["flags"]
+
+
+def test_broken_quad_is_review_not_crash():
+    rgb, _ = make_page()
+    with pytest.raises(ValueError):            # 连坐标形状都不是：这是调用方的 bug，得响
+        G.check_quad(rgb, "junk")
+    for bad in (None, [[0, 0], [1, 1]], np.full((4, 2), np.nan), []):
+        res = G.check_quad(rgb, bad)
+        assert res["quad"] is None and res["needs_review"] is True, bad
+
+
+def test_aspect_out_of_paper_range_flagged():
+    rgb, _ = make_page()
+    res = G.check_quad(rgb, np.array([[10, 330], [890, 326], [890, 356], [10, 360]], np.float32))
+    assert "off_paper_aspect" in res["flags"]
+
+
+# ================= 2. find_edges：判决顺序与降级 =================
+
+
+def test_find_edges_auto_pass_via_fake_model(monkeypatch):
+    rgb, q = make_page()
+    H, W = rgb.shape[:2]
+    use_fake(monkeypatch, fake_heatmap((H, W), q, [0.92] * 4))
+    res = G.find_edges(rgb)
+    assert res["quad"] is not None and len(res["quad"]) == 4
+    assert res["confidence"] > G.CONF_THRESHOLD, res["confidence"]
+    assert res["flags"] == [], res["flags"]
+    assert res["needs_review"] is False and res["reason"] is None
+    assert set(res["timings"]) == {"model", "check"}
+    assert {"quad", "confidence", "flags", "needs_review", "reason", "timings"} <= set(res)
+    got = np.asarray(res["quad"], np.float32)
+    # 32×32 的角点热图粒度约 28px/格，反解回的四角容差按 2 格算
+    assert float(np.abs(got - q).max()) < 60.0, "假热图反解回的四角应当落在输入四角附近"
+
+
+def test_low_confidence_goes_to_review_even_with_good_shape(monkeypatch):
+    rgb, q = make_page()
+    H, W = rgb.shape[:2]
+    use_fake(monkeypatch, fake_heatmap((H, W), q, [0.52, 0.9, 0.9, 0.9]))
+    res = G.find_edges(rgb)
+    assert res["confidence"] < G.CONF_THRESHOLD
+    assert "low_confidence" in res["flags"] and res["needs_review"] is True
+
+
+def test_geometry_gate_overrules_high_confidence(monkeypatch):
+    """§C-4 的核心：4 例静默出错的置信度与干净检出重叠，只能靠形状/像素证据拦。
+
+    用满配 confidence 喂一个 13_2 式退化四边形 —— 阈值说了算的话它就会自动放行。
+    """
+    rgb, _ = make_page()
+    H, W = rgb.shape[:2]
+    bad = np.array([[140, 120], [520, 130], [500, 430], [141, 124]], np.float32)
+    use_fake(monkeypatch, fake_heatmap((H, W), bad, [0.97] * 4))
+    res = G.find_edges(rgb)
+    assert res["confidence"] > G.CONF_THRESHOLD, res["confidence"]
+    assert "degenerate_quad" in res["flags"] and res["needs_review"] is True
+
+
+def test_find_edges_short_heatmap_is_edge_not_found(monkeypatch):
+    """只给 3 个角团 → 第 4 角反解不出来 → 满四角不成立，判人工确认（不硬猜第四角）。"""
+    rgb, q = make_page()
+    H, W = rgb.shape[:2]
+    hm = fake_heatmap((H, W), q, [0.9, 0.9, 0.9, 0.05])
+    use_fake(monkeypatch, hm)
+    res = G.find_edges(rgb)
+    assert res["quad"] is None and "edge_not_found" in res["flags"]
+    assert res["needs_review"] is True
+
+
+def test_find_edges_missing_weight_does_not_raise(monkeypatch):
+    """缺权重 = 一条结构化状态，不是故障（§4.4 WEIGHT_MISSING / paths 的教训）。"""
+    rgb, _ = make_page()
+    monkeypatch.setattr(G, "HEATMAP_WEIGHT", "definitely_not_installed.onnx")
+    res = G.find_edges(rgb)
+    assert res["quad"] is None
+    assert res["flags"][0] == "weight_missing"
+    assert res["needs_review"] is True and "权重" in res["reason"]
+    assert set(res["timings"]) == {"model", "check"}
+
+
+def test_find_edges_swallows_inference_error(monkeypatch):
+    rgb, _ = make_page()
+
+    class Boom(FakeSession):
+        def run(self, feeds):
+            raise RuntimeError("EP 崩了")
+
+    monkeypatch.setattr(G, "_edge_session", lambda weight: Boom(None))
+    res = G.find_edges(rgb)
+    assert res["quad"] is None and "model_error" in res["flags"] and res["needs_review"] is True
+
+
+# ================= 3. rectify：自带 ≥2mm 安全边 =================
+
+
+def test_rectify_carries_two_mm_safety_margin():
+    rgb, q = make_page()
+    res = G.rectify(rgb, q)
+    assert G.SAFETY_PX == 24                            # 2mm@300dpi ≈ 23.6 → 24px
+    assert res["margin_px"] >= G.SAFETY_PX, res["margin_px"]
+    assert res["margin_ok"] is True and res["content_cut"] is False
+    h, w = res["image"].shape[:2]
+    assert sorted((w, h)) == sorted(G.A4_PORTRAIT)       # 输出必是 A4 两档之一
+    dq = np.asarray(res["quad_used"], np.float32)
+    assert dq.shape == (4, 2) and np.isfinite(dq).all()
+
+
+def test_rectify_wider_margin_than_the_quad_itself():
+    """外扩后的裁切框必须把原四角整个包进去 —— 这就是「不切内容」的几何保证。"""
+    import cv2 as C
+    rgb, q = make_page()
+    res = G.rectify(rgb, q)
+    poly = np.asarray(res["quad_used"], np.float32).reshape(-1, 1, 2)
+    for x, y in q:
+        assert C.pointPolygonTest(poly, (float(x), float(y)), False) > 0.0
+
+
+def test_rectify_content_cut_flag_tracks_geometry():
+    rgb, q = make_page()
+    assert G.rectify(rgb, q)["content_cut"] is False
+    shrunk = (q.mean(0) + (q - q.mean(0)) * 0.70).astype(np.float32)
+    assert G.rectify(rgb, shrunk)["content_cut"] is True
+
+
+def test_rectify_without_quad_is_passthrough():
+    rgb, _ = make_page()
+    res = G.rectify(rgb, None)
+    assert res["margin_px"] == 0 and res["content_cut"] is False
+    assert res["image"].ndim == 3 and res["image"].dtype == np.uint8
+
+
+# ================= 4. dewarp：gate + 平纸跳过 + 缺依赖降级 =================
+
+
+def test_dewarp_refuses_without_edge():
+    """边没检出绝不能对整帧跑 UVDoc —— 实测会把背景一起拉歪（REPORT §5）。"""
+    rgb, _ = make_page()
+    res = G.dewarp(rgb, None)
+    assert res["applied"] is False
+    assert np.array_equal(res["image"], rgb)
+    assert "边未检出" in res["reason"]
+
+
+def _flat_grid(gw=31, gh=45):
+    bx, by = np.meshgrid(np.linspace(-1, 1, gw, dtype=np.float32),
+                         np.linspace(-1, 1, gh, dtype=np.float32))
+    return np.stack([bx, by]).astype(np.float32)
+
+
+def test_dewarp_skips_flat_page(monkeypatch):
+    """平纸跳过：网格位移 ≈ 0 时原样返回，免得把直的东西拉弯。"""
+    rgb, q = make_page()
+    monkeypatch.setattr(G, "uvdoc_grid", lambda img: _flat_grid())
+    res = G.dewarp(rgb, q)
+    assert res["applied"] is False and "平坦" in res["reason"]
+    assert np.array_equal(res["image"], rgb)
+
+
+def test_dewarp_applies_when_page_is_curved(monkeypatch):
+    rgb, q = make_page()
+    base = _flat_grid()
+    bent = np.stack([base[0] + 0.06 * np.sin(np.pi * base[1]),
+                     base[1] + 0.05 * np.sin(np.pi * base[0])]).astype(np.float32)
+    monkeypatch.setattr(G, "uvdoc_grid", lambda img: bent)
+    res = G.dewarp(rgb, q)
+    assert res["applied"] is True
+    h, w = res["image"].shape[:2]
+    assert sorted((w, h)) == sorted(G.A4_PORTRAIT)       # 拉直在 A4 输出尺寸上做
+
+
+def test_dewarp_degrades_without_torch(monkeypatch):
+    rgb, q = make_page()
+    monkeypatch.setattr(G, "uvdoc_grid", lambda img: None)
+    res = G.dewarp(rgb, q)
+    assert res["applied"] is False and np.array_equal(res["image"], rgb)
+    assert "torch" in res["reason"] or "不在位" in res["reason"]
+
+
+def test_grid_displacement_is_zero_for_flat_and_positive_for_curved():
+    base = _flat_grid()
+    assert G.grid_displacement_px(base, 2480, 3508) == pytest.approx(0.0, abs=1e-3)
+    bent = np.stack([base[0] + 0.05 * np.sin(np.pi * base[1]), base[1]]).astype(np.float32)
+    assert G.grid_displacement_px(bent, 2480, 3508) > G.FLAT_MAX_DISP_PX
+
+
+# ================= 5. remap 等价性：网格必须按 align_corners 上采样 =================
+
+
+def test_upsample_align_corners_endpoints_and_shape():
+    gh, gw = 5, 7
+    grid = _flat_grid(gw, gh)
+    up = G.upsample_align_corners(grid, 33, 41)
+    assert up.shape == (2, 33, 41)
+    np.testing.assert_allclose(up[0, :, 0], -1.0, atol=1e-4)      # 四角必须钉住
+    np.testing.assert_allclose(up[0, :, -1], 1.0, atol=1e-4)
+    np.testing.assert_allclose(up[1, 0, :], -1.0, atol=1e-4)
+    np.testing.assert_allclose(up[1, -1, :], 1.0, atol=1e-4)
+
+
+def test_remap_matches_torch_unwarp():
+    """门：maxdiff ≤ 8。参考实测 maxdiff=1；用 cv2.resize 上采样网格会差到 240（REPORT §6）。"""
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+
+    g = np.random.default_rng(7)
+    gh, gw = 45, 31
+    base = _flat_grid(gw, gh)
+    grid = np.stack([base[0] + g.normal(0, 0.05, (gh, gw)),
+                     base[1] + g.normal(0, 0.05, (gh, gw))]).astype(np.float32)
+    row = np.arange(0, 255, 1, dtype=np.uint8)
+    img = np.ascontiguousarray(np.stack([np.tile(row, (120, 1))] * 3, -1))
+    ours = G.remap_from_grid(img, grid)
+
+    t = torch.from_numpy(img[:, :, ::-1].transpose(2, 0, 1).astype(np.float32)[None] / 255)
+    up = F.interpolate(torch.from_numpy(grid)[None], size=img.shape[:2],
+                       mode="bilinear", align_corners=True)
+    ref = F.grid_sample(t, up.transpose(1, 2).transpose(2, 3), align_corners=True)
+    ref = (ref[0].numpy().transpose(1, 2, 0)[:, :, ::-1] * 255).round().astype(np.uint8)
+    assert ours.shape == ref.shape
+    diff = int(np.abs(ours.astype(np.int16) - ref.astype(np.int16)).max())
+    assert diff <= 8, f"remap 与 torch unwarp 不等价（maxdiff={diff}）：查格点约定"
+
+
+def test_naive_resize_upsample_is_the_wrong_convention():
+    """反证：直接把网格 cv2.resize 上去（不是 align_corners 约定）偏差会远超门禁。
+
+    这条是 REPORT §6 踩过的那个坑，留成测试免得下次又「顺手改成 cv2.resize」。
+    """
+    gh, gw = 45, 31
+    base = _flat_grid(gw, gh)
+    grid = np.stack([base[0] + 0.2 * np.sin(np.pi * base[1]), base[1]]).astype(np.float32)
+    good = G.upsample_align_corners(grid, 120, 90)
+    naive_x = cv2.resize(grid[0], (90, 120), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    assert float(np.abs(good[0] - naive_x).max()) > 0.02
+
+
+# ================= 6. 状态与权重登记 =================
+
+
+def test_describe_reports_weights_without_loading():
+    d = G.describe()
+    assert d["conf_threshold"] == 0.6 and d["safety_px"] == 24
+    for key in ("edge", "edge_point", "dewarp"):
+        assert key in d and "weight" in d[key]
+    assert d["a4_portrait"] == [2480, 3508]
+
+
+def test_register_expected_weights_is_idempotent():
+    from kernel.shared import paths
+    before = list(paths.EXPECTED_WEIGHTS.get("docscan", []))
+    G.register_expected_weights()
+    G.register_expected_weights()
+    after = paths.EXPECTED_WEIGHTS["docscan"]
+    assert len(after) == len(set(after)) >= len(before)
+    assert sum(1 for w in after if w[0] == G.HEATMAP_WEIGHT) == 1
+
+
+def test_kernel_engine_imports_no_ui_framework():
+    import sys
+    for banned in ("flask", "fastapi", "tkinter", "PyQt5", "uvicorn"):
+        assert banned not in sys.modules or banned == "flask"     # flask 只可能来自别的测试
+
+
+# ================= 7. 25 张真实样张复现（闸门式，默认 skip）=================
+
+ARTIFACT = os.path.join(os.path.dirname(__file__), "artifacts", "geometry_result.json")
+
+
+@pytest.mark.skipif(not os.environ.get("ANTTOOLBOX_GEO_BENCH"),
+                    reason="真样张复跑：ANTTOOLBOX_GEO_BENCH=1 时校验产物与两条硬验收")
+def test_geometry_artifact_gate():
+    """产物由主线用 geo venv 生成（要 onnx 权重 + 25 张样张，样张不进版本库 §7 隐私）。
+
+    断言的是**验收本身**：4 例静默出错全被 flag，2 张干净检出全放行。
+    """
+    import json
+    if not os.path.isfile(ARTIFACT):
+        pytest.skip(f"产物不在位：{ARTIFACT}")
+    rows = json.load(open(ARTIFACT, encoding="utf-8"))["rows"]
+    assert len(rows) == 25
+    by = {r["name"]: r for r in rows}
+    silent = ("dewarpnet_13_2", "dewarpnet_14_2", "dewarpnet_1_1", "own_img1")
+    clean = ("dewarpnet_4_2", "own_img24")
+    assert all(by[n]["needs_review"] for n in silent), "4 例静默出错必须全部被 flags 逮住"
+    assert all(not by[n]["needs_review"] for n in clean), "干净检出不许被误推人工确认"
+    assert all("flags" in r and "confidence" in r and "timings" in r for r in rows)
+    # 找边确实跑在真权重上：模型耗时不可能是 0
+    assert any(r["timings"]["model"] > 0.01 for r in rows)

@@ -1,0 +1,2871 @@
+{
+ "engine": "DocAligner ONNX fastvit_sa24 heatmap + geometry self-check",
+ "n_samples": 25,
+ "conf_threshold": 0.6,
+ "safety_px": 24,
+ "thresholds": {
+  "MODULE": "docscan",
+  "HEATMAP_WEIGHT": "fastvit_sa24_h_e_bifpn_256_fp32.onnx",
+  "POINT_WEIGHT": "lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx",
+  "LCNET100_WEIGHT": "lcnet100_h_e_bifpn_256_fp32.onnx",
+  "UVDOC_WEIGHT": "uvdoc_best_model.pkl",
+  "EXPECTED": [
+   [
+    "fastvit_sa24_h_e_bifpn_256_fp32.onnx",
+    "找边主档（DocAligner heatmap fastvit_sa24），缺失则自动找边不可用、只能手动四角"
+   ],
+   [
+    "lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx",
+    "找边提速档（point lcnet050，约快 30 倍），检出集与主档不同，可选"
+   ],
+   [
+    "uvdoc_best_model.pkl",
+    "弯曲拉直（UVDoc），缺失则跳过拉直、裁切不受影响"
+   ]
+  ],
+  "IMG_SIZE_INFER": [
+   256,
+   256
+  ],
+  "HEATMAP_THRESHOLD": 0.3,
+  "POINT_HAS_OBJ": 0.5,
+  "EDGE_MODEL": "heatmap",
+  "CONF_THRESHOLD": 0.6,
+  "TARGET_DPI": 300,
+  "A4_PORTRAIT": [
+   2480,
+   3508
+  ],
+  "SAFETY_MM": 2.0,
+  "SAFETY_PX": 24,
+  "SAFETY_PAD_PX": 2,
+  "CHECK_LONG_SIDE": 512,
+  "MIN_MRFILL_RATIO": 0.85,
+  "MIN_INTERIOR_ANGLE": 75.0,
+  "MIN_COLLAPSE_RATIO": 0.15,
+  "MAX_OPPOSITE_DEV": 0.22,
+  "MIN_AREA_RATIO": 0.1,
+  "MIN_ASPECT": 1.0,
+  "MAX_ASPECT": 3.0,
+  "FRAME_EDGE_EPS": 0.012,
+  "FULL_FRAME_CORNERS": 3,
+  "EDGE_WIN_FRAC": 0.3,
+  "EDGE_NPOS": 13,
+  "EDGE_NSTEP": 25,
+  "EDGE_FAR_START": 4,
+  "MIN_EDGE_STEP": 10.0,
+  "MIN_TESTABLE_COVER": 0.55,
+  "BAND_COVER_STRICT": 0.95,
+  "BAND_PAPER_FRAC": 0.85,
+  "BAND_MAX_ABSGAP": 25.0,
+  "BAND_PAPER_FRAC_SOFT": 0.5,
+  "BAND_INK_RATIO": 0.5,
+  "BAND_INK_MIN_INSIDE": 0.02,
+  "SUSPECT_SAT_P90": 140.0,
+  "SUSPECT_P75_LUM": 190.0,
+  "BLUR_KSIZE": 5,
+  "CONTENT_CUT_FLAGS": [
+   "no_crop_boundary",
+   "crop_line_inside_page",
+   "crop_hides_content"
+  ],
+  "_UVDOC_CACHE": {
+   "model": [
+    "UVDocnet(\n  (resnet_head): Sequential(\n    (0): Conv2d(3, 32, kernel_size=(5, 5), stride=(2, 2), padding=(2, 2), bias=False)\n    (1): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n    (2): ReLU(inplace=True)\n    (3): Conv2d(32, 32, kernel_size=(5, 5), stride=(2, 2), padding=(2, 2), bias=False)\n    (4): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n    (5): ReLU(inplace=True)\n  )\n  (resnet_down): ResnetStraight(\n    (relu): ReLU(inplace=True)\n    (layer1): Sequential(\n      (0): ResidualBlockWithDilation(\n        (conv1): Conv2d(32, 32, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2))\n        (conv2): Conv2d(32, 32, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2))\n        (bn1): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (1): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(32, 32, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(32, 32, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (2): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(32, 32, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(32, 32, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n    )\n    (layer2): Sequential(\n      (0): ResidualBlockWithDilation(\n        (downsample): Sequential(\n          (0): Conv2d(32, 64, kernel_size=(5, 5), stride=(2, 2), padding=(2, 2))\n          (1): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        )\n        (conv1): Conv2d(32, 64, kernel_size=(5, 5), stride=(2, 2), padding=(2, 2))\n        (conv2): Conv2d(64, 64, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2))\n        (bn1): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (1): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(64, 64, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(64, 64, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (2): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(64, 64, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(64, 64, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (3): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(64, 64, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(64, 64, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(64, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n    )\n    (layer3): Sequential(\n      (0): ResidualBlockWithDilation(\n        (downsample): Sequential(\n          (0): Conv2d(64, 128, kernel_size=(5, 5), stride=(2, 2), padding=(2, 2))\n          (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        )\n        (conv1): Conv2d(64, 128, kernel_size=(5, 5), stride=(2, 2), padding=(2, 2))\n        (conv2): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2))\n        (bn1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (1): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (2): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (3): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (4): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n      (5): ResidualBlockWithDilation(\n        (conv1): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (conv2): Sequential(\n          (0): Conv2d(128, 128, kernel_size=(5, 5), stride=(1, 1), padding=(6, 6), dilation=(3, 3))\n        )\n        (bn1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n        (relu): ReLU(inplace=True)\n        (bn2): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      )\n    )\n  )\n  (bridge_1): Sequential(\n    (0): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n  )\n  (bridge_2): Sequential(\n    (0): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(2, 2), dilation=(2, 2), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n  )\n  (bridge_3): Sequential(\n    (0): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(5, 5), dilation=(5, 5), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n  )\n  (bridge_4): Sequential(\n    (0): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(8, 8), dilation=(8, 8), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n    (1): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(3, 3), dilation=(3, 3), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n    (2): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(2, 2), dilation=(2, 2), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n  )\n  (bridge_5): Sequential(\n    (0): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(12, 12), dilation=(12, 12), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n    (1): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(7, 7), dilation=(7, 7), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n    (2): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(4, 4), dilation=(4, 4), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n  )\n  (bridge_6): Sequential(\n    (0): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(18, 18), dilation=(18, 18), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n    (1): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(12, 12), dilation=(12, 12), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n    (2): Sequential(\n      (0): Conv2d(128, 128, kernel_size=(3, 3), stride=(1, 1), padding=(6, 6), dilation=(6, 6), bias=False)\n      (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n      (2): ReLU(inplace=True)\n    )\n  )\n  (bridge_concat): Sequential(\n    (0): Conv2d(768, 128, kernel_size=(1, 1), stride=(1, 1), bias=False)\n    (1): BatchNorm2d(128, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n    (2): ReLU(inplace=True)\n  )\n  (out_point_positions2D): Sequential(\n    (0): Conv2d(128, 32, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2), bias=False, padding_mode=reflect)\n    (1): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n    (2): PReLU(num_parameters=1)\n    (3): Conv2d(32, 2, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2), padding_mode=reflect)\n  )\n  (out_point_positions3D): Sequential(\n    (0): Conv2d(128, 32, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2), bias=False, padding_mode=reflect)\n    (1): BatchNorm2d(32, eps=1e-05, momentum=0.1, affine=True, bias=True, track_running_stats=True)\n    (2): PReLU(num_parameters=1)\n    (3): Conv2d(32, 3, kernel_size=(5, 5), stride=(1, 1), padding=(2, 2), padding_mode=reflect)\n  )\n)",
+    "<module 'torch' from '/Users/joyfor/Documents/anttoolbox-probe/geometry/venvs/geo/lib/python3.12/site-packages/torch/__init__.py'>"
+   ]
+  },
+  "FLAT_MAX_DISP_PX": 2.5
+ },
+ "rows": [
+  {
+   "file": "course_notes_1.jpg",
+   "name": "course_notes_1",
+   "wh": [
+    2480,
+    3521
+   ],
+   "quad": null,
+   "confidence": 0.2316,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.4174,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2480,
+     3521
+    ],
+    "peaks": [
+     0.6673,
+     0.3618,
+     0.8053,
+     0.2316
+    ],
+    "has_obj": null,
+    "n_points": 3
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.2316,
+   "ref_n": 3,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.2316,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "背景同色",
+    "buckets": [
+     "蓝笔手写",
+     "黑色笔手写答案",
+     "红笔手写",
+     "灰底"
+    ]
+   }
+  },
+  {
+   "file": "course_notes_25.jpg",
+   "name": "course_notes_25",
+   "wh": [
+    2433,
+    3504
+   ],
+   "quad": null,
+   "confidence": 0.1141,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.345,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2433,
+     3504
+    ],
+    "peaks": [
+     0.2293,
+     0.1167,
+     0.1141,
+     0.1776
+    ],
+    "has_obj": null,
+    "n_points": 0
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.1141,
+   "ref_n": 0,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.1141,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "满幅正确透传",
+    "buckets": [
+     "黑色笔手写答案",
+     "灰底"
+    ]
+   }
+  },
+  {
+   "file": "course_notes_9.jpg",
+   "name": "course_notes_9",
+   "wh": [
+    2480,
+    3617
+   ],
+   "quad": null,
+   "confidence": 0.2112,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.2711,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2480,
+     3617
+    ],
+    "peaks": [
+     0.2855,
+     0.2112,
+     0.2441,
+     0.5005
+    ],
+    "has_obj": null,
+    "n_points": 1
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.2112,
+   "ref_n": 1,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.2112,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "背景同色",
+    "buckets": [
+     "黑色笔手写答案",
+     "红笔手写",
+     "蓝笔手写",
+     "灰底"
+    ]
+   }
+  },
+  {
+   "file": "dewarpnet_13_2.png",
+   "name": "dewarpnet_13_2",
+   "wh": [
+    1416,
+    2115
+   ],
+   "quad": [
+    [
+     103.8420639038086,
+     1136.4183349609375
+    ],
+    [
+     1258.9415283203125,
+     1018.2261962890625
+    ],
+    [
+     1365.787841796875,
+     1984.0723876953125
+    ],
+    [
+     104.30554962158203,
+     1139.6737060546875
+    ]
+   ],
+   "confidence": 0.7499,
+   "flags": [
+    "degenerate_quad",
+    "no_crop_boundary",
+    "nonpaper_target"
+   ],
+   "needs_review": true,
+   "reason": "几何自检判疑：degenerate_quad、no_crop_boundary、nonpaper_target",
+   "timings": {
+    "model": 0.1795,
+    "check": 0.0171
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     1416,
+     2115
+    ],
+    "area": 565996,
+    "area_ratio": 0.189,
+    "mr_fill": 0.501,
+    "bbox_fill": 0.4634,
+    "aspect": 2.7478,
+    "min_angle": 49.89,
+    "max_angle": 131.9,
+    "edge_lens": [
+     1161.1,
+     971.7,
+     1518.0,
+     3.3
+    ],
+    "collapse_ratio": 0.0016,
+    "opposite_dev": 0.9966,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 173.0,
+     "sat_p90": 171.0,
+     "inside_paper_frac": 0.508,
+     "window_px": 0.3,
+     "testable_edges": 3
+    },
+    "peaks": [
+     0.8426,
+     0.8859,
+     0.7499,
+     0.8408
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 281.1,
+     "usable": true,
+     "step": 0.0,
+     "strength": 65.5,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 12.6,
+     "lum_in": 96.4,
+     "lum_out": 161.9,
+     "lum_gap": -65.5,
+     "paper_out_frac": 0.62,
+     "ink_in": 0.692,
+     "ink_out": 0.077,
+     "ink_ratio": 0.11,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 235.2,
+     "usable": true,
+     "step": 0.0,
+     "strength": 70.6,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 10.6,
+     "lum_in": 180.2,
+     "lum_out": 109.6,
+     "lum_gap": 70.6,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 0.077,
+     "ink_ratio": 76.92,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 367.5,
+     "usable": true,
+     "step": 0.1,
+     "strength": 3.5,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 16.5,
+     "lum_in": 125.2,
+     "lum_out": 128.7,
+     "lum_gap": -3.5,
+     "paper_out_frac": 0.38,
+     "ink_in": 0.385,
+     "ink_out": 0.308,
+     "ink_ratio": 0.8,
+     "no_boundary": true,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 0.8,
+     "usable": false
+    }
+   ],
+   "ref_conf": 0.7499,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.7499,
+    "silent": true,
+    "cut_px": 1003.8,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "彩色卷",
+     "纸张弯曲",
+     "四角被画面裁掉"
+    ]
+   },
+   "gt_precision": "refined",
+   "gt_err_mean": 731.7,
+   "gt_err_max": 1011.5,
+   "gt_cut_by_quad_px": 1003.4,
+   "t_rectify_s": 0.0635,
+   "gt_cut_by_crop_px": 993.5,
+   "margin_px": 0,
+   "required_margin_px": 24,
+   "content_cut_engine": true,
+   "content_cut_gt": true,
+   "image": [
+    2480,
+    3508,
+    3
+   ],
+   "t_dewarp_s": 1.8603,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 307.1px，输出 3508x2480，安全边 0px）"
+  },
+  {
+   "file": "dewarpnet_14_2.png",
+   "name": "dewarpnet_14_2",
+   "wh": [
+    1122,
+    1455
+   ],
+   "quad": [
+    [
+     23.68523597717285,
+     77.78521728515625
+    ],
+    [
+     997.90087890625,
+     278.5403137207031
+    ],
+    [
+     1089.62109375,
+     806.9539184570312
+    ],
+    [
+     143.08013916015625,
+     895.0908813476562
+    ]
+   ],
+   "confidence": 0.7237,
+   "flags": [
+    "degenerate_quad",
+    "crop_hides_content"
+   ],
+   "needs_review": true,
+   "reason": "几何自检判疑：degenerate_quad、crop_hides_content",
+   "timings": {
+    "model": 0.1475,
+    "check": 0.009
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     1122,
+     1455
+    ],
+    "area": 640255,
+    "area_ratio": 0.3922,
+    "mr_fill": 0.7811,
+    "bbox_fill": 0.7327,
+    "aspect": 1.428,
+    "min_angle": 70.04,
+    "max_angle": 111.49,
+    "edge_lens": [
+     994.7,
+     536.3,
+     950.6,
+     826.0
+    ],
+    "collapse_ratio": 0.3686,
+    "opposite_dev": 0.3507,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 202.0,
+     "sat_p90": 152.0,
+     "inside_paper_frac": 0.668,
+     "window_px": 56.6,
+     "testable_edges": 2
+    },
+    "peaks": [
+     0.889,
+     0.7961,
+     0.7972,
+     0.7237
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 350.0,
+     "usable": true,
+     "step": 37.7,
+     "strength": 37.7,
+     "cover": 0.92,
+     "band_cover": 1.0,
+     "band_px": 15.8,
+     "lum_in": 179.7,
+     "lum_out": 172.2,
+     "lum_gap": 7.5,
+     "paper_out_frac": 0.69,
+     "ink_in": 0.077,
+     "ink_out": 0.154,
+     "ink_ratio": 2.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": true
+    },
+    {
+     "i": 1,
+     "length": 188.7,
+     "usable": true,
+     "step": 11.8,
+     "strength": 49.4,
+     "cover": 0.48,
+     "band_cover": 1.0,
+     "band_px": 8.5,
+     "lum_in": 207.5,
+     "lum_out": 158.2,
+     "lum_gap": 49.4,
+     "paper_out_frac": 0.54,
+     "ink_in": 0.0,
+     "ink_out": 0.077,
+     "ink_ratio": 76.92,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 334.5,
+     "usable": true,
+     "step": 48.3,
+     "strength": 48.3,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 15.1,
+     "lum_in": 155.2,
+     "lum_out": 140.2,
+     "lum_gap": 15.0,
+     "paper_out_frac": 0.23,
+     "ink_in": 0.385,
+     "ink_out": 0.154,
+     "ink_ratio": 0.4,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 290.7,
+     "usable": true,
+     "step": 59.1,
+     "strength": 67.5,
+     "cover": 0.52,
+     "band_cover": 0.92,
+     "band_px": 13.1,
+     "lum_in": 168.8,
+     "lum_out": 101.3,
+     "lum_gap": 67.5,
+     "paper_out_frac": 0.15,
+     "ink_in": 0.308,
+     "ink_out": 0.538,
+     "ink_ratio": 1.75,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.7237,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.7237,
+    "silent": true,
+    "cut_px": 530.1,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "彩色卷",
+     "纸张弯曲",
+     "严重歪斜"
+    ]
+   },
+   "gt_precision": "refined",
+   "gt_err_mean": 326.7,
+   "gt_err_max": 530.1,
+   "gt_cut_by_quad_px": 530.1,
+   "t_rectify_s": 0.052,
+   "gt_cut_by_crop_px": 519.2,
+   "margin_px": 24,
+   "required_margin_px": 24,
+   "content_cut_engine": true,
+   "content_cut_gt": true,
+   "image": [
+    2480,
+    3508,
+    3
+   ],
+   "t_dewarp_s": 0.479,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 227.6px，输出 3508x2480，安全边 24px）"
+  },
+  {
+   "file": "dewarpnet_1_1.png",
+   "name": "dewarpnet_1_1",
+   "wh": [
+    1137,
+    1521
+   ],
+   "quad": [
+    [
+     302.975830078125,
+     182.12229919433594
+    ],
+    [
+     977.5350952148438,
+     33.254024505615234
+    ],
+    [
+     1095.468017578125,
+     1415.4052734375
+    ],
+    [
+     319.5572204589844,
+     1454.8699951171875
+    ]
+   ],
+   "confidence": 0.6443,
+   "flags": [
+    "no_crop_boundary"
+   ],
+   "needs_review": true,
+   "reason": null,
+   "timings": {
+    "model": 0.1483,
+    "check": 0.009
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     1137,
+     1521
+    ],
+    "area": 969046,
+    "area_ratio": 0.5603,
+    "mr_fill": 0.8997,
+    "bbox_fill": 0.8583,
+    "aspect": 1.8124,
+    "min_angle": 82.43,
+    "max_angle": 101.7,
+    "edge_lens": [
+     690.8,
+     1387.2,
+     776.9,
+     1272.9
+    ],
+    "collapse_ratio": 0.4542,
+    "opposite_dev": 0.1109,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 177.0,
+     "sat_p90": 15.0,
+     "inside_paper_frac": 0.914,
+     "window_px": 69.8,
+     "testable_edges": 1
+    },
+    "peaks": [
+     0.6443,
+     0.8583,
+     0.8462,
+     0.8126
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 232.5,
+     "usable": true,
+     "step": 129.0,
+     "strength": 129.0,
+     "cover": 0.54,
+     "band_cover": 1.0,
+     "band_px": 10.5,
+     "lum_in": 182.9,
+     "lum_out": 68.7,
+     "lum_gap": 114.2,
+     "paper_out_frac": 0.15,
+     "ink_in": 0.0,
+     "ink_out": 0.769,
+     "ink_ratio": 769.23,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 467.0,
+     "usable": true,
+     "step": 14.5,
+     "strength": 77.8,
+     "cover": 0.48,
+     "band_cover": 0.77,
+     "band_px": 21.0,
+     "lum_in": 172.5,
+     "lum_out": 94.7,
+     "lum_gap": 77.8,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 0.846,
+     "ink_ratio": 846.15,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 261.5,
+     "usable": true,
+     "step": 80.5,
+     "strength": 135.4,
+     "cover": 0.41,
+     "band_cover": 1.0,
+     "band_px": 11.8,
+     "lum_in": 173.2,
+     "lum_out": 37.8,
+     "lum_gap": 135.4,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 428.5,
+     "usable": true,
+     "step": 4.0,
+     "strength": 4.8,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 19.3,
+     "lum_in": 149.7,
+     "lum_out": 144.8,
+     "lum_gap": 4.8,
+     "paper_out_frac": 0.69,
+     "ink_in": 0.077,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": true,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.6443,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.6443,
+    "silent": true,
+    "cut_px": 296.1,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "纸张弯曲",
+     "灰底",
+     "强阴影"
+    ]
+   },
+   "gt_precision": "refined",
+   "gt_err_mean": 143.7,
+   "gt_err_max": 296.1,
+   "gt_cut_by_quad_px": 296.1,
+   "t_rectify_s": 0.0523,
+   "gt_cut_by_crop_px": 284.6,
+   "margin_px": 24,
+   "required_margin_px": 24,
+   "content_cut_engine": true,
+   "content_cut_gt": true,
+   "image": [
+    3508,
+    2480,
+    3
+   ],
+   "t_dewarp_s": 0.4672,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 88.2px，输出 2480x3508，安全边 24px）"
+  },
+  {
+   "file": "dewarpnet_4_2.png",
+   "name": "dewarpnet_4_2",
+   "wh": [
+    796,
+    1609
+   ],
+   "quad": [
+    [
+     32.489253997802734,
+     108.61614227294922
+    ],
+    [
+     550.4664306640625,
+     22.181522369384766
+    ],
+    [
+     770.5466918945312,
+     1553.4896240234375
+    ],
+    [
+     187.92640686035156,
+     1581.646484375
+    ]
+   ],
+   "confidence": 0.834,
+   "flags": [],
+   "needs_review": false,
+   "reason": null,
+   "timings": {
+    "model": 0.1507,
+    "check": 0.0101
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     796,
+     1609
+    ],
+    "area": 837399,
+    "area_ratio": 0.6538,
+    "mr_fill": 0.9321,
+    "bbox_fill": 0.7264,
+    "aspect": 2.732,
+    "min_angle": 84.59,
+    "max_angle": 93.45,
+    "edge_lens": [
+     525.1,
+     1547.0,
+     583.3,
+     1481.2
+    ],
+    "collapse_ratio": 0.3264,
+    "opposite_dev": 0.0997,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 176.0,
+     "sat_p90": 44.0,
+     "inside_paper_frac": 0.902,
+     "window_px": 50.1,
+     "testable_edges": 2
+    },
+    "peaks": [
+     0.8945,
+     0.834,
+     0.8706,
+     0.856
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 167.1,
+     "usable": true,
+     "step": 22.5,
+     "strength": 40.8,
+     "cover": 0.42,
+     "band_cover": 1.0,
+     "band_px": 7.5,
+     "lum_in": 176.1,
+     "lum_out": 135.2,
+     "lum_gap": 40.8,
+     "paper_out_frac": 0.08,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 492.3,
+     "usable": true,
+     "step": 34.4,
+     "strength": 34.4,
+     "cover": 0.76,
+     "band_cover": 0.77,
+     "band_px": 22.2,
+     "lum_in": 165.8,
+     "lum_out": 150.8,
+     "lum_gap": 15.0,
+     "paper_out_frac": 1.0,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 185.6,
+     "usable": true,
+     "step": 54.1,
+     "strength": 54.1,
+     "cover": 0.26,
+     "band_cover": 0.77,
+     "band_px": 8.4,
+     "lum_in": 175.5,
+     "lum_out": 121.4,
+     "lum_gap": 54.1,
+     "paper_out_frac": 0.08,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 471.3,
+     "usable": true,
+     "step": 37.5,
+     "strength": 37.5,
+     "cover": 0.69,
+     "band_cover": 0.77,
+     "band_px": 21.2,
+     "lum_in": 158.8,
+     "lum_out": 127.3,
+     "lum_gap": 31.5,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.834,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.834,
+    "silent": false,
+    "cut_px": 13.3,
+    "fail_class": "成功",
+    "buckets": [
+     "纸张弯曲",
+     "强阴影",
+     "灰底",
+     "四角被画面裁掉"
+    ]
+   },
+   "gt_precision": "refined",
+   "gt_err_mean": 9.6,
+   "gt_err_max": 13.6,
+   "gt_cut_by_quad_px": 13.3,
+   "t_rectify_s": 0.0593,
+   "gt_cut_by_crop_px": 1.2,
+   "margin_px": 24,
+   "required_margin_px": 24,
+   "content_cut_engine": false,
+   "content_cut_gt": false,
+   "image": [
+    3508,
+    2480,
+    3
+   ],
+   "t_dewarp_s": 0.5527,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 113.6px，输出 2480x3508，安全边 24px）"
+  },
+  {
+   "file": "docunet_12_1.png",
+   "name": "docunet_12_1",
+   "wh": [
+    2008,
+    3102
+   ],
+   "quad": null,
+   "confidence": 0.2677,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.2333,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2008,
+     3102
+    ],
+    "peaks": [
+     0.3543,
+     0.2677,
+     0.7563,
+     0.4865
+    ],
+    "has_obj": null,
+    "n_points": 3
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.2677,
+   "ref_n": 3,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.2677,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "纸张弯曲",
+     "强阴影",
+     "灰底",
+     "四角被画面裁掉"
+    ]
+   }
+  },
+  {
+   "file": "docunet_28_1.png",
+   "name": "docunet_28_1",
+   "wh": [
+    2384,
+    3190
+   ],
+   "quad": null,
+   "confidence": 0.0007,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.2843,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2384,
+     3190
+    ],
+    "peaks": [
+     0.0007,
+     0.0009,
+     0.0011,
+     0.0021
+    ],
+    "has_obj": null,
+    "n_points": 0
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.0007,
+   "ref_n": 0,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.0007,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "反光彩色",
+    "buckets": [
+     "彩色卷",
+     "强阴影",
+     "纸张弯曲"
+    ]
+   }
+  },
+  {
+   "file": "docunet_58_1.png",
+   "name": "docunet_58_1",
+   "wh": [
+    2550,
+    3300
+   ],
+   "quad": [
+    [
+     52.54172897338867,
+     77.6828384399414
+    ],
+    [
+     2493.28857421875,
+     64.2151870727539
+    ],
+    [
+     2496.420654296875,
+     3131.65185546875
+    ],
+    [
+     50.581722259521484,
+     3128.753173828125
+    ]
+   ],
+   "confidence": 0.8386,
+   "flags": [
+    "crop_line_inside_page"
+   ],
+   "needs_review": true,
+   "reason": null,
+   "timings": {
+    "model": 0.2664,
+    "check": 0.0277
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2550,
+     3300
+    ],
+    "area": 7474655,
+    "area_ratio": 0.8883,
+    "mr_fill": 0.9963,
+    "bbox_fill": 0.9956,
+    "aspect": 1.2521,
+    "min_angle": 89.74,
+    "max_angle": 90.35,
+    "edge_lens": [
+     2440.8,
+     3067.4,
+     2445.8,
+     3051.1
+    ],
+    "collapse_ratio": 0.7396,
+    "opposite_dev": 0.0053,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 223.0,
+     "sat_p90": 118.0,
+     "inside_paper_frac": 0.701,
+     "window_px": 113.6,
+     "testable_edges": 0
+    },
+    "peaks": [
+     0.86,
+     0.8386,
+     0.9049,
+     0.9092
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 378.7,
+     "usable": true,
+     "step": 16.4,
+     "strength": 57.8,
+     "cover": 0.12,
+     "band_cover": 0.0,
+     "band_px": 17.0,
+     "lum_in": 182.1,
+     "lum_out": 239.8,
+     "lum_gap": -57.8,
+     "paper_out_frac": 1.0,
+     "ink_in": 0.231,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 475.9,
+     "usable": true,
+     "step": 0.7,
+     "strength": 36.5,
+     "cover": 0.08,
+     "band_cover": 0.0,
+     "band_px": 21.4,
+     "lum_in": 185.4,
+     "lum_out": 221.9,
+     "lum_gap": -36.5,
+     "paper_out_frac": 1.0,
+     "ink_in": 0.154,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 379.5,
+     "usable": true,
+     "step": 5.3,
+     "strength": 19.6,
+     "cover": 0.24,
+     "band_cover": 1.0,
+     "band_px": 17.1,
+     "lum_in": 203.2,
+     "lum_out": 222.8,
+     "lum_gap": -19.6,
+     "paper_out_frac": 1.0,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": true,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 473.4,
+     "usable": true,
+     "step": 1.4,
+     "strength": 40.8,
+     "cover": 0.08,
+     "band_cover": 0.0,
+     "band_px": 21.3,
+     "lum_in": 195.4,
+     "lum_out": 236.2,
+     "lum_gap": -40.8,
+     "paper_out_frac": 1.0,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.8386,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.8386,
+    "silent": false,
+    "cut_px": 170.4,
+    "fail_class": "成功",
+    "buckets": [
+     "彩色卷",
+     "纸张弯曲",
+     "灰底"
+    ]
+   },
+   "gt_precision": "refined",
+   "gt_err_mean": 111.3,
+   "gt_err_max": 170.4,
+   "gt_cut_by_quad_px": 170.4,
+   "t_rectify_s": 0.0881,
+   "gt_cut_by_crop_px": 139.6,
+   "margin_px": 25,
+   "required_margin_px": 24,
+   "content_cut_engine": true,
+   "content_cut_gt": true,
+   "image": [
+    3508,
+    2480,
+    3
+   ],
+   "t_dewarp_s": 0.5047,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 90.6px，输出 2480x3508，安全边 25px）"
+  },
+  {
+   "file": "docunet_65_1.png",
+   "name": "docunet_65_1",
+   "wh": [
+    700,
+    2821
+   ],
+   "quad": null,
+   "confidence": 0.0011,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.1737,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     700,
+     2821
+    ],
+    "peaks": [
+     0.0016,
+     0.0011,
+     0.0055,
+     0.0318
+    ],
+    "has_obj": null,
+    "n_points": 0
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.0011,
+   "ref_n": 0,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.0011,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "四角出画",
+    "buckets": [
+     "纸张弯曲",
+     "强阴影",
+     "四角被画面裁掉"
+    ]
+   }
+  },
+  {
+   "file": "own_img1.jpg",
+   "name": "own_img1",
+   "wh": [
+    876,
+    1280
+   ],
+   "quad": [
+    [
+     288.6348876953125,
+     82.72642517089844
+    ],
+    [
+     845.7915649414062,
+     417.9661560058594
+    ],
+    [
+     771.0538940429688,
+     875.321044921875
+    ],
+    [
+     368.37298583984375,
+     1129.69384765625
+    ]
+   ],
+   "confidence": 0.8039,
+   "flags": [
+    "degenerate_quad",
+    "crop_hides_content",
+    "nonpaper_target"
+   ],
+   "needs_review": true,
+   "reason": "几何自检判疑：degenerate_quad、crop_hides_content、nonpaper_target",
+   "timings": {
+    "model": 0.1464,
+    "check": 0.0066
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     876,
+     1280
+    ],
+    "area": 360875,
+    "area_ratio": 0.3218,
+    "mr_fill": 0.6484,
+    "bbox_fill": 0.6171,
+    "aspect": 1.3434,
+    "min_angle": 54.61,
+    "max_angle": 131.56,
+    "edge_lens": [
+     650.2,
+     463.4,
+     476.3,
+     1050.0
+    ],
+    "collapse_ratio": 0.362,
+    "opposite_dev": 0.5586,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 140.0,
+     "sat_p90": 156.0,
+     "inside_paper_frac": 0.828,
+     "window_px": 55.6,
+     "testable_edges": 3
+    },
+    "peaks": [
+     0.8742,
+     0.8576,
+     0.8342,
+     0.8039
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 260.1,
+     "usable": true,
+     "step": 12.7,
+     "strength": 70.1,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 11.7,
+     "lum_in": 128.8,
+     "lum_out": 58.7,
+     "lum_gap": 70.1,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.077,
+     "ink_out": 1.0,
+     "ink_ratio": 13.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 185.4,
+     "usable": true,
+     "step": 13.3,
+     "strength": 13.3,
+     "cover": 0.47,
+     "band_cover": 1.0,
+     "band_px": 8.3,
+     "lum_in": 62.5,
+     "lum_out": 60.6,
+     "lum_gap": 1.8,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.923,
+     "ink_out": 1.0,
+     "ink_ratio": 1.08,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 190.5,
+     "usable": true,
+     "step": 39.6,
+     "strength": 84.0,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 8.6,
+     "lum_in": 132.9,
+     "lum_out": 48.9,
+     "lum_gap": 84.0,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 420.0,
+     "usable": true,
+     "step": 23.6,
+     "strength": 23.6,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 18.9,
+     "lum_in": 117.9,
+     "lum_out": 109.5,
+     "lum_gap": 8.4,
+     "paper_out_frac": 0.62,
+     "ink_in": 0.154,
+     "ink_out": 0.231,
+     "ink_ratio": 1.5,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": true
+    }
+   ],
+   "ref_conf": 0.8039,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.8039,
+    "silent": true,
+    "cut_px": null,
+    "fail_class": "杂物抓错",
+    "buckets": [
+     "严重歪斜",
+     "强阴影",
+     "纸张弯曲",
+     "四角被画面裁掉",
+     "黑色笔手写答案",
+     "手写压住印刷题干",
+     "微信压缩图"
+    ]
+   },
+   "t_dewarp_s": 0.541,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 256.2px，输出 2480x3508，安全边 21px）"
+  },
+  {
+   "file": "own_img10.jpg",
+   "name": "own_img10",
+   "wh": [
+    805,
+    564
+   ],
+   "quad": [
+    [
+     101.44462585449219,
+     182.8667755126953
+    ],
+    [
+     589.8486938476562,
+     9.650750160217285
+    ],
+    [
+     732.537109375,
+     370.5137939453125
+    ],
+    [
+     199.55918884277344,
+     540.9004516601562
+    ]
+   ],
+   "confidence": 0.8875,
+   "flags": [
+    "crop_line_inside_page"
+   ],
+   "needs_review": true,
+   "reason": null,
+   "timings": {
+    "model": 0.1489,
+    "check": 0.0053
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     805,
+     564
+    ],
+    "area": 204252,
+    "area_ratio": 0.4499,
+    "mr_fill": 0.9428,
+    "bbox_fill": 0.6075,
+    "aspect": 1.4194,
+    "min_angle": 86.15,
+    "max_angle": 94.2,
+    "edge_lens": [
+     518.2,
+     388.0,
+     559.6,
+     371.2
+    ],
+    "collapse_ratio": 0.4612,
+    "opposite_dev": 0.0739,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 166.0,
+     "sat_p90": 46.0,
+     "inside_paper_frac": 0.936,
+     "window_px": 70.8,
+     "testable_edges": 4
+    },
+    "peaks": [
+     0.9328,
+     0.9004,
+     0.8987,
+     0.8875
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 329.6,
+     "usable": true,
+     "step": 31.9,
+     "strength": 85.3,
+     "cover": 0.78,
+     "band_cover": 1.0,
+     "band_px": 14.8,
+     "lum_in": 125.1,
+     "lum_out": 39.8,
+     "lum_gap": 85.3,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 246.8,
+     "usable": true,
+     "step": 47.2,
+     "strength": 103.4,
+     "cover": 0.98,
+     "band_cover": 1.0,
+     "band_px": 11.1,
+     "lum_in": 165.2,
+     "lum_out": 61.8,
+     "lum_gap": 103.4,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 0.846,
+     "ink_ratio": 846.15,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 355.9,
+     "usable": true,
+     "step": 29.4,
+     "strength": 29.4,
+     "cover": 0.84,
+     "band_cover": 1.0,
+     "band_px": 16.0,
+     "lum_in": 159.8,
+     "lum_out": 153.3,
+     "lum_gap": 6.5,
+     "paper_out_frac": 0.85,
+     "ink_in": 0.0,
+     "ink_out": 0.154,
+     "ink_ratio": 153.85,
+     "no_boundary": false,
+     "paper_continues": true,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 236.1,
+     "usable": true,
+     "step": 34.5,
+     "strength": 110.8,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 10.6,
+     "lum_in": 157.2,
+     "lum_out": 46.5,
+     "lum_gap": 110.8,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.8875,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.8875,
+    "silent": false,
+    "cut_px": 174.6,
+    "fail_class": "成功",
+    "buckets": [
+     "严重歪斜",
+     "四角被画面裁掉",
+     "蓝笔手写",
+     "手写压住印刷题干",
+     "印刷填空下划线与表格线密集",
+     "微信压缩图"
+    ]
+   },
+   "gt_precision": "coarse",
+   "gt_err_mean": 131.5,
+   "gt_err_max": 176.6,
+   "gt_cut_by_quad_px": 174.6,
+   "t_rectify_s": 0.0465,
+   "gt_cut_by_crop_px": 170.4,
+   "margin_px": 24,
+   "required_margin_px": 24,
+   "content_cut_engine": true,
+   "content_cut_gt": true,
+   "image": [
+    2480,
+    3508,
+    3
+   ],
+   "t_dewarp_s": 0.4845,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 89.7px，输出 3508x2480，安全边 24px）"
+  },
+  {
+   "file": "own_img14.jpg",
+   "name": "own_img14",
+   "wh": [
+    577,
+    900
+   ],
+   "quad": [
+    [
+     237.3668212890625,
+     93.98493957519531
+    ],
+    [
+     538.0901489257812,
+     265.1525573730469
+    ],
+    [
+     376.9193420410156,
+     697.9783935546875
+    ],
+    [
+     8.498518943786621,
+     525.8255004882812
+    ]
+   ],
+   "confidence": 0.8927,
+   "flags": [],
+   "needs_review": false,
+   "reason": null,
+   "timings": {
+    "model": 0.117,
+    "check": 0.005
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     577,
+     900
+    ],
+    "area": 178123,
+    "area_ratio": 0.343,
+    "mr_fill": 0.8974,
+    "bbox_fill": 0.5545,
+    "aspect": 1.2629,
+    "min_angle": 85.38,
+    "max_angle": 99.22,
+    "edge_lens": [
+     346.0,
+     461.9,
+     406.7,
+     488.7
+    ],
+    "collapse_ratio": 0.3845,
+    "opposite_dev": 0.1491,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 177.0,
+     "sat_p90": 7.0,
+     "inside_paper_frac": 0.973,
+     "window_px": 59.1,
+     "testable_edges": 4
+    },
+    "peaks": [
+     0.9101,
+     0.929,
+     0.9292,
+     0.8927
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 196.8,
+     "usable": true,
+     "step": 21.6,
+     "strength": 117.5,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 8.9,
+     "lum_in": 175.9,
+     "lum_out": 58.4,
+     "lum_gap": 117.5,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 262.7,
+     "usable": true,
+     "step": 22.6,
+     "strength": 58.9,
+     "cover": 0.91,
+     "band_cover": 1.0,
+     "band_px": 11.8,
+     "lum_in": 173.7,
+     "lum_out": 114.8,
+     "lum_gap": 58.9,
+     "paper_out_frac": 0.46,
+     "ink_in": 0.0,
+     "ink_out": 0.538,
+     "ink_ratio": 538.46,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 231.3,
+     "usable": true,
+     "step": 16.3,
+     "strength": 125.5,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 10.4,
+     "lum_in": 173.8,
+     "lum_out": 48.4,
+     "lum_gap": 125.5,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 278.0,
+     "usable": true,
+     "step": 21.2,
+     "strength": 121.6,
+     "cover": 0.88,
+     "band_cover": 1.0,
+     "band_px": 12.5,
+     "lum_in": 176.4,
+     "lum_out": 54.8,
+     "lum_gap": 121.6,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.8927,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.8927,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "成功",
+    "buckets": [
+     "严重歪斜",
+     "蓝笔手写",
+     "四角被画面裁掉",
+     "微信压缩图"
+    ]
+   },
+   "gt_precision": "ambiguous",
+   "gt_err_mean": 30.2,
+   "gt_err_max": 51.7,
+   "gt_cut_by_quad_px": 15.4,
+   "t_rectify_s": 0.051,
+   "gt_cut_by_crop_px": 11.1,
+   "margin_px": 23,
+   "required_margin_px": 24,
+   "content_cut_engine": false,
+   "content_cut_gt": false,
+   "image": [
+    3508,
+    2480,
+    3
+   ],
+   "t_dewarp_s": 0.5182,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 52.1px，输出 2480x3508，安全边 23px）"
+  },
+  {
+   "file": "own_img18.jpg",
+   "name": "own_img18",
+   "wh": [
+    577,
+    877
+   ],
+   "quad": null,
+   "confidence": 0.0757,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.153,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     577,
+     877
+    ],
+    "peaks": [
+     0.0757,
+     0.8158,
+     0.8207,
+     0.4716
+    ],
+    "has_obj": null,
+    "n_points": 3
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.0757,
+   "ref_n": 3,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.0757,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "阴影成边",
+    "buckets": [
+     "严重歪斜",
+     "强阴影",
+     "灰底",
+     "蓝笔手写",
+     "四角被画面裁掉",
+     "微信压缩图"
+    ]
+   }
+  },
+  {
+   "file": "own_img21.jpg",
+   "name": "own_img21",
+   "wh": [
+    577,
+    887
+   ],
+   "quad": null,
+   "confidence": 0.1575,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.1862,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     577,
+     887
+    ],
+    "peaks": [
+     0.8834,
+     0.1575,
+     0.6314,
+     0.9097
+    ],
+    "has_obj": null,
+    "n_points": 3
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.1575,
+   "ref_n": 3,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.1575,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "严重歪斜",
+     "强阴影",
+     "纸张弯曲",
+     "四角被画面裁掉",
+     "蓝笔手写",
+     "手写压住印刷题干",
+     "微信压缩图"
+    ]
+   }
+  },
+  {
+   "file": "own_img24.jpg",
+   "name": "own_img24",
+   "wh": [
+    577,
+    822
+   ],
+   "quad": [
+    [
+     34.18043518066406,
+     335.8970031738281
+    ],
+    [
+     373.8427734375,
+     226.3570556640625
+    ],
+    [
+     522.6166381835938,
+     678.94140625
+    ],
+    [
+     178.608154296875,
+     799.6583251953125
+    ]
+   ],
+   "confidence": 0.8372,
+   "flags": [],
+   "needs_review": false,
+   "reason": null,
+   "timings": {
+    "model": 0.1678,
+    "check": 0.0072
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     577,
+     822
+    ],
+    "area": 173497,
+    "area_ratio": 0.3658,
+    "mr_fill": 0.9801,
+    "bbox_fill": 0.6181,
+    "aspect": 1.3336,
+    "min_angle": 87.96,
+    "max_angle": 91.14,
+    "edge_lens": [
+     356.9,
+     476.4,
+     364.6,
+     485.7
+    ],
+    "collapse_ratio": 0.4342,
+    "opposite_dev": 0.0211,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 163.0,
+     "sat_p90": 23.0,
+     "inside_paper_frac": 0.93,
+     "window_px": 66.7,
+     "testable_edges": 4
+    },
+    "peaks": [
+     0.9038,
+     0.8835,
+     0.9056,
+     0.8372
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 222.3,
+     "usable": true,
+     "step": 61.3,
+     "strength": 151.5,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 10.0,
+     "lum_in": 164.7,
+     "lum_out": 13.2,
+     "lum_gap": 151.5,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 296.7,
+     "usable": true,
+     "step": 34.2,
+     "strength": 94.5,
+     "cover": 0.94,
+     "band_cover": 1.0,
+     "band_px": 13.4,
+     "lum_in": 121.6,
+     "lum_out": 27.1,
+     "lum_gap": 94.5,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.308,
+     "ink_out": 1.0,
+     "ink_ratio": 3.25,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 227.1,
+     "usable": true,
+     "step": 9.4,
+     "strength": 115.8,
+     "cover": 0.75,
+     "band_cover": 1.0,
+     "band_px": 10.2,
+     "lum_in": 163.7,
+     "lum_out": 47.9,
+     "lum_gap": 115.8,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 302.5,
+     "usable": true,
+     "step": 81.6,
+     "strength": 154.2,
+     "cover": 0.87,
+     "band_cover": 1.0,
+     "band_px": 13.6,
+     "lum_in": 168.6,
+     "lum_out": 14.4,
+     "lum_gap": 154.2,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1000.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.8372,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.8372,
+    "silent": false,
+    "cut_px": 7.9,
+    "fail_class": "成功",
+    "buckets": [
+     "严重歪斜",
+     "强阴影",
+     "灰底",
+     "蓝笔手写",
+     "四角被画面裁掉",
+     "微信压缩图"
+    ]
+   },
+   "gt_precision": "refined",
+   "gt_err_mean": 11.4,
+   "gt_err_max": 14.7,
+   "gt_cut_by_quad_px": 7.9,
+   "t_rectify_s": 0.0516,
+   "gt_cut_by_crop_px": 4.1,
+   "margin_px": 24,
+   "required_margin_px": 24,
+   "content_cut_engine": false,
+   "content_cut_gt": false,
+   "image": [
+    3508,
+    2480,
+    3
+   ],
+   "t_dewarp_s": 0.5008,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 101.2px，输出 2480x3508，安全边 24px）"
+  },
+  {
+   "file": "own_img26.jpg",
+   "name": "own_img26",
+   "wh": [
+    1042,
+    1222
+   ],
+   "quad": null,
+   "confidence": 0.038,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.1502,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     1042,
+     1222
+    ],
+    "peaks": [
+     0.038,
+     0.8708,
+     0.9329,
+     0.2067
+    ],
+    "has_obj": null,
+    "n_points": 2
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.038,
+   "ref_n": 2,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.038,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "严重歪斜",
+     "强阴影",
+     "纸张弯曲",
+     "四角被画面裁掉",
+     "蓝笔手写",
+     "手写压住印刷题干",
+     "印刷填空下划线与表格线密集",
+     "背面透印",
+     "彩色卷",
+     "微信压缩图"
+    ]
+   }
+  },
+  {
+   "file": "own_img4.jpg",
+   "name": "own_img4",
+   "wh": [
+    1042,
+    1112
+   ],
+   "quad": null,
+   "confidence": 0.0009,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.2228,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     1042,
+     1112
+    ],
+    "peaks": [
+     0.4792,
+     0.0024,
+     0.0009,
+     0.0047
+    ],
+    "has_obj": null,
+    "n_points": 1
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.0009,
+   "ref_n": 1,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.0009,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "背景同色",
+    "buckets": [
+     "严重歪斜",
+     "强阴影",
+     "灰底",
+     "纸张弯曲",
+     "四角被画面裁掉",
+     "背面透印",
+     "微信压缩图"
+    ]
+   }
+  },
+  {
+   "file": "pagedewarp_boston_a.jpg",
+   "name": "pagedewarp_boston_a",
+   "wh": [
+    2448,
+    3264
+   ],
+   "quad": null,
+   "confidence": 0.001,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.3605,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2448,
+     3264
+    ],
+    "peaks": [
+     0.0053,
+     0.0013,
+     0.001,
+     0.0038
+    ],
+    "has_obj": null,
+    "n_points": 0
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.001,
+   "ref_n": 0,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.001,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "满幅正确透传",
+    "buckets": [
+     "严重歪斜",
+     "纸张弯曲",
+     "强阴影",
+     "灰底",
+     "四角被画面裁掉"
+    ]
+   }
+  },
+  {
+   "file": "pagedewarp_boston_b.jpg",
+   "name": "pagedewarp_boston_b",
+   "wh": [
+    2448,
+    3264
+   ],
+   "quad": null,
+   "confidence": 0.0107,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.2904,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     2448,
+     3264
+    ],
+    "peaks": [
+     0.1637,
+     0.0107,
+     0.1512,
+     0.3796
+    ],
+    "has_obj": null,
+    "n_points": 1
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.0107,
+   "ref_n": 1,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.0107,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "满幅正确透传",
+    "buckets": [
+     "严重歪斜",
+     "纸张弯曲",
+     "强阴影",
+     "灰底",
+     "四角被画面裁掉"
+    ]
+   }
+  },
+  {
+   "file": "pagedewarp_ling_a.jpg",
+   "name": "pagedewarp_ling_a",
+   "wh": [
+    3456,
+    4608
+   ],
+   "quad": [
+    [
+     339.2900085449219,
+     88.25260162353516
+    ],
+    [
+     3292.393310546875,
+     266.52301025390625
+    ],
+    [
+     3216.179931640625,
+     4430.31591796875
+    ],
+    [
+     325.7589111328125,
+     4496.9541015625
+    ]
+   ],
+   "confidence": 0.5073,
+   "flags": [
+    "crop_line_inside_page",
+    "low_confidence"
+   ],
+   "needs_review": true,
+   "reason": "几何自检判疑：crop_line_inside_page",
+   "timings": {
+    "model": 0.4425,
+    "check": 0.0102
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     3456,
+     4608
+    ],
+    "area": 12525899,
+    "area_ratio": 0.7865,
+    "mr_fill": 0.9619,
+    "bbox_fill": 0.9572,
+    "aspect": 1.4656,
+    "min_angle": 86.72,
+    "max_angle": 92.41,
+    "edge_lens": [
+     2958.5,
+     4164.5,
+     2891.2,
+     4408.7
+    ],
+    "collapse_ratio": 0.6274,
+    "opposite_dev": 0.0554,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 165.0,
+     "sat_p90": 26.0,
+     "inside_paper_frac": 0.538,
+     "window_px": 96.4,
+     "testable_edges": 0
+    },
+    "peaks": [
+     0.5073,
+     0.6621,
+     0.6497,
+     0.54
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 328.7,
+     "usable": true,
+     "step": 6.6,
+     "strength": 31.6,
+     "cover": 0.22,
+     "band_cover": 0.62,
+     "band_px": 14.8,
+     "lum_in": 99.2,
+     "lum_out": 67.6,
+     "lum_gap": 31.6,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.385,
+     "ink_out": 1.0,
+     "ink_ratio": 2.6,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 462.7,
+     "usable": true,
+     "step": 14.0,
+     "strength": 30.4,
+     "cover": 0.23,
+     "band_cover": 0.0,
+     "band_px": 20.8,
+     "lum_in": 80.1,
+     "lum_out": 49.7,
+     "lum_gap": 30.4,
+     "paper_out_frac": 0.0,
+     "ink_in": 1.0,
+     "ink_out": 1.0,
+     "ink_ratio": 1.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 321.2,
+     "usable": true,
+     "step": 4.8,
+     "strength": 16.6,
+     "cover": 0.17,
+     "band_cover": 0.15,
+     "band_px": 14.5,
+     "lum_in": 149.3,
+     "lum_out": 132.7,
+     "lum_gap": 16.6,
+     "paper_out_frac": 0.54,
+     "ink_in": 0.077,
+     "ink_out": 0.308,
+     "ink_ratio": 4.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 489.9,
+     "usable": true,
+     "step": 10.8,
+     "strength": 10.8,
+     "cover": 0.4,
+     "band_cover": 1.0,
+     "band_px": 22.0,
+     "lum_in": 169.2,
+     "lum_out": 170.5,
+     "lum_gap": -1.2,
+     "paper_out_frac": 1.0,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": true,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.5073,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.5073,
+    "silent": false,
+    "cut_px": 205.9,
+    "fail_class": "成功",
+    "buckets": [
+     "纸张弯曲",
+     "灰底",
+     "强阴影",
+     "背面透印",
+     "印刷填空下划线与表格线密集"
+    ]
+   },
+   "gt_precision": "refined",
+   "gt_err_mean": 123.6,
+   "gt_err_max": 211.0,
+   "gt_cut_by_quad_px": 205.9,
+   "t_rectify_s": 0.1517,
+   "gt_cut_by_crop_px": 174.1,
+   "margin_px": 24,
+   "required_margin_px": 24,
+   "content_cut_engine": true,
+   "content_cut_gt": true,
+   "image": [
+    3508,
+    2480,
+    3
+   ],
+   "t_dewarp_s": 0.6568,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 77.2px，输出 2480x3508，安全边 24px）"
+  },
+  {
+   "file": "pagedewarp_ling_b.jpg",
+   "name": "pagedewarp_ling_b",
+   "wh": [
+    3456,
+    4608
+   ],
+   "quad": [
+    [
+     797.9348754882812,
+     175.2917938232422
+    ],
+    [
+     3012.96484375,
+     391.8365478515625
+    ],
+    [
+     2497.81689453125,
+     4193.9052734375
+    ],
+    [
+     796.9983520507812,
+     4350.56298828125
+    ]
+   ],
+   "confidence": 0.3265,
+   "flags": [
+    "degenerate_quad",
+    "crop_line_inside_page",
+    "low_confidence"
+   ],
+   "needs_review": true,
+   "reason": "几何自检判疑：degenerate_quad、crop_line_inside_page",
+   "timings": {
+    "model": 0.502,
+    "check": 0.0095
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     3456,
+     4608
+    ],
+    "area": 7817240,
+    "area_ratio": 0.4909,
+    "mr_fill": 0.8452,
+    "bbox_fill": 0.8444,
+    "aspect": 2.0368,
+    "min_angle": 84.43,
+    "max_angle": 102.98,
+    "edge_lens": [
+     2225.6,
+     3836.8,
+     1708.0,
+     4175.3
+    ],
+    "collapse_ratio": 0.3707,
+    "opposite_dev": 0.2326,
+    "corners_on_frame": 0,
+    "corners_out": 0,
+    "pixel": {
+     "p75_lum": 158.0,
+     "sat_p90": 31.0,
+     "inside_paper_frac": 0.565,
+     "window_px": 56.9,
+     "testable_edges": 4
+    },
+    "peaks": [
+     0.822,
+     0.7761,
+     0.3265,
+     0.8209
+    ],
+    "has_obj": null,
+    "n_points": 4
+   },
+   "edge_metrics": [
+    {
+     "i": 0,
+     "length": 247.3,
+     "usable": true,
+     "step": 8.4,
+     "strength": 24.7,
+     "cover": 0.55,
+     "band_cover": 1.0,
+     "band_px": 11.1,
+     "lum_in": 102.8,
+     "lum_out": 78.2,
+     "lum_gap": 24.7,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.385,
+     "ink_out": 1.0,
+     "ink_ratio": 2.6,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 1,
+     "length": 426.3,
+     "usable": true,
+     "step": 31.9,
+     "strength": 31.9,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 19.2,
+     "lum_in": 97.1,
+     "lum_out": 85.5,
+     "lum_gap": 11.5,
+     "paper_out_frac": 0.0,
+     "ink_in": 0.385,
+     "ink_out": 0.615,
+     "ink_ratio": 1.6,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    },
+    {
+     "i": 2,
+     "length": 189.8,
+     "usable": true,
+     "step": 26.0,
+     "strength": 26.0,
+     "cover": 0.63,
+     "band_cover": 1.0,
+     "band_px": 8.5,
+     "lum_in": 163.2,
+     "lum_out": 162.5,
+     "lum_gap": 0.8,
+     "paper_out_frac": 0.85,
+     "ink_in": 0.0,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": true,
+     "ink_continues": false
+    },
+    {
+     "i": 3,
+     "length": 463.9,
+     "usable": true,
+     "step": 4.1,
+     "strength": 36.2,
+     "cover": 1.0,
+     "band_cover": 1.0,
+     "band_px": 20.9,
+     "lum_in": 141.0,
+     "lum_out": 177.2,
+     "lum_gap": -36.2,
+     "paper_out_frac": 1.0,
+     "ink_in": 0.077,
+     "ink_out": 0.0,
+     "ink_ratio": 0.0,
+     "no_boundary": false,
+     "paper_continues": false,
+     "ink_continues": false
+    }
+   ],
+   "ref_conf": 0.3265,
+   "ref_n": 4,
+   "ref_max_corner_diff_px": 0.0,
+   "prev": {
+    "detected": true,
+    "conf": 0.3265,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "纸张弯曲",
+     "灰底",
+     "强阴影",
+     "背面透印"
+    ]
+   },
+   "t_dewarp_s": 0.6732,
+   "dewarp_applied": true,
+   "dewarp_reason": "UVDoc 拉直已应用（位移 197.9px，输出 2480x3508，安全边 24px）"
+  },
+  {
+   "file": "wechat_synth_course_notes_9.jpg",
+   "name": "wechat_synth_course_notes_9",
+   "wh": [
+    878,
+    1280
+   ],
+   "quad": null,
+   "confidence": 0.1574,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.1992,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     878,
+     1280
+    ],
+    "peaks": [
+     0.1614,
+     0.5676,
+     0.7053,
+     0.1574
+    ],
+    "has_obj": null,
+    "n_points": 2
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.1574,
+   "ref_n": 2,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.1574,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "背景同色",
+    "buckets": [
+     "微信压缩图",
+     "黑色笔手写答案",
+     "红笔手写",
+     "蓝笔手写",
+     "灰底"
+    ]
+   }
+  },
+  {
+   "file": "wechat_synth_pagedewarp_ling_a.jpg",
+   "name": "wechat_synth_pagedewarp_ling_a",
+   "wh": [
+    960,
+    1280
+   ],
+   "quad": null,
+   "confidence": 0.0086,
+   "flags": [
+    "edge_not_found"
+   ],
+   "needs_review": true,
+   "reason": "四角没检出（模型返回不足 4 点），需手动指定",
+   "timings": {
+    "model": 0.2698,
+    "check": 0.0
+   },
+   "model": "heatmap",
+   "metrics": {
+    "wh": [
+     960,
+     1280
+    ],
+    "peaks": [
+     0.1089,
+     0.0086,
+     0.0618,
+     0.479
+    ],
+    "has_obj": null,
+    "n_points": 1
+   },
+   "edge_metrics": null,
+   "ref_conf": 0.0086,
+   "ref_n": 1,
+   "ref_max_corner_diff_px": null,
+   "prev": {
+    "detected": false,
+    "conf": 0.0086,
+    "silent": false,
+    "cut_px": null,
+    "fail_class": "弯曲导致框不住",
+    "buckets": [
+     "微信压缩图",
+     "纸张弯曲",
+     "灰底",
+     "背面透印"
+    ]
+   }
+  }
+ ]
+}
