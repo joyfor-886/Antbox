@@ -1,0 +1,13 @@
+# 依赖与产物只装/落在这个目录下，绝不污染仓库根
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# 本地包管理器噪声
+npm-debug.log*
+
+# 系统
+.DS_Store
+
+# 注意：evidence/ 目录（渲染截图）随交付保留，不忽略。

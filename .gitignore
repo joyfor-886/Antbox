@@ -19,3 +19,8 @@ kernel/tests/actual/
 *.log
 
 .DS_Store
+
+# Web 壳：依赖与构建产物不进库；过程截图是证据不是真源
+web/node_modules/
+web/dist/
+web/evidence/

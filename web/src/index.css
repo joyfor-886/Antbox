@@ -1,0 +1,188 @@
+/*
+ * 蚂蚁工具箱 Web 壳 —— 全局 CSS 入口（Tailwind v4 CSS-first）。
+ *
+ * 主题不自建：本文件的语义 token 段**原样搬运自** AntMate 参照仓库
+ *   /Users/joyfor/Documents/trae_projects/Antot/web/src/index.css
+ * 搬运日期：2026-10-17。已知出处（Antot 行号）：
+ *   - --background 等 :root 语义色段        （Antot :65-104）
+ *   - --radius: 0.875rem                     （Antot :96）
+ *   - radius scale --radius-sm..4xl          （Antot :56-62，位于 @theme inline）
+ *   - --am-layer-* 12 档浮层层级              （Antot :106-119）
+ *   - .dark / [data-theme=dark] 暗色段         （Antot :122-164）
+ *
+ * 未搬入的内容（有意省略）：Antot 为「新壳与 TDesign 旧页同框共存」而写的
+ *   [data-antmate-ui="shadcn"] / sidebar revert-layer 级联边界段（:178-222）。
+ *   我们是独立运行的最小 Web 壳、零旧页共存，故该段无关，不搬。
+ *
+ * 色值字面量只允许出现在本文件（主题真源）—— 见参照仓库
+ *   web/scripts/check-ui-conformance.mjs:121-128 的「裸色禁令」。页面/组件一律
+ *   走语义类或 var()，禁止自造色、禁止 #2563eb 一类主色、禁止固定调色板类。
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+
+/* 暗色真源：写在 <html> 的 data-theme；.dark 保留给局部强制。三者都要触发 dark: 工具类。 */
+@custom-variant dark (&:is(.dark *, [data-theme="dark"] *, [theme-mode="dark"] *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Inter Variable', sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-success: var(--success);
+    --color-success-foreground: var(--success-foreground);
+    --color-warning: var(--warning);
+    --color-warning-foreground: var(--warning-foreground);
+    --color-info: var(--info);
+    --color-info-foreground: var(--info-foreground);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    /* 状态色（项目增补，非官方预设）：success/warning/info 语义 */
+    --success: oklch(0.62 0.13 155);
+    --success-foreground: oklch(0.985 0 0);
+    --warning: oklch(0.75 0.12 75);
+    --warning-foreground: oklch(0.205 0 0);
+    --info: oklch(0.58 0.1 250);
+    --info-foreground: oklch(0.985 0 0);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.875rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+
+    /* Layer contract：浮层层级唯一真源，组件只消费语义角色，不写裸 z-index。
+       顺序由参照仓库 scripts/check-ui-layer-contract.mjs 钉住。 */
+    --am-layer-content: 0;
+    --am-layer-sticky: 100;
+    --am-layer-dropdown: 1000;
+    --am-layer-popover: 2000;
+    --am-layer-dock: 3000;
+    --am-layer-navigation-backdrop: 3900;
+    --am-layer-navigation: 4000;
+    --am-layer-drawer: 6000;
+    --am-layer-modal: 7000;
+    --am-layer-dialog: 9100;
+    --am-layer-toast: 9200;
+    --am-layer-preview: 9999;
+}
+
+.dark,
+[data-theme="dark"],
+[theme-mode="dark"] {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --success: oklch(0.72 0.13 155);
+    --success-foreground: oklch(0.205 0 0);
+    --warning: oklch(0.8 0.12 75);
+    --warning-foreground: oklch(0.205 0 0);
+    --info: oklch(0.68 0.1 250);
+    --info-foreground: oklch(0.145 0 0);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    /* 中性主题：暗色激活项与 --primary 同档，不保留预设蓝紫 */
+    --sidebar-primary: oklch(0.922 0 0);
+    --sidebar-primary-foreground: oklch(0.205 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
