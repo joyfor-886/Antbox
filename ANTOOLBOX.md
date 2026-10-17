@@ -132,7 +132,15 @@ F1 明写支持 JPEG/PNG/HEIC/PDF，但纯 Pillow 读不了后两者，现在返
 （PDFium 是 BSD-3，包装层另算）。iPhone 经微信转发的图通常已是 JPG，所以 HEIC 是兜底不是主路径，
 文案要给「装哪个包」和「让家长改存 JPG」两条路。
 
-## 5. 交互架构（AntMate Web 侧）
+**D-4 默认包不带 torch，所以拉直档默认不可用（已接受的范围决定）**
+打包泳道把 torch 判为**体积决策而非 UI 依赖**，默认排除、`ANTTOOLBOX_PACK_TORCH=1` 才带。
+连带后果要说白：**UVDoc 是 torch 模型，不带 torch 就没有弯曲拉直**，只有裁切。
+这条按接受处理，理由有三：拉直本就是 brief 的 P1（A6 认定单张平铺纸占多数）；
+`uvdoc_net.py` 的 import 已被包在 try/except 里，缺席时**如实回 reason 而不是静默降级**；
+M-1 出口条件里不含拉直。
+**但界面上不许装看不见** —— 拉直不可用时要在能力清单里显示为「未随包提供」，
+不能显示成「已尝试且无需拉直」。要开拉直档：构建机装 torch 后用 `ANTTOOLBOX_PACK_TORCH=1` 重打，不改代码。
+
 
 - 直接消费 AntMate 的语义 token（`web/src/index.css`：`--radius: 0.875rem` 在 `:96`、radius scale
   `:56-62`、`--am-layer-*` 12 档在 `:108-119`、`--background` `:66`）、组件、lucide 图标与 Shell；

@@ -1,0 +1,284 @@
+# -*- coding: utf-8 -*-
+r"""蚂蚁工具箱内核 · 绿色版打包配置（无 UI 的本地服务）
+
+PyInstaller **不能跨平台编译**，这份 spec 只在 Windows 上出交付物（步骤见 pack/README.md）：
+
+    cd anttoolbox
+    .venv\Scripts\pyinstaller.exe pack\anttoolbox-kernel.spec --noconfirm
+    .venv\Scripts\python.exe  pack\assemble.py
+
+入口是 `kernel/cli/__main__.py`，不是任何 app.py：同一个 exe 既能被宿主当本地服务拉起，
+也能脱离宿主单独跑 `anttoolbox-kernel.exe status`（§10「CLI 必须能脱离 UI 与 HTTP 服务跑」）。
+进程/目录名 `anttoolbox-kernel` 由 ANTOOLBOX.md §4.1 定死，不可变。
+
+刻意不做的事 —— 四条都是证件照那条线上踩过坑写下的，别当冗余清理掉：
+
+1. **不把 onnx 权重塞进 exe 或 `_internal`**。买家要能自己看见并换 `models\` 目录，
+   重打包也不该带上几百 MB；运行时位置由 `kernel/shared/paths.py` 决定（exe 旁的
+   `models\<module>\`），拷贝动作在 `pack/assemble.py`。
+2. **不用 UPX**。压缩过的 dll 是杀软误报的头号来源，绿色版被人举报「有病毒」最难解释。
+3. **不打安装器**。解压即用、不要管理员权限、出事整个文件夹删掉就行。
+4. **不碰 Qt**。内核无 UI，PySide6 那套 datas/metadata/excludes 已全部删除；留着等于
+   把 655MB 白拖进来。下面 `_assert_ui_free()` 在构建期硬拦，不是装饰。
+"""
+
+import os
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import (collect_data_files, collect_dynamic_libs,
+                                     collect_submodules, copy_metadata)
+
+ROOT = Path(SPECPATH).resolve().parent          # anttoolbox/
+NAME = "anttoolbox-kernel"                       # §4.1 进程名，不可变
+# 入口 = 内核 HTTP 服务（`python -m kernel.api` 的打包态替身），不是任何 app.py：
+# 宿主拉起来的就是这个进程，默认 serve 在 127.0.0.1:26791，`--json-status` 是它的排障模式。
+# CLI（`python -m kernel.cli`）继续在源码态跑，不进 exe 的 argv 形状；两个入口共用同一份
+# kernel 包，所以本文件收的是整个包，不是某一条 import 链。
+ENTRY = ROOT / "kernel" / "api" / "__main__.py"
+
+# collect_submodules("kernel") 要能在 spec 求值时 import 到 kernel 包：
+# pathex 只影响产物分析，不影响本文件自己执行，所以显式塞一次 sys.path。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+# ---------- 数据与动态库 ----------
+
+# onnxruntime 的 pyd/dll 与 protobuf 定义文件，PyInstaller 自带的钩子收不全（继承 idphoto 同注）。
+datas = collect_data_files("onnxruntime")
+binaries = collect_dynamic_libs("onnxruntime")
+
+# D-3 的两个读图依赖各自带原生二进制，缺席时静默降级成「读不了 HEIC/PDF」，
+# 所以在 Windows 构建机上必须显式收一遍；本机没装就跳过（不拦构建，也不骗自己）。
+# pypdfium2 的原生 pdfium 放在 `pypdfium2_raw` 包里，只收 `pypdfium2` 会漏掉 dll。
+for _pkg, _kind in (("pillow_heif", "libs"), ("pypdfium2_raw", "libs"), ("pypdfium2", "data")):
+    try:
+        if _kind == "libs":
+            binaries += collect_dynamic_libs(_pkg)
+        else:
+            datas += collect_data_files(_pkg)
+    except Exception:
+        pass
+
+# `pymatting/__init__.py` 一上来就 `importlib.metadata.version("pymatting")`，而 PyInstaller
+# 默认不搬 `*.dist-info`，冻结环境里这行直接抛 PackageNotFoundError —— 表现是 rembg 整个
+# import 失败、BiRefNet 那档在别人机器上永远加载不出来。
+# 同一条坑在现役依赖上逐个 grep 过，还有两处真会炸：`jsonschema/__init__.py:38`
+# 用 metadata.version("jsonschema")（rembg 的核心依赖，走 session 校验就要它），
+# `numba/core/entrypoints.py` 也读 metadata。其余按同样理由顺带收一遍，缺包不拦构建。
+METADATA = ["pymatting", "rembg", "jsonschema", "numba", "llvmlite",
+            "scikit-image", "scipy", "onnxruntime", "numpy", "pillow",
+            "platformdirs", "pooch", "requests", "packaging", "piexif",
+            "pillow-heif", "pypdfium2", "opencv-python-headless", "opencv-python"]
+for pkg in METADATA:
+    try:
+        datas += copy_metadata(pkg)
+    except Exception:
+        pass                                     # 本机没装的包不拦构建
+
+
+# ---------- 排除 ----------
+
+# 内核不该出现的 UI / 桌面框架。证件照那版是「PySide6 只用 QtCore/QtGui/QtWidgets/QtSvg，
+# 其余子模块逐个排掉」；内核连 QtCore 都不该有，所以整个 Qt 家族一次排干净。
+UI_EXCLUDES = [
+    "PySide6", "PySide2", "shiboken6", "qtpy", "qt_material", "qfluentwidgets",
+    "PyQt6", "PyQt5", "PyQt4", "PySide", "pyqtgraph",
+    "tkinter", "turtle", "idlelib", "customtkinter", "wx", "kivy", "pygame",
+    "gi", "matplotlib", "pandas", "IPython", "pytest", "_pytest",
+    # api/ 只用标准库 ThreadingHTTPServer（kernel/api/__init__.py 第 17 行写明「fastapi/
+    # flask/uvicorn 一律不引」），这里排一遍是防 rembg[cli] 那套 extras 被误装后顺手拖进来。
+    "gradio", "streamlit", "tensorboard", "fastapi", "uvicorn", "aiohttp",
+    "pip", "setuptools", "pkg_resources", "test", "xmlrpc",
+]
+
+# torch 不是 UI 框架，它是一个**体积决策**，所以单独放这里、单独说清楚：
+# `kernel/engine/docscan/uvdoc_net.py` 顶层 import torch，而 `geometry._uvdoc_model()`
+# 把它包在 try/except 里 —— torch 缺席是**设计好的降级**（只裁切、不拉直，如实回 reason），
+# 不是故障。M-1 出口条件里没有 UVDoc 拉直，所以默认包不带 torch（CPU wheel 打进
+# `_internal` 是 700MB～1GB 量级，绿色包直接翻倍，而 §9 的成本线里没有这一笔）。
+# M0 要带拉直档时：构建机上装 torch 并 `set ANTTOOLBOX_PACK_TORCH=1` 再跑，别改代码。
+PACK_TORCH = os.environ.get("ANTTOOLBOX_PACK_TORCH", "").strip() in ("1", "true", "yes")
+HEAVY_EXCLUDES = [] if PACK_TORCH else ["torch", "torchvision", "tensorflow", "keras", "jax"]
+EXCLUDES = UI_EXCLUDES + HEAVY_EXCLUDES
+
+# 纯构建/测试残留：`collect_submodules("kernel")` 会把 kernel/tests 一并列出，
+# 而 tests 里 import pytest，excludes 又排掉了 pytest —— 两边一撞就是冻结环境里的
+# 假 ImportError。测试目录根本不该进产物，先在这里摘干净（别指望 excludes）。
+TEST_HINTS = (".tests", ".test_", "conftest")
+
+
+def _kernel_modules():
+    """kernel 全量子模块，去掉测试树与（默认档下去不掉的）torch 专属模块。
+
+    必须整包收集：CLI 只 import `kernel.shared.*`，api/capabilities/engine 三条链之间
+    也没有把彼此拉齐的静态 import —— 不显式收，抠图、BiRefNet、docscan 就压根不在 exe 里，
+    而构建照样"成功"。`kernel.api` / `kernel.capabilities` 后续长出什么都不用回来改这份 spec。
+    """
+    out = []
+    for m in collect_submodules("kernel"):
+        tail = m.split(".")
+        if any(h in m for h in TEST_HINTS) or tail[-1] in ("tests", "test"):
+            continue
+        if not PACK_TORCH and m == "kernel.engine.docscan.uvdoc_net":
+            # 不带 torch 就别把「顶层 import torch 必然失败」的网络定义塞进包里。
+            # geometry.py 是在函数内 import 它的，且整段包在 try/except 里，摘掉无副作用。
+            continue
+        out.append(m)
+    return sorted(out)
+
+
+KERNEL_MODULES = _kernel_modules()
+hiddenimports = ["kernel", "numpy", "PIL.Image", "cv2", "piexif",
+                 "onnxruntime", "rembg"] + KERNEL_MODULES
+
+# 装了才声明：没装依赖的机器上别在 warn 文件里堆一串假告警（HEIC/PDF 是 D-3 的可选依赖）。
+for _opt in ("pillow_heif", "pypdfium2", "fitz"):
+    try:
+        __import__(_opt)
+    except Exception:
+        continue
+    hiddenimports.append(_opt)
+
+
+a = Analysis(
+    [str(ENTRY)],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    excludes=EXCLUDES,
+    noarchive=False,
+    runtime_hooks=[str(Path(SPECPATH) / "runtime_hook.py")],
+)
+
+
+# ---------- 构建期硬闸 ----------
+
+# 判据分两套：模块名只比顶层包名，路径段比对只留名字够独特的（免得 "gi"/"wx"
+# 这种两三个字的目录名撞上无关路径造成假中断）。
+# 这张表**只管 UI/桌面框架**：torch 那种是体积决策，走上面的 HEAVY_EXCLUDES，
+# 混进这张表会让人以为断言在管体积，也会在 scipy 的 vendored 垫片上误报。
+_UI_MODNAMES = {n.lower() for n in (
+    "PySide6", "PySide2", "shiboken6", "qtpy", "qt_material", "qfluentwidgets",
+    "PyQt6", "PyQt5", "PyQt4", "PySide", "pyqtgraph", "tkinter", "turtle", "idlelib",
+    "customtkinter", "wx", "kivy", "pygame", "gi", "gradio", "streamlit")}
+_UI_DIRNAMES = {n.lower() for n in (
+    "PySide6", "PySide2", "shiboken6", "qtpy", "qt_material", "qfluentwidgets",
+    "PyQt6", "PyQt5", "PySide", "pyqtgraph", "tkinter", "customtkinter",
+    "gradio", "streamlit")}
+
+
+def _hit_ui_module(name):
+    """模块名只比**顶层包名**。子模块不算：scipy 自带 `_external/array_api_compat/torch/`
+    这种 vendored 兼容垫片，按路径段比会把好端端的 scipy 判成「拖进了 PyTorch」，
+    一次假中断比漏判更糟 —— 它会教会人把这个断言注释掉。"""
+    return str(name).split(".")[0].lower() if str(name).split(".")[0].lower() in _UI_MODNAMES else None
+
+
+def _hit_ui_path(name):
+    """datas/binaries 比源路径与包内路径的目录名，只认名字够独特的（_UI_DIRNAMES）。
+    Qt 的 dll 一定是从 `PySide6\\` 这种目录里搬进来的，撞不了误。"""
+    for seg in str(name).replace("\\", "/").split("/"):
+        if seg.lower() in _UI_DIRNAMES:
+            return seg.lower()
+    return None
+
+
+def _assert_ui_free(analysis):
+    """内核不得 import 任何 UI 框架（§10）—— 跑一遍依赖图，别读代码猜。
+
+    排除项挡不住「没被 excludes 点名的新 UI 库」，也挡不住 datas/binaries 里漏进来的
+    Qt dll。所以这里对 Analysis 的结果做全量比对：命中就中断构建，宁可不出包。
+    与 `kernel/cli/__main__.py:_ui_free()` 是同一条纪律的两个时点（构建期 / 运行期）。
+
+    注意三种 TOC 的元组形状不一样：pure 是 (模块名, 源文件, 类型码)，
+    datas/binaries 是 (源文件绝对路径, 包内相对路径) —— 拿 t[0] 当模块名比会全漏。
+    """
+    hits = set()
+    for name, _src, _typ in analysis.pure:
+        if (got := _hit_ui_module(name)):
+            hits.add(f"pure:{got}")
+    for coll, items in (("datas", analysis.datas), ("binaries", analysis.binaries)):
+        for item in items:
+            src, dest = str(item[0]), str(item[1]) if len(item) > 1 else ""
+            got = _hit_ui_path(dest) or _hit_ui_path(src)
+            if got:
+                hits.add(f"{coll}:{got}")
+    if hits:
+        raise SystemExit(f"[{NAME}] 构建中止：依赖图里出现 UI/桌面框架 —— {sorted(hits)}。"
+                         "内核必须零 Qt（ANTOOLBOX.md §10）。查是谁把 UI 拖进来的，"
+                         "别靠加 excludes 蒙过去。")
+
+
+def _where_bundled(analysis, mod):
+    """一个模块到底在不在包里 —— 必须三种 TOC 一起看。
+
+    `pure` 段是模块名，`datas`/`binaries` 段是 (源文件路径, 包内路径)：拿 t[0] 当模块名比
+    会全漏；反过来只盯 `pure` 也会误判 —— cv2 这种「扩展包」（__init__.py + 一堆 .so/.pyd）
+    的条目会被分到非 pure 段去。本函数返回命中的段名，命中不了返回 None。
+    """
+    if any(t[0] == mod or str(t[0]).startswith(mod + ".") for t in analysis.pure):
+        return "pure"
+    tail = "/" + mod.replace(".", "/") + "/"
+    for coll in ("binaries", "datas"):
+        for item in getattr(analysis, coll):
+            joined = "/".join(str(part).replace("\\", "/") for part in item)
+            if tail in "/" + joined or ("/" + mod.lower() + ".") in joined.lower():
+                return coll
+    return None
+
+
+def _assert_engine_present(analysis):
+    """算法层没进包 = 出个能跑但不能干活的空壳，这种「构建成功」比失败更难查。"""
+    must = ["kernel", "kernel.shared.paths", "kernel.shared.inference", "kernel.shared.imageio",
+            "kernel.engine.idphoto.matting", "kernel.engine.idphoto.face",
+            "kernel.engine.idphoto.blur_check", "kernel.engine.idphoto.swap_bg",
+            "kernel.capabilities", "kernel.api", "kernel.api.server", "kernel.api.handlers",
+            "kernel.capabilities.registry", "kernel.cli", "kernel.engine.docscan.geometry",
+            "rembg", "rembg.sessions", "pymatting", "onnxruntime", "numpy", "PIL", "cv2"]
+    found = {m: _where_bundled(analysis, m) for m in must}
+    missing = [m for m, w in found.items() if w is None]
+    print(f"[{NAME}] 必备模块落位： " + "  ".join(f"{m}@{found[m]}" for m in must))
+    if missing:
+        raise SystemExit(f"[{NAME}] 构建中止：以下模块不在包里 {missing}。"
+                         "多半是 hiddenimports 的收包范围被改坏了（见本文件 _kernel_modules 的注释）。")
+
+
+_assert_ui_free(a)
+_assert_engine_present(a)
+print(f"[{NAME}] torch 档：" + ("开（UVDoc 拉直可用，包体积翻倍）" if PACK_TORCH else
+      "关（默认）—— docscan 拉直降级为「只裁切」，geometry.dewarp 会如实给 reason；"
+      "M0 要开就在构建机上装 torch 并 set ANTTOOLBOX_PACK_TORCH=1，别改代码"))
+print(f"[{NAME}] 依赖图 {len(a.pure)} 模块 / datas {len(a.datas)} / binaries {len(a.binaries)}，"
+      f"kernel 子模块 {len(KERNEL_MODULES)} 个，无 UI 框架。")
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name=NAME,
+    debug=False,
+    strip=False,
+    upx=False,
+    # 无控制台：内核是被宿主/脚本拉起的后台服务，双击或误启不该闪出个黑窗。
+    # 代价由 pack/runtime_hook.py 兜住 —— 冻结态 sys.stdout/stderr 是 None 时接到
+    # exe 旁的日志文件（写不进 exe 目录就退回 %TEMP%，与 paths.writable_dir 同一套回退），
+    # 所以 print() 不会炸、门店排障也有一份能直接发给人的东西。
+    # 反过来 console=True 会把黑窗留在每个门店机器上，还会在被拉起时闪一下。
+    console=False,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name=NAME,
+)

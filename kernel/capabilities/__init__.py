@@ -1,1 +1,48 @@
-"""能力实现层：toolbox.idphoto.* / toolbox.docscan.* / toolbox.print.*。M-1 阶段为空壳。"""
+"""能力实现层：`toolbox.idphoto.*` / `toolbox.docscan.*` / `toolbox.print.*` / `toolbox.kernel.*`。
+
+线上传输形状由 `web/src/lib/kernel-client.ts` 先定死（端点、`{capability, input}` 信封、
+`name@version`、大图传引用），这一层只做**能力名 → Python 函数**的映射，
+不碰 HTTP、不碰 JSON、不碰 UI。
+
+`REGISTRY` 是进程级单例：`/api/status` 广播它、`POST /api/v1/tasks` 分发它、
+M4 宿主 `CapabilityRegistry` 广播的也必须是它（名字带版本、无状态、单请求单能力）。
+证件照四条是现役算法的包装（engine 本体一行未改）；docscan 六条是**已登记的桩**，
+等 `kernel/engine/docscan/geometry.py`（签名归主线定）接线；print 一条只落地 C-1 门禁。
+"""
+
+from kernel.api.errors import KernelError
+from kernel.capabilities import docscan, idphoto, print as print_caps
+from kernel.capabilities.registry import Registry
+
+REGISTRY = Registry()
+idphoto.register(REGISTRY)
+docscan.register(REGISTRY)
+print_caps.register(REGISTRY)
+
+
+def _kernel_status(ctx, input: dict) -> dict:
+    """`toolbox.kernel.status@1`：把 `/api/status` 的报告也做成一条能力。
+
+    今天是 HTTP 端点在用，M4 宿主 `AntMateHostTransport.getStatus()` 会退化成
+    `invoke('toolbox.kernel.status@1', {})`（见 kernel-client.ts:301）——
+    先按这个名字登记，宿主那天就不用回来改内核。
+    """
+    from kernel.api import handlers
+    return handlers.status_report(prefer=ctx.prefer)
+
+
+REGISTRY.add(name="toolbox.kernel.status", version="1", module="kernel",
+             title="内核状态（版本 / 权重就绪 / provider 降级）", handler=_kernel_status,
+             weights=(), input={},
+             note="与 GET /api/status 同一份报告；HTTP 侧今天就用端点，这条是给 M4 宿主转发的")
+
+
+def capability_refs() -> list[str]:
+    return [c.ref for c in REGISTRY.list()]
+
+
+def invoke(ref: str, input, ctx):
+    return REGISTRY.invoke(ref, input, ctx)
+
+
+__all__ = ["REGISTRY", "Registry", "KernelError", "capability_refs", "invoke"]

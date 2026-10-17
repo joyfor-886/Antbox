@@ -8,10 +8,10 @@ __pycache__/
 venv/
 
 # 权重外置：绝不进仓库，也绝不打进可执行文件（见 ANTOOLBOX.md「分发」）
-kernel/models/*.onnx
-kernel/models/*.tflite
-kernel/models/*.ckpt
-kernel/models/*.pkl
+kernel/models/**/*.onnx
+kernel/models/**/*.tflite
+kernel/models/**/*.ckpt
+kernel/models/**/*.pkl
 
 # 门店真实样张含未成年人个人信息，只留本地，不进版本库
 _samples/
@@ -29,3 +29,5 @@ web/evidence/
 pack/dist/
 pack/build/
 pack/release/
+kernel/models/*.onnx
+kernel/models/*.pkl

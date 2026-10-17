@@ -1,0 +1,244 @@
+"""大图暂存与「传引用」句柄（合同 §4.2 / D 段：单页 A4@300dpi 原始 RGB 24.89MB、
+base64 ≈1.5MB，20 页批次内联就是 30MB 量级的无谓编解码 —— 所以线上传的必须是引用）。
+
+机制照 AntMate 侧 `SceneAssetStaging.cs:22-32` 已有的形态对齐，M4 换传输端时不用重设计：
+
+    句柄 id  = `sha256:<64hex>`        内容寻址，同一张图重复导入天然去重
+    TTL      = 900s 滑动               调用命中即续期；到期由 sweep() 物理删除
+    体积上限 = 32 MiB                  与 AntMate 的 32MiB 单件上限同口径，超了当场拒
+    目录     = <临时目录>/anttoolbox-kernel/staging
+
+为什么默认落**临时目录**而不是仓库/ exe 旁：① 门店真实照片含未成年人个人信息
+（§7），绝不能被 git 看见（`.gitignore` 里没这条，不能指望它兜底）；② Windows 打包态
+exe 可能躺在只读目录里；③ `shared.paths.writable_dir()` 的教训就是「可写位置」和
+「体面位置」不是一回事。要换位置用 `ANTTOOLBOX_STAGING_DIR`（测试与装机都用它）。
+
+**原图永不覆盖**（§7）：这里只存副本，删除只动暂存区，永远不碰调用方给的路径。
+彻底删除一条 `sweep(all=True)` 或 `purge()` 就能清空，符合「一键彻底删除」。
+"""
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from kernel.api.errors import KernelError
+
+ENV_STAGING_DIR = "ANTTOOLBOX_STAGING_DIR"
+ENV_STAGING_TTL = "ANTTOOLBOX_STAGING_TTL"
+
+TTL_SECONDS = 900                       # 滑动续期；够店员传完再调参重试一轮回
+MAX_UPLOAD_BYTES = 32 * 1024 * 1024     # 与 AntMate SceneAssetStaging 同口径
+HANDLE_RE = re.compile(r"^(?:sha256:)?([0-9a-f]{64})$")
+
+KIND_SOURCE = "source"      # 店员导入的原图
+KIND_ARTIFACT = "artifact"  # 能力产物（alpha、换底成品），同样只回引用
+
+
+def default_root() -> Path:
+    env = os.environ.get(ENV_STAGING_DIR)
+    if env:
+        return Path(env).expanduser()
+    tmp = os.environ.get("TEMP") or os.environ.get("TMP")
+    base = Path(tmp) if tmp and Path(tmp).is_absolute() else Path(tempfile.gettempdir())
+    return base / "anttoolbox-kernel" / "staging"
+
+
+@dataclass
+class Stored:
+    id: str
+    path: Path
+    meta: dict
+
+    def as_handle(self) -> dict:
+        """线上形状 = `kernel-client.ts` 的 `ImageHandle`：id 必带，其余供队列回显。"""
+        m = self.meta
+        out = {"id": self.id, "bytes": m["bytes"], "mime": m["mime"],
+               "width": m.get("width"), "height": m.get("height"),
+               "name": m.get("filename"), "kind": m.get("kind"),
+               "module": m.get("module"), "sha256": m["sha256"],
+               "expires_at": m["expires_at"], "previewUrl": m.get("preview_url")}
+        return {k: v for k, v in out.items() if v is not None}
+
+
+class Staging:
+    """内容寻址的暂存区。线程安全：服务是 ThreadingHTTPServer，多个页面请求会并发进来。"""
+
+    def __init__(self, root: Path | str | None = None, *, ttl: int | None = None,
+                 max_bytes: int = MAX_UPLOAD_BYTES):
+        self.root = Path(root) if root else default_root()
+        self.ttl = int(os.environ.get(ENV_STAGING_TTL) or 0) or (ttl or TTL_SECONDS)
+        self.max_bytes = max_bytes
+        self._lock = threading.Lock()
+        self._dropped = 0
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    # ── 写 ────────────────────────────────────────────────────────────────
+    def put(self, data: bytes, *, filename: str = "", mime: str = "application/octet-stream",
+            module: str | None = None, kind: str = KIND_SOURCE,
+            describe=None) -> Stored:
+        """落一份字节。`describe` 是可选的「读头部信息」回调（由 handlers 注入
+        shared.imageio），暂存层自己不解码图像 —— 那玩意儿底座已经有了，别再写一份。"""
+        if not data:
+            raise KernelError("BAD_REQUEST", "收到的文件是空的", retryable=False)
+        if len(data) > self.max_bytes:
+            raise KernelError(
+                "PAYLOAD_TOO_LARGE",
+                f"单个文件 {len(data) / 1048576:.1f}MiB 超过上限 "
+                f"{self.max_bytes // 1048576}MiB。请压缩后再传（A4@300dpi 建议 JPEG q90），"
+                "不要把它切成两半传进来", retryable=True,
+                details={"bytes": len(data), "limit": self.max_bytes})
+        digest = hashlib.sha256(data).hexdigest()
+        sid = f"sha256:{digest}"
+        path = self._bin_path(digest, _suffix_of(filename, mime))
+        with self._lock:
+            existed = self._locate(digest) is not None
+            path.write_bytes(data)
+            meta = {
+                "id": sid, "sha256": digest, "bytes": len(data), "mime": mime,
+                "filename": filename, "kind": kind, "module": module,
+                "path": str(path),
+                "created_at": time.time(), "expires_at": time.time() + self.ttl,
+                "hits": 0 if not existed else int(self._read_meta(digest).get("hits", 0)) + 1,
+            }
+            if describe is not None:
+                meta.update(describe(path) or {})
+            self._write_meta(digest, meta)
+        return Stored(id=sid, path=path, meta=meta)
+
+    def add_file(self, path: Path | str, *, filename: str = "", mime: str = "",
+                 module: str | None = None, kind: str = KIND_ARTIFACT, describe=None) -> Stored:
+        p = Path(path)
+        return self.put(p.read_bytes(), filename=filename or p.name,
+                        mime=mime or _guess_mime(p), module=module, kind=kind,
+                        describe=describe)
+
+    # ── 读 ────────────────────────────────────────────────────────────────
+    def resolve(self, handle_id: str, *, refresh: bool = True) -> Stored:
+        """句柄 → 本地路径。**只认 sha256 形态**，别的（含 `../`、绝对路径）一律拒：
+        页面传来的字符串不能参与文件系统路径拼接，这是唯一那条注入面。"""
+        m = HANDLE_RE.match((handle_id or "").strip())
+        if not m:
+            raise KernelError(
+                "BAD_REQUEST",
+                f"图像句柄形状不对：{handle_id!r}。要用 POST /api/images 返回的 "
+                "`sha256:<64hex>`，能力调用只传这个 id，不要传路径、不要传 base64 像素",
+                retryable=False, details={"handle": handle_id})
+        digest = m.group(1)
+        path = self._locate(digest)
+        meta = self._read_meta(digest)
+        if path is None or not path.is_file() or meta is None:
+            raise KernelError(
+                "HANDLE_NOT_FOUND",
+                f"句柄 {handle_id} 不在暂存区里（没传过、或已被 TTL 清掉）。"
+                "重新走一次 POST /api/images 拿新句柄；这条走 200 信封不走 404，"
+                "因为 404 会让页面丢掉「重新上传」这句话", retryable=True,
+                details={"handle": handle_id, "ttl_seconds": self.ttl})
+        if meta["expires_at"] < time.time():
+            self._drop(digest)
+            raise KernelError("HANDLE_NOT_FOUND",
+                              f"句柄已过期（TTL {self.ttl}s）。重新上传即可",
+                              retryable=True, details={"handle": handle_id})
+        if refresh:
+            meta["expires_at"] = time.time() + self.ttl
+            meta["hits"] = int(meta.get("hits", 0)) + 1
+            self._write_meta(digest, meta)
+        return Stored(id=f"sha256:{digest}", path=path, meta=meta)
+
+    # ── 清理 ──────────────────────────────────────────────────────────────
+    def sweep(self, *, all_: bool = False) -> dict:
+        """删过期对象。`all_=True` 是「一键彻底删除」（§7：原图与中间产物必须可彻底删）。"""
+        removed = 0
+        freed = 0
+        now = time.time()
+        with self._lock:
+            for meta_file in sorted(self.root.glob("*.json")):
+                digest = meta_file.stem
+                meta = self._read_meta(digest) or {}
+                if all_ or float(meta.get("expires_at", 0)) < now:
+                    freed += int(meta.get("bytes", 0))
+                    removed += 1
+                    found = self._locate(digest)
+                    if found:
+                        found.unlink(missing_ok=True)
+                    meta_file.unlink(missing_ok=True)
+        self._dropped += removed
+        return {"removed": removed, "freed_bytes": freed, "all": all_, "at": now}
+
+    def purge(self) -> dict:
+        return self.sweep(all_=True)
+
+    def info(self) -> dict:
+        live = 0
+        live_bytes = 0
+        for meta_file in self.root.glob("*.json"):
+            meta = self._read_meta(meta_file.stem) or {}
+            if float(meta.get("expires_at", 0)) >= time.time():
+                live += 1
+                live_bytes += int(meta.get("bytes", 0))
+        return {"root": str(self.root), "ttl_seconds": self.ttl,
+                "max_bytes": self.max_bytes, "max_mib": round(self.max_bytes / 1048576, 1),
+                "live_objects": live, "live_bytes": live_bytes,
+                "dropped_total": self._dropped, "handle_shape": "sha256:<64hex>",
+                "why": "大图传引用不传内联（§4.2）；默认落临时目录，避免真实样张进版本库"}
+
+    # ── 内部 ──────────────────────────────────────────────────────────────
+    def _locate(self, digest: str) -> Path | None:
+        """按内容哈希找落盘文件（扩展名跟着原文件走，所以得 glob）。"""
+        for p in sorted(self.root.glob(f"{digest}.*")):
+            if p.suffix not in (".json", ".tmp"):
+                return p
+        return None
+
+    def _bin_path(self, digest: str, suffix: str = ".bin") -> Path:
+        """文件名带上原扩展名：`imageio.open_image` 是按扩展名分派 HEIC/PDF 解码路径的，
+        全存成 `.bin` 会让 heic 走不进 pillow-heif 那条兜底（§4.5 D-3）。"""
+        return self.root / f"{digest}{suffix or '.bin'}"
+
+    def _meta_path(self, digest: str) -> Path:
+        return self.root / f"{digest}.json"
+
+    def _read_meta(self, digest: str) -> dict | None:
+        try:
+            return json.loads(self._meta_path(digest).read_text("utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def _write_meta(self, digest: str, meta: dict) -> None:
+        tmp = self._meta_path(digest).with_suffix(".tmp")
+        tmp.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
+        tmp.replace(self._meta_path(digest))
+
+    def _drop(self, digest: str) -> None:
+        with self._lock:
+            found = self._locate(digest)
+            if found:
+                found.unlink(missing_ok=True)
+            self._meta_path(digest).unlink(missing_ok=True)
+            self._dropped += 1
+
+
+def looks_like_handle(value) -> bool:
+    return isinstance(value, str) and bool(HANDLE_RE.match(value.strip()))
+
+
+def _suffix_of(filename: str, mime: str) -> str:
+    """把上传文件名归一成**安全扩展名**：只留 `[a-z0-9]{1,5}`，其余一律 `.bin`。
+    绝不能用 `Path(filename).with_name(...)` 之类直接拼 —— 文件名来自页面，
+    `../../x.jpg` 这种东西一旦参与路径拼接就是目录穿越。"""
+    ext = Path(filename or "").suffix.lower().lstrip(".")
+    if ext and len(ext) <= 5 and all(c.isalnum() for c in ext):
+        return f".{ext}"
+    return ".bin"
+
+
+def _guess_mime(p: Path) -> str:
+    ext = p.suffix.lower().lstrip(".")
+    return {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+            "webp": "image/webp", "bmp": "image/bmp", "tif": "image/tiff",
+            "tiff": "image/tiff"}.get(ext, f"image/{ext}" if ext else "application/octet-stream")
