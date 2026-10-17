@@ -13,6 +13,7 @@
 
 import argparse
 import hashlib
+import importlib
 import json
 import sys
 import time
@@ -116,17 +117,42 @@ def run_sample(path: Path, mods, models, opts_factory):
     return entry
 
 
+def load_impl(spec):
+    """按形态加载算法层，返回 (模块字典, 仓库根)。
+
+    idphoto=<目录> —— 迁移前的原仓库，四个模块平铺在根上
+    kernel=<目录>  —— 迁移后的内核包；<目录> 是**仓库根**，必须挂进 sys.path，
+                      否则 `import kernel` 找不到（判据工具曾经就缺这一步，跑不通）
+    """
+    kind, _, arg = spec.partition("=")
+    root = Path(arg or ".").resolve()
+    sys.path.insert(0, str(root))
+    if kind == "idphoto":
+        import blur_check, face, matting, swap_bg  # noqa: F401,E402
+    elif kind == "kernel":
+        importlib.import_module("kernel")                      # 先坐实包能导入
+        matting = importlib.import_module("kernel.engine.idphoto.matting")
+        face = importlib.import_module("kernel.engine.idphoto.face")
+        blur_check = importlib.import_module("kernel.engine.idphoto.blur_check")
+        swap_bg = importlib.import_module("kernel.engine.idphoto.swap_bg")
+    else:
+        raise SystemExit(f"--impl 要用 kernel=<仓库根> 或 idphoto=<目录>，收到 {spec!r}")
+    return {"matting": matting, "face": face, "blur_check": blur_check,
+            "swap_bg": swap_bg}, root
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--idphoto", required=True, help="idphoto 仓库根目录（算法层所在）")
-    ap.add_argument("--src", default=None, help="样张目录，默认 <idphoto>/demo_in")
+    ap.add_argument("--impl", default="idphoto=.",
+                    help="算法层形态：idphoto=<目录> 或 kernel=<仓库根>")
+    ap.add_argument("--src", default=None, help="样张目录；idphoto 形态默认 <目录>/demo_in")
     ap.add_argument("--models", default="modnet", help="逗号分隔的抠图模型 key")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
-    root = Path(args.idphoto).resolve()
-    sys.path.insert(0, str(root))
-    import matting, face, blur_check, swap_bg  # noqa: E402
+    mods, root = load_impl(args.impl)
+    matting, swap_bg = mods["matting"], mods["swap_bg"]
+    kind = args.impl.partition("=")[0]
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     unknown = [m for m in models if m not in {k for k, _, _ in matting.MODELS}]
@@ -134,7 +160,12 @@ def main():
         raise SystemExit(f"模型不在 matting.MODELS 清单里：{unknown}（当前： "
                          f"{[k for k, _, _ in matting.MODELS]}）")
 
-    src = Path(args.src) if args.src else root / "demo_in"
+    if args.src:
+        src = Path(args.src)
+    elif kind == "idphoto":
+        src = root / "demo_in"
+    else:
+        raise SystemExit("kernel 形态没有 idphoto 的目录约定，必须显式给 --src 指定样张目录")
     files = sorted(p for p in src.rglob("*") if p.suffix.lower() in SUPPORTED)
     if not files:
         raise SystemExit(f"没找到样张：{src}")
@@ -142,9 +173,7 @@ def main():
     samples = []
     for f in files:
         print(f"[{len(samples) + 1}/{len(files)}] {f.name} …", flush=True)
-        samples.append(run_sample(f, {"matting": matting, "face": face,
-                                      "blur_check": blur_check, "swap_bg": swap_bg},
-                                  models, lambda: swap_bg.Options()))
+        samples.append(run_sample(f, mods, models, lambda: swap_bg.Options()))
 
     import onnxruntime
     uniq = len({s["sha256_in"] for s in samples})
