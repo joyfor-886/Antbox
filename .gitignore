@@ -24,3 +24,8 @@ kernel/tests/actual/
 web/node_modules/
 web/dist/
 web/evidence/
+
+# PyInstaller 产物与中间目录（打包 agent 归位，本仓所有者补上）
+pack/dist/
+pack/build/
+pack/release/
