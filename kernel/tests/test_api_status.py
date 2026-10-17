@@ -1,0 +1,121 @@
+"""`GET /api/status` 的应答形状（合同 §4.3）与「陈旧字节码」守卫。
+
+状态端点是 M-1 的出口条件，也是门店唯一的「内核到底怎么了」窗口，所以三条钉子：
+① 字段形状必须对得上 `kernel-client.ts` 的 `KernelStatusReport`；
+② 任何一项探测挂了都只许降级成一条 `problems`，不许抛；
+③ **进程里生效的算法常量必须等于源码里的值** —— 这条是实测撞出来的真事，
+   见 `algo_const_check` 的 docstring。
+"""
+
+import json
+
+import pytest
+
+from kernel.api import handlers
+from kernel.api.staging import Staging
+
+TS_REPORT_KEYS = {"ok", "kernel", "weights", "inference", "missing"}
+
+
+@pytest.fixture
+def report(tmp_path):
+    return handlers.status_report(staging=Staging(tmp_path))
+
+
+def test_shape_matches_the_typescript_contract(report):
+    """`KernelStatusReport` 的键一个都不能少，否则 `KernelStatusPanel` 走
+    「字段结构无法识别」分支，页面就变成一句空提示。"""
+    assert TS_REPORT_KEYS <= set(report)
+    assert {"version", "python", "frozen"} <= set(report["kernel"])
+    assert {"prefer", "tier", "providers", "fell_back", "reasons", "backend"} \
+        <= set(report["inference"]["plan"])
+    for row in report["weights"]:
+        assert {"module", "weight", "ready", "optional", "put_it_at"} <= set(row)
+    assert json.dumps(report, ensure_ascii=False, default=str)     # 必须可序列化
+
+
+def test_missing_weight_names_the_place_not_an_exception(report):
+    """§4.3：「缺哪个、该放哪儿」，不是 traceback。"""
+    missing = [r for r in report["weights"] if not r["ready"]]
+    assert missing, "这台机器上 birefnet-general-lite 必然缺，报告要如实显示"
+    for row in missing:
+        assert row["put_it_at"], "缺权重必须给位置"
+        assert row["why"], "缺权重必须说用途"
+        assert "traceback" not in json.dumps(row)
+
+
+def test_provider_degradation_is_visible(report):
+    plan = report["inference"]["plan"]
+    assert plan["fell_back"] is True          # Azure EP 被屏蔽本身就是「降级可见」
+    assert any("屏蔽" in r for r in plan["reasons"])
+    assert "AzureExecutionProvider" not in plan["providers"]
+    assert report["provider_fell_back"] is True
+
+
+def test_capability_domains_are_all_reported(report):
+    """四个能力域都要在报告里出现：idphoto 就绪、docscan 是桩、print 只有门禁、kernel 自述。"""
+    by_module = {}
+    for cap in report["capabilities"]:
+        by_module.setdefault(cap["module"], []).append(cap["state"])
+    assert set(by_module) >= {"idphoto", "docscan", "print", "kernel"}
+    assert set(by_module["idphoto"]) == {"ready"}
+    assert set(by_module["docscan"]) == {"not_implemented"}
+
+
+def test_serving_block_says_loopback_only(report):
+    assert report["serving"]["loopback_only"] is True
+    assert report["serving"]["host"] == "127.0.0.1"
+
+
+def test_offline_block_declares_no_outbound(report):
+    assert report["offline"]["outbound_allowed"] is False
+    assert "AzureExecutionProvider" in report["offline"]["blocked_cloud_providers"]
+
+
+# ── 陈旧字节码守卫 ─────────────────────────────────────────────────────────
+def test_algo_const_check_reports_what_it_compared():
+    from kernel.capabilities.context import Context          # noqa: F401 确保 engine 已加载
+    result = handlers.algo_const_check()
+    assert {c["module"] for c in result["checked"]} == {"blur_check", "face", "matting", "swap_bg"}
+    assert result["fix_if_mismatch"]
+
+
+def test_algo_const_check_catches_a_stale_constant(monkeypatch):
+    """把进程里的阈值改掉（模拟 pyc 落后于源码），守卫必须当场抓到并说清是哪一条。
+
+    这一条为什么值得测：`只搬不改` 比对的是**源文件文本**、基线工具重跑的是**同一份
+    陈旧 pyc**，两边都看不见「源码 160 / 进程 150」这种差；而它改的正是模糊预检的判定线。
+    """
+    from kernel.engine.idphoto import blur_check
+
+    monkeypatch.setattr(blur_check, "EYE_SHARP_MIN", 150.0, raising=True)
+    result = handlers.algo_const_check()
+    hit = [m for m in result["mismatches"] if m["name"] == "EYE_SHARP_MIN"]
+    assert hit, "阈值被改动却没抓到 = 守卫是假的"
+    assert hit[0]["in_source"] == 160.0
+    assert hit[0]["in_process"] == 150.0
+    assert hit[0]["pyc"].endswith(".pyc")
+    assert result["ok"] is False
+
+
+def test_status_surfaces_the_guard_as_a_problem_not_a_crash(monkeypatch):
+    """守卫命中要进 `problems`，同时**其它部分照常应答**：状态端点不许因为一项挂了
+    就整份丢（§4.3，门店只剩「连不上内核」这一句就没法排障了）。"""
+    from kernel.engine.idphoto import blur_check
+    from kernel.shared import paths
+
+    monkeypatch.setattr(blur_check, "EYE_SHARP_MIN", 123.0)
+    monkeypatch.setattr(paths, "weights_status",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("权重表读挂了")))
+    report = handlers.status_report()
+    assert report["algo_freeze"]["ok"] is False
+    assert any("陈旧字节码" in p for p in report["problems"])
+    assert any("weights_status 失败" in p for p in report["problems"])
+    assert report["weights"] == []
+    assert report["inference"]["plan"]["backend"] == "onnxruntime"
+    assert report["capabilities"]
+
+
+def test_ui_free_guard(report):
+    """§10 铁律：内核不得拖 UI 框架。"""
+    assert report["ui_free"] == {"ok": True, "loaded": []}

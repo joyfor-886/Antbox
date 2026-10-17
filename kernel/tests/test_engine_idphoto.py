@@ -38,9 +38,10 @@ ALLOWED_TOP_LEVEL_DEPS = {
 }
 UI_MODULES = {"PySide6", "PySide2", "PyQt5", "PyQt6", "qtpy", "tkinter"}
 
-# 冻结源在 v9-algo-freeze @ 71bd49f（与本仓库同级的 ../idphoto）；本机没有它时相关测试
-# 跳过而不是失败 —— 证据测试是给主线机器看的，不能把别人的装机状态当成红灯。
-FROZEN_SRC = Path(__file__).resolve().parents[3] / "idphoto"   # .../chajian/idphoto
+# 冻结源 v9-algo-freeze @ 71bd49f 的四个文件已内联进 baselines/source-v9-algo-freeze/，
+# 因为 idphoto 原目录在 M-1 第 8 步删除了 —— 护栏不能依赖一个已经不存在的外部目录，
+# 否则它会静默退化成 skip，而「只搬不改」这条恰恰是最需要长期有人守的。
+FROZEN_SRC = Path(__file__).resolve().parent / "baselines" / "source-v9-algo-freeze"
 
 # 「只搬不改」白名单：源侧被删掉的行 / 内核侧新增的行（去掉缩进后比对）。
 # 全部落在两类：import 行、权重目录寻址。算法本体（数值逻辑、阈值、输入尺寸、

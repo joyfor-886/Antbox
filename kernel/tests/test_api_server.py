@@ -1,0 +1,253 @@
+"""HTTP 服务的启动面与 CORS 放行（合同 §4.2 只绑回环 + §4.4 错误码走信封）。
+
+这些测试是**真起服务真发请求**的：CORS 预检、跨源头、状态码这些行为没法靠读代码确认，
+而「内核明明活着、界面显示连不上」这种假故障正是跨源没做对的样子。
+默认端口 26791 上可能已经有常驻内核（开发态就是这么跑的），所以测试一律用 `port=0`
+拿临时端口 —— 那是**显式**要的临时端口，不是服务自己换的端口，两回事。
+"""
+
+import json
+import socket
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from kernel.api import cors, server
+from kernel.api.errors import KernelError
+from kernel.api.staging import Staging
+
+CONTRACT_CODES = ("EDGE_NOT_FOUND", "NEEDS_REVIEW", "WEIGHT_MISSING",
+                  "PROVIDER_FALLBACK", "PRINT_BLOCKED")
+
+
+@pytest.fixture
+def live(tmp_path):
+    """起一个真的内核服务，返回 (base_url, staging, server)。"""
+    st = Staging(tmp_path / "staging", ttl=60, max_bytes=1024 * 1024)
+    srv = server.create_server("127.0.0.1", 0, staging=st, quiet=True)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1},
+                              daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{port}", st, srv
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=3)
+
+
+def get(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as res:
+            return res.status, dict(res.headers), res.read()
+    except urllib.error.HTTPError as ex:
+        return ex.code, dict(ex.headers), ex.read()
+
+
+def request(url, body, headers=None, method="POST"):
+    req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            return res.status, dict(res.headers), res.read()
+    except urllib.error.HTTPError as ex:
+        return ex.code, dict(ex.headers), ex.read()
+
+
+# ── 只绑回环 ────────────────────────────────────────────────────────────────
+def test_default_bind_is_the_contract_address():
+    assert server.DEFAULT_HOST == "127.0.0.1"
+    assert server.DEFAULT_PORT == 26791          # ANTOOLBOX.md §4.1，不撞宿主 26789
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.20", "localhost", ""])
+def test_refuses_any_non_loopback_bind(host):
+    """`localhost` 也拒：要的是**数字回环地址**，避免 hosts 文件被改后悄悄绑到别处。"""
+    with pytest.raises(KernelError) as ex:
+        server.ensure_loopback(host)
+    assert ex.value.code == "BAD_REQUEST"
+    assert ex.value.domain == "transport"
+
+
+def test_accepts_loopback_forms():
+    assert server.ensure_loopback("127.0.0.1") == "127.0.0.1"
+    assert server.ensure_loopback("::1") == "::1"
+
+
+def test_port_taken_exits_loudly_does_not_switch(live):
+    """端口被占 → BindFailedError + 非零退出文案，**绝不退到别的端口**。"""
+    base, _st, srv = live
+    busy = srv.server_address[1]
+    with pytest.raises(server.BindFailedError) as ex:
+        server.create_server("127.0.0.1", busy)
+    text = str(ex.value)
+    assert f"127.0.0.1:{busy}" in text
+    assert "不会自动换端口" in text
+    assert "lsof" in text                       # 排障第一步就写在报错里
+
+
+def test_bind_hint_names_the_port_when_occupied(tmp_path, monkeypatch):
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    port = sock.getsockname()[1]
+    try:
+        with pytest.raises(server.BindFailedError) as ex:
+            server.create_server("127.0.0.1", port, staging=Staging(tmp_path))
+        assert str(port) in str(ex.value)
+    finally:
+        sock.close()
+
+
+# ── CORS ────────────────────────────────────────────────────────────────────
+def test_preflight_echoes_local_origin(live):
+    base, _st, _srv = live
+    status, headers, _body = request(
+        f"{base}/api/v1/tasks", b"",
+        {"Origin": "http://localhost:5174", "Access-Control-Request-Method": "POST",
+         "Access-Control-Request-Headers": "content-type"}, method="OPTIONS")
+    assert status == 204
+    assert headers["Access-Control-Allow-Origin"] == "http://localhost:5174"
+    assert headers["Access-Control-Allow-Origin"] != "*"
+    assert "POST" in headers["Access-Control-Allow-Methods"]
+    assert "Content-Type" in headers["Access-Control-Allow-Headers"]
+    assert headers["Access-Control-Allow-Private-Network"] == "true"   # Chrome PNA
+    assert headers["Vary"] == "Origin"
+
+
+def test_preflight_denies_foreign_origin(live):
+    base, _st, _srv = live
+    status, headers, body = request(
+        f"{base}/api/v1/tasks", b"",
+        {"Origin": "https://evil.example.com", "Access-Control-Request-Method": "POST"},
+        method="OPTIONS")
+    assert status == 403
+    assert "Access-Control-Allow-Origin" not in headers
+    assert json.loads(body)["error"]["code"] == "ORIGIN_DENIED"
+
+
+@pytest.mark.parametrize("origin", [
+    "http://localhost:5174", "http://localhost:4173", "http://127.0.0.1:5173",
+    "http://127.0.0.7:9999", "https://localhost:3000"])
+def test_local_origins_allowed_regardless_of_port(origin):
+    """Vite `strictPort:false` 会自己往后找端口，所以放行按**主机**不按端口。"""
+    assert cors.is_allowed_origin(origin) is True
+    assert cors.cors_headers(origin)["Access-Control-Allow-Origin"] == origin
+
+
+@pytest.mark.parametrize("origin", [
+    "https://evil.example", "http://192.168.1.7:5174", "http://example.com.localhost.evil",
+    "null", "file://"])
+def test_non_local_origins_denied(origin):
+    assert cors.is_allowed_origin(origin) is False
+    assert cors.cors_headers(origin) == {}
+
+
+def test_no_origin_means_not_a_browser_request(live):
+    """curl / CLI 没有 Origin：正常应答但不发 CORS 头（发了会让缓存按来源分键）。"""
+    base, _st, _srv = live
+    status, headers, body = get(f"{base}/api/status")
+    assert status == 200
+    assert "Access-Control-Allow-Origin" not in headers
+    assert json.loads(body)["kernel"]["process"] == "anttoolbox-kernel"
+
+
+def test_cross_origin_get_carries_cors_headers(live):
+    base, _st, _srv = live
+    status, headers, _body = get(f"{base}/api/status", {"Origin": "http://localhost:5174"})
+    assert status == 200
+    assert headers["Access-Control-Allow-Origin"] == "http://localhost:5174"
+    assert "X-Anttoolbox-Error" in headers["Access-Control-Expose-Headers"]
+
+
+def test_wildcard_in_env_is_rejected_not_applied(monkeypatch):
+    monkeypatch.setenv(cors.ENV_ALLOW_ORIGINS, "*, https://evil.example, http://127.0.0.1:6173")
+    good, denied = cors._extra_origins()
+    assert "http://127.0.0.1:6173" in good
+    assert "*" in denied and "https://evil.example" in denied
+    assert cors.is_allowed_origin("https://evil.example") is False
+
+
+# ── 错误信封：业务失败必须带 code 到达页面 ──────────────────────────────────
+def test_business_error_is_http_200_with_code(live):
+    """§4.4 的码要能到界面。非 2xx 会被 kernel-client.ts:222 丢掉响应体、
+    只剩 `upstream_error`，「算法判不出来」就退化成「程序坏了」—— 所以必须 200。"""
+    base, _st, _srv = live
+    status, headers, body = request(
+        f"{base}/api/v1/tasks",
+        json.dumps({"capability": "toolbox.idphoto.detect_face@1",
+                    "input": {"image": "sha256:" + "0" * 64}}).encode(),
+        {"Content-Type": "application/json"})
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] in {"HANDLE_NOT_FOUND", "WEIGHT_MISSING", "NEEDS_REVIEW"}
+    assert headers["X-Anttoolbox-Error"] == payload["error"]["code"]
+
+
+def test_unknown_capability_codes_as_not_registered(live):
+    base, _st, _srv = live
+    status, _h, body = request(
+        f"{base}/api/v1/tasks",
+        json.dumps({"capability": "toolbox.docscan.find_edges@99", "input": {}}).encode(),
+        {"Content-Type": "application/json"})
+    assert status == 200
+    err = json.loads(body)["error"]
+    assert err["code"] == "CAPABILITY_NOT_REGISTERED"
+    assert err["code_alias"] == "capability_not_registered"
+
+
+def test_malformed_json_is_transport_error(live):
+    base, _st, _srv = live
+    status, _h, body = request(f"{base}/api/v1/tasks", b"{not json",
+                                {"Content-Type": "application/json"})
+    assert status == 400
+    assert json.loads(body)["error"]["code"] == "BAD_REQUEST"
+
+
+def test_unknown_path_404(live):
+    base, _st, _srv = live
+    status, _h, body = get(f"{base}/api/nope")
+    assert status == 404
+    assert json.loads(body)["error"]["code"] == "NOT_FOUND"
+
+
+def test_routes_are_the_ones_kernel_client_promises(live):
+    """三条路径是 `kernel-client.ts:174-176` 先写死的，内核实现对端 —— 改一个字就是两边对不上。"""
+    base, _st, _srv = live
+    assert get(f"{base}/api/status")[0] == 200
+    # 空任务体是「请求本身不对」→ 4xx；而能力失败一律 200 信封（见上面那条测试）。
+    status, _h, body = request(f"{base}/api/v1/tasks", b"{}",
+                               {"Content-Type": "application/json"})
+    assert status == 400
+    assert json.loads(body)["error"]["code"] == "BAD_REQUEST"
+    assert request(f"{base}/api/images", b"")[0] in (400, 415)
+
+
+def test_error_table_covers_the_contract_codes():
+    from kernel.api import errors
+    for code in CONTRACT_CODES:
+        assert code in errors.ERROR_DOMAIN, f"{code} 没登记域：§4.4 点名的码不能少"
+    assert errors.domain_of("NEEDS_REVIEW") == "algorithm"
+    assert errors.domain_of("PRINT_BLOCKED") == "policy"
+    assert errors.domain_of("WEIGHT_MISSING") == "setup"
+    assert errors.domain_of("PROVIDER_FALLBACK") == "runtime"
+    assert errors.domain_of("INTERNAL_ERROR") == "internal"
+
+
+def test_status_endpoint_never_raises_even_if_probing_breaks(live, monkeypatch):
+    """§4.3 的硬要求：状态端点不许抛。探测挂了也只是少一项，回 200 + 一份如实的报告。"""
+    from kernel.shared import paths
+
+    def boom(*a, **k):
+        raise RuntimeError("权重表读挂了")
+    monkeypatch.setattr(paths, "weights_status", boom)
+    base, _st, _srv = live
+    status, _h, body = get(f"{base}/api/status")
+    assert status == 200
+    report = json.loads(body)
+    assert report["weights"] == []
+    assert any("weights_status 失败" in p for p in report["problems"])

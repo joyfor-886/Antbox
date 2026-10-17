@@ -59,11 +59,11 @@ def register_weights_dir(dir_: str | Path, module: str | None = None) -> Path:
 
 
 def _register_from_env() -> list[str]:
-    """环境变量 `ANTTOOLBOX_WEIGHT_DIRS`（os.pathsep 分隔）挂历史权重目录。
+    """环境变量 `ANTTOOLBOX_WEIGHT_DIRS`（os.pathsep 分隔）挂额外权重目录。
 
-    M-1 迁移期证件照权重还在 idphoto/models 里没搬过来，内核要么复制一份（浪费
-    224MB 且会漂移），要么让查找链能看见它。用环境变量而不是把机器绝对路径写进代码，
-    是因为打包态绝不能带上这行 —— 门店机器上没有 ../idphoto。
+    权重正常就放在 kernel/models/<模块>/ 下，这个挂载口是给「机器上别处已有一份、
+    不想重复占几百 MB」用的（例如从归档目录直接挂）。用环境变量而不是把机器绝对路径
+    写进代码，是因为打包态绝不能带上这种行 —— 门店机器上没有开发机的目录布局。
     """
     raw = os.environ.get("ANTTOOLBOX_WEIGHT_DIRS", "")
     added: list[str] = []
