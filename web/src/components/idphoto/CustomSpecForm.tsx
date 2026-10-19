@@ -23,6 +23,7 @@ const EMPTY: CustomSpecDraft = {
   height: 0,
   dpi: null,
   kbMax: null,
+  kbMin: null,
   bg: [],
 }
 

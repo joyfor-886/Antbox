@@ -21,7 +21,7 @@
 | # | 条目（路径/大小/sha256） | 代码许可（读到什么） | 权重许可（读到什么） | 判定 | 处置 |
 |---|---|---|---|---|---|
 | 1 | `idphoto/modnet.onnx` 25,888,640B `07c308cf0fc7…66584df9` | ZHKKKe/MODNet `LICENSE` 正文 = Apache-2.0 模板（`grep -ciE "model\|weight\|checkpoint"` → **0**） | README L102 原文：**"The code, models, and demos in this repository (excluding GIF files under the folder `doc/gif`) are released under the Apache License 2.0"** | **CLEAN** | 留。含权重、含再分发、含商用 |
-| 2 | `idphoto/retinaface-resnet50.onnx` 109,458,296B `40f825cf7dd0…a4f792d` | 分发方 HivisionIDPhotos `LICENSE` = Apache-2.0，同样 **0** 处提模型 | **两跳都断**（见 §2.1） | **UNVERIFIED** | **下架**，按店主 2026-10-17 裁定同口径执行；这条只服务眼区判定，替代成本低 |
+| 2 | `idphoto/retinaface-resnet50.onnx` 109,458,296B `40f825cf7dd0…a4f792d` | 分发方 HivisionIDPhotos `LICENSE` = Apache-2.0，同样 **0** 处提模型 | **两跳都断**（见 §2.1） | **UNVERIFIED** | **已移除引用**（2026-10-18）：产品路径改用 YuNet，打包清单已禁止出货；本机文件只留作冻结回归基线，不再被能力层调用 |
 | 3 | `docscan/uvdoc_best_model.pkl` 32,158,393B `7e90861b8a51…f2b7da23` | `tanguymagne/UVDoc` `LICENSE` 正文 = **"MIT License / Copyright (c) 2023 Tanguy MAGNE"** | 权重**在仓库树内**：`git cat-file blob 418108b3`（= `model/best_model.pkl` @ 4c9b82b）管道算出的 sha256 与我们这份**逐位相同** | **CLEAN** | 留。这是本项目最干净的一档 |
 | 4 | `big-lama.pt`（计划中，probe 内件 205,669,692B `344c77bbcb15…667a9ea9`，md5 `e3aa4aaa…4d500`） | `advimman/lama` `LICENSE` 正文 = Apache-2.0 模板，附录 "Copyright [2021] Samsung Research"，**0** 处提模型；README 全文**没有 license 字样** | 官方 ckpt 原链（Yandex）已死 → 作者只留一个 Google Drive 文件夹，无授权文本无校验和；IOPaint 取的是 `Sanster/models` release 附件，**该库根目录没有 LICENSE 文件** | **UNVERIFIED** | **不集成 LaMa 权重**。M2 擦除改走无模型路线（§3.B） |
 | 5 | `lama.onnx` 208,044,816B `1faef5301d78…4eb68d6`（producer pytorch 2.3.0 / opset 17 / graph `main_graph` / 初始化张量 `model.generator.model.*`） | 转换仓 `Carve/LaMa-ONNX` 的 `LICENSE` 在 main 分支 **404**（读不到正文） | ONNX 化不产生新的权重授权 → 继承 #4 | **UNVERIFIED** | 同上 |
@@ -35,8 +35,9 @@
 | 13 | `yolov8n_hw.pt` 6,242,265B（probe 里的检测件，未入库） | `ultralytics/ultralytics` `LICENSE` 正文 = **GNU AFFERO GPL v3** | 继承代码的 AGPL | **VETOED** | 不许进任何路线 |
 | 14 | `mat_places512.pth` 250,619,359B | 上一轮记为 CC BY-NC 4.0；本轮取 `fenglinglwb/MAT` 的 License 文件 **404**，未复核 | 托管库无 LICENSE | **UNVERIFIED**（原排除维持） | 已经排除，不必补查；若有人想捞回来，先读正文 |
 | 15 | `segformer-paperocr`、`clip/*` | 上一轮实测 `license=None` | — | **UNVERIFIED** | 已排除，维持 |
+| 16 | `idphoto/face_detection_yunet_2023mar.onnx` 232,589B `8f2383e4dd3c…d2552fa4` | OpenCV Zoo 根 `LICENSE` = Apache-2.0，README 写明「Please refer to licenses of different models」；模型目录 `LICENSE` 正文 = **MIT / Copyright (c) 2020 Shiqi Yu** | 权重在 `ShiqiYu/libfacedetection.train` 树内（Git LFS，`tasks/task1/onnx/yunet.onnx` @ a61a428）；该仓 `LICENSE` 正文 = **BSD-3-Clause / Copyright (c) 2022-2026, Shiqi Yu**；本机 sha256 与 OpenCV Zoo LFS 指针 oid 相等 | **CLEAN** | 留。证件照取景的人脸框与下巴定位；两种读法（MIT / BSD-3）都是可商用可再分发，按上游 BSD-3 记 |
 
-一句话总结：**入库的三个里留两个（MODNet、UVDoc），摘一个（RetinaFace）；计划中的 LaMa 全线出局，SAM2 站得住；
+一句话总结：**入库的四个里留三个（MODNet、UVDoc、YuNet），摘一个（RetinaFace）；计划中的 LaMa 全线出局，SAM2 站得住；
 OCR 与整页方向两格还悬着，而且悬的原因是同一个。**
 
 ---

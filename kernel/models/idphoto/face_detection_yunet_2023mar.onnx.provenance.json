@@ -1,0 +1,23 @@
+{
+  "name": "YuNet 人脸检测（OpenCV Zoo 发行版）",
+  "source": "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+  "sourceRevision": "opencv/opencv_zoo main @ 47534e27c9851bb1128ccc0102f1145e27f23f98（2026-05-28；2023mar 权重自发布后未变）",
+  "sourceModelSha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+  "onnxSha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+  "byteSize": 232589,
+  "conversion": {
+    "tool": "无转换：直接取 OpenCV Zoo 的 ONNX 附件",
+    "version": "固定输入尺寸；本机 OpenCV 5.0.0 的 FaceDetectorYN 可直接加载（每次调用 setInputSize）",
+    "opset": "见 ONNX 文件头"
+  },
+  "upstream": {
+    "repository": "https://github.com/ShiqiYu/libfacedetection.train",
+    "revision": "a61a428929148171b488f024b5d6774f93cdbc13",
+    "path": "tasks/task1/onnx/yunet.onnx",
+    "meaning": "OpenCV Zoo 的模型 README 明确把权重出处指到这条 commit；该仓 LICENSE 正文为 BSD-3-Clause"
+  },
+  "license": "BSD-3-Clause",
+  "licenseFile": "https://github.com/ShiqiYu/libfacedetection.train/blob/master/LICENSE（正文首行 \"BSD 3-Clause License\"，Copyright (c) 2022-2026, Shiqi Yu；权重文件就在该仓树内，沿用仓库许可）",
+  "licenseNotes": "OpenCV Zoo 根 LICENSE 为 Apache-2.0，但其 README 的 License 段写明「Please refer to licenses of different models」，YuNet 模型 README 又把权重指向 ShiqiYu/libfacedetection.train。因此按上游仓的 BSD-3-Clause 记录，不按 OpenCV Zoo 的根许可臆测。BSD-3-Clause 允许商用与再分发，需保留版权与许可声明。",
+  "usage": "只做证件照取景的人脸框与 5 个关键点（两眼、鼻尖、两嘴角）；下巴取检测框底边，不再使用 RetinaFace。"
+}

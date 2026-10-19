@@ -1,0 +1,190 @@
+import { useEffect, useRef, type ReactNode } from "react"
+import { usePaneResize } from "./usePaneResize"
+import { Link } from "react-router-dom"
+
+import { Icon, V17Sprite } from "./sprite"
+import { V17Topbar } from "./V17Topbar"
+import { useV17Theme } from "./theme"
+
+export function V17BrandMark({ className = "brand-mark" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 158.2 95.87" aria-hidden="true">
+      <use href="#ant-mark" />
+    </svg>
+  )
+}
+
+export function V17Statusbar({ left, center, right }: { left: ReactNode; center: ReactNode; right: ReactNode }) {
+  return (
+    <footer className="statusbar">
+      <div className="st-left">{left}</div>
+      <div className="st-center">{center}</div>
+      <div className="st-right">{right}</div>
+    </footer>
+  )
+}
+
+export function V17Sidebar({ active = "docscan" }: { active?: "docscan" | "idphoto" }) {
+  return (
+    <aside className="sidebar">
+      <div className="side-brand">
+        <V17BrandMark />
+        <div className="brand-text">
+          <b>蚂蚁工具箱</b>
+          <span>图文工作台</span>
+        </div>
+      </div>
+
+      <div className="nav-label">工作区</div>
+      <div className="ws-list">
+        <Link className={`ws-tag${active === "idphoto" ? " is-on" : ""}`} to="/toolbox/idphoto" aria-label="证件照，换底排版" title="证件照 · 换底排版" aria-current={active === "idphoto" ? "page" : undefined}>
+          <span className="ws-ico"><Icon name="i-idphoto" /></span>
+          <span className="ws-text"><b>证件照</b><em>换底 · 排版</em></span>
+        </Link>
+        <Link className={`ws-tag${active === "docscan" ? " is-on" : ""}`} to="/toolbox/docscan" aria-label="试卷扫描" title="试卷扫描" aria-current={active === "docscan" ? "page" : undefined}>
+          <span className="ws-ico"><Icon name="i-docscan" /></span>
+          <span className="ws-text"><b>试卷扫描</b><em>拍照 · 校正 · 打印</em></span>
+        </Link>
+      </div>
+
+      <div className="side-head"><span className="side-label">最近批次</span><span className="side-count">2</span></div>
+      <div className="recent-list">
+        <button className="recent is-on" type="button">
+          <span className="recent-dot" />
+          <span className="recent-text"><b>三年级数学</b><em>当前批次</em></span>
+          <span className="recent-time">今天</span>
+        </button>
+        <button className="recent" type="button">
+          <span className="recent-dot is-idle" />
+          <span className="recent-text"><b>五年级语文</b><em>8 页 · 已出片</em></span>
+          <span className="recent-time">昨天</span>
+        </button>
+      </div>
+
+      <div className="side-head"><span className="side-label">工具</span></div>
+      <div className="tool-list">
+        <button className="tool-link" type="button" aria-label="打印校准页" title="打印校准页"><Icon name="i-print" /><span>打印校准页</span></button>
+        <button className="tool-link" type="button" aria-label="设置" title="设置"><Icon name="i-gear" /><span>设置</span></button>
+      </div>
+
+      <div className="side-bottom">
+        <button className="help-link" type="button" aria-label="帮助与反馈" title="帮助与反馈"><Icon name="i-chat" /><span>帮助与反馈</span></button>
+        <button className="store-card" type="button" aria-label="育才图文，营业中，打开门店设置" title="育才图文 · 营业中">
+          <span className="store-ico"><Icon name="i-store" /></span>
+          <div className="store-meta"><b>育才图文</b><span><i className="dot ok" />营业中</span></div>
+          <span className="icon-btn" aria-hidden="true"><Icon name="i-gear" /></span>
+        </button>
+      </div>
+    </aside>
+  )
+}
+
+type V17ShellProps = {
+  variant?: "docscan" | "idphoto" | "print"
+  eyebrow: string
+  title: string
+  badge?: ReactNode
+  backHref?: string
+  search?: boolean
+  headStatus?: ReactNode
+  status?: ReactNode
+  children: ReactNode
+}
+
+export function V17Shell({
+  variant = "docscan",
+  eyebrow,
+  title,
+  badge,
+  backHref,
+  search = false,
+  headStatus,
+  status,
+  children,
+}: V17ShellProps) {
+  const { theme, setTheme } = useV17Theme()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const appRef = useRef<HTMLDivElement>(null)
+
+  usePaneResize<"nav" | "files" | "inspector">(
+    {
+      appRef,
+      rootRef,
+      disabled: variant === "print",
+      keys: ["nav", "files", "inspector"],
+      min: { nav: 68, files: 200, inspector: 280 },
+      max: { nav: 320, files: 360, inspector: 420 },
+      fallback: () => {
+        const idphoto = variant === "idphoto"
+        if (window.innerWidth <= 1120) return idphoto ? { nav: 200, files: 250, inspector: 300 } : { nav: 200, files: 200, inspector: 280 }
+        if (window.innerWidth <= 1320) return idphoto ? { nav: 230, files: 270, inspector: 310 } : { nav: 230, files: 230, inspector: 300 }
+        return idphoto ? { nav: 240, files: 290, inspector: 340 } : { nav: 240, files: 240, inspector: 324 }
+      },
+      cssVars: { nav: "--nav", files: "--files", inspector: "--inspector" },
+      storageKey: "ant-toolbox-panes-v1",
+      selector: ".splitter[data-split]",
+      keyOf: (el) => el.dataset.split as "nav" | "files" | "inspector",
+      reverse: "inspector",
+      shrinkOrder: ["inspector", "files", "nav"],
+      laneChrome: 50,
+      previewMin: 420,
+      nav: { icon: 68, openMin: 200, snap: 150 },
+    },
+    [variant],
+  )
+
+  useEffect(() => {
+    if (variant === "print") return
+    const app = appRef.current
+    if (!app) return
+    const sync = () => app.classList.toggle("is-compact", window.innerWidth <= 1180)
+    sync()
+    window.addEventListener("resize", sync)
+    return () => window.removeEventListener("resize", sync)
+  }, [variant])
+
+  return (
+    <div className="v17-scope" ref={rootRef} data-theme={theme === "default" ? undefined : theme}>
+      <V17Sprite />
+      <div className="backdrop" aria-hidden="true">
+        <i className="orb mint" />
+        <i className="orb sky" />
+        <i className="orb lilac" />
+      </div>
+
+      <div className={`app${variant === "print" ? " is-print" : ""}${variant === "idphoto" ? " is-idphoto" : ""}`} ref={appRef}>
+        <V17Sidebar active={variant === "idphoto" ? "idphoto" : "docscan"} />
+
+        <V17Topbar
+          eyebrow={eyebrow}
+          title={title}
+          badge={badge}
+          backHref={backHref}
+          search={search}
+          headStatus={headStatus}
+          theme={theme}
+          onTheme={setTheme}
+        />
+
+        {children}
+        {status}
+
+        {variant !== "print" ? (
+          <>
+            <div className="splitter" data-split="nav" role="separator" aria-orientation="vertical" aria-label="调整导航栏宽度；拖到最左收起为图标" tabIndex={0} />
+            <div className="splitter" data-split="files" role="separator" aria-orientation="vertical" aria-label="调整文件窗宽度" tabIndex={0} />
+            <div className="splitter" data-split="inspector" role="separator" aria-orientation="vertical" aria-label="调整检查器宽度" tabIndex={0} />
+          </>
+        ) : null}
+      </div>
+
+      <div className="too-narrow">
+        <div className="tn-box">
+          <V17BrandMark />
+          <h2>窗口过窄</h2>
+          <p>最低支持 1024px 宽。请把窗口拉宽一点。</p>
+        </div>
+      </div>
+    </div>
+  )
+}

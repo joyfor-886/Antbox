@@ -1,39 +1,42 @@
-"""无权重头部几何 —— 从已经付过成本的抠图 alpha + 画面自身的明暗结构推脸框与眼线。
+"""从 MODNet alpha + YuNet 人脸检测量出取景要的三个量：发顶、下巴、中轴。
 
-为什么有这个文件：`retinaface-resnet50.onnx` 的权重授权链断在两处（见
-`kernel/models/LICENSE-AUDIT.md` §2.1），按店主裁定不能用。而 `blur_check.py` 的眼区闸门
-和 `capabilities/idphoto.py` 的取景标尺只用它的**两个几何量**：眼点（开锐度窗口）和脸框
-（做对照区）。
+为什么这么分工：
+- **发顶**只能从 alpha 的完整人像轮廓取。人脸检测框的顶在额部发际线内侧，
+  比真正含头发的发顶低，直接拿来当「头顶」会把头量小。
+- **下巴**用 YuNet 的人脸框底边。旧版用「明暗结构找眉/嘴角再按比例外推」，
+  在长发、刘海、领口、胡须上整段失效：实测 5 张样张里 4 张下巴错 60–230px，
+  参考线因此落在眼睛或胸口。YuNet 的框底与 MediaPipe Face Mesh 的 chin
+  （landmark 152）逐张对比只差 0.5%–2.1% 头高，见
+  `kernel/tests/test_capabilities_idphoto.py::test_yunet_chin_matches_independent_ground_truth`。
+- **中轴**取 YuNet 人脸框中心，不再取 alpha 最宽行中心；长发/侧身不会把中轴带偏。
 
-本文件是实测产物，不是想当然的产物。22 张真实样张量下来，
-
-  靠得住：发顶行（最大连通域最高点）、头的中轴列、头宽。
-  靠不住：下巴与眼线。宽度剖面的「颈部收腰」在长发披肩时出现在颊部而不是脖子
-          （张三：收腰 785 vs 真下巴 893）；发肩外扩点到下巴的比例在样张上跨
-          0.32–1.13（复杂背景那种半身取景整个人都在肩线以下），拿它当尺子等于没有尺子。
-
-所以眼线不走几何，走画面：眉毛与眼是脸上方最强的一对**对称暗结构**，
-用「局部亮底减出的暗量」在头宽限定的列里按行统计，再要求左右两团都亮（暗），
-峰行就是眉线，眼在其下方固定小偏移。下巴同理：从眼线往下找**嘴角对称暗团**，
-再按眼线到嘴角的比例外推。纯比例版本（`head_geometry`）留着，它是被量的对象，不是被推荐的答案。
+YuNet 权重是 BSD-3-Clause（ShiqiYu/libfacedetection.train，权重在仓库树内），
+与 RetinaFace 的授权断链不同；出处与哈希见
+`kernel/models/idphoto/face_detection_yunet_2023mar.onnx.provenance.json`。
+认不出脸时返回 `n=0`，把「不知道」如实交给界面，不拿比例硬猜。
 
 与 retinaface 的语义差：retinaface 的框顶在额部发际线内侧，比 alpha 的发顶低
-0.03–0.14 倍图高（`face.py` 文件头就写着这条）；这里 `face_box` 按同样的语义构造，
+0.03–0.14 倍图高；这里 `face_box` 同样按「额部→下巴」构造，
 `head_box` 才是含头发的完整头框（取景真正要的那个）。
 """
+
+import threading
 
 import cv2
 import numpy as np
 
+from kernel.shared import paths
+
 MIN_COMPONENT_PX = 200       # 最大连通域小于此就当没认出来，交给调用方降级
 CROWN_EDGE_ROWS = 3          # 发顶允许这么几行毛边，不然一根飘丝就把头顶抬高
-EYE_SEARCH = (0.12, 0.78)    # 眼线搜索带，单位是「发顶→肩线外扩点」的高度
-EYE_BELOW_BROW = 0.10        # 眼在心眉峰下方这么多头高（眉在眼上约 0.1 头高是解剖常识）
-MOUTH_SEARCH = (0.30, 1.05)  # 嘴角搜索带，单位是「发顶→眼线」
-EYE_TO_MOUTH = 0.72          # 眼线→嘴角 占 发顶→眼线 的比例（样张实测 0.66–0.80）
-IPD_OVER_HEAD_W = 0.46       # 瞳距 / 头宽；样张实测 retinaface 给的是 0.42–0.48
-EYE_ROW_HALFSPAN = 0.05      # 眼行统计窗口半高，单位头高
-MIN_DARK_CONTRAST = 6.0      # 暗量低于此认为没有眼结构（闭眼、过曝、剪影），交回调用方
+
+YUNET_WEIGHT = "face_detection_yunet_2023mar.onnx"
+YUNET_SCORE_TH = 0.6
+YUNET_NMS_TH = 0.3
+YUNET_TOP_K = 5000
+
+_YUNET = None
+_YUNET_LOCK = threading.Lock()
 
 
 def _largest_component(mask):
@@ -65,15 +68,10 @@ def width_profile(comp):
     return {"count": cnt, "ext": ext, "left": left, "right": right}
 
 
-def _smooth(a, k):
-    k = max(1, int(k))
-    return np.convolve(a, np.ones(k, np.float64) / k, mode="same")
-
-
 def _shoulder_row(prof, crown, bottom):
     """肩线外扩点：第一次「跨度达到躯干宽度 80% 并且之后不再回落」的那一行。
 
-    只当搜索带的尺度用，不当下巴用——样张上这个点到下巴的比例跨 0.32–1.13。
+    只当发顶连通域的验证尺度用，不当下巴用。
     """
     ext = prof["ext"]
     lo = min(bottom - 1, crown + int(0.45 * max(1, bottom - crown)))
@@ -90,10 +88,10 @@ def _shoulder_row(prof, crown, bottom):
 
 
 def head_geometry(alpha):
-    """alpha(H,W) 0..1 → 头部几何（不含下巴/眼线的可信估计，见模块说明）。
+    """alpha(H,W) 0..1 → 发顶、中轴、头宽。
 
-    发顶 / 中轴 / 头宽 是量出来靠得住的三件；chin 只是 `CROWN_TO_CHIN_FALLBACK`
-    那一档兜底，真要用请走 `locate_eyes()` + `face_box_from_features()`。
+    发顶 / 中轴 / 头宽是 alpha 上量出来靠得住的三件；中轴随后会被 YuNet 人脸框
+    中心覆盖（见 `measure`），这里的 cx 只当没有人脸时的参照。
     """
     a = np.clip(np.asarray(alpha, np.float32), 0, 1)
     comp, _ = _largest_component(a > 0.5)
@@ -120,131 +118,125 @@ def head_geometry(alpha):
     cx = float((left[yw] + right[yw]) / 2.0) if left[yw] >= 0 and right[yw] > left[yw] else w / 2.0
     return {"crown": crown, "bottom": bottom, "shoulder": shoulder,
             "head_w": head_w, "cx": cx,
-            "hair_top": crown,                            # 兼容旧字段名
-            "head_h_scale": max(8.0, shoulder - crown),   # 搜索带尺度，不是头高
+            "hair_top": crown,
+            "head_h_scale": max(8.0, shoulder - crown),
             "comp_bottom": bottom, "person_bbox": (int(left[rows].min()), int(crown),
                                                    int(right[rows].max()), int(bottom)),
             "_ext": ext, "_left": left, "_right": right, "_crown": int(crown)}
 
 
-def _dark_map(rgb, scale):
-    """局部亮底减出来的暗量图：眉毛、眼窝、鼻孔、嘴角这种「比周围暗的结构」会亮起来。"""
-    g = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
-    k = int(max(5, min(121, round(scale))))
-    if k % 2 == 0:
-        k += 1
-    bg = cv2.GaussianBlur(g, (0, 0), k / 4.0)
-    return np.clip(bg - g, 0, None)
+def _yunet():
+    """懒加载 + 复用检测器；`setInputSize` 是实例状态，detect 时必须持锁。"""
+    global _YUNET
+    if _YUNET is not None:
+        return _YUNET
+    weight = paths.weight_path(YUNET_WEIGHT, "idphoto")
+    if weight is None:
+        return None
+    try:
+        _YUNET = cv2.FaceDetectorYN.create(
+            str(weight), "", (320, 320), YUNET_SCORE_TH, YUNET_NMS_TH, YUNET_TOP_K)
+    except Exception:                       # noqa: BLE001 — 缺后端/坏文件都按「认不出」处理
+        _YUNET = None
+    return _YUNET
 
 
-def locate_eyes(rgb, geom):
-    """对称暗结构定眼线与瞳距。返回 dict 或 None（认不出就别硬给）。
+def detect_faces(rgb):
+    """RGB(H,W,3) → 全部人脸，按面积降序；没有（或权重/后端不可用）返回 []。
 
-    做法：在 [发顶+0.12, 发顶+0.78]×肩线尺度 的行带里，对每一行取「左右两只眼该在的
-    两个窗」的暗量高分位，两窗都高才算峰。这样能压掉单边的头发边、阴影、衣领。
+    每张脸：`box=(x1, y1, x2, chin)`（框底边就是下巴）、`score`、`lm` 5×2。
+    5 点顺序：右眼、左眼、鼻尖、右嘴角、左嘴角。
     """
-    if geom is None:
-        return None
+    det = _yunet()
+    if det is None:
+        return []
     h, w = rgb.shape[:2]
-    ext, left, right = geom["_ext"], geom["_left"], geom["_right"]
-    crown = geom["crown"]
-    hs = geom["head_h_scale"]
-    head_w, cx = geom["head_w"], geom["cx"]
-    y0 = int(np.clip(round(crown + EYE_SEARCH[0] * hs), 0, h - 8))
-    y1 = int(np.clip(round(crown + EYE_SEARCH[1] * hs), y0 + 8, h - 2))
-    if y1 - y0 < 8:
+    if h < 16 or w < 16:
+        return []
+    try:
+        with _YUNET_LOCK:
+            det.setInputSize((w, h))
+            _, rows = det.detect(cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2BGR))
+    except Exception:                       # noqa: BLE001
+        return []
+    if rows is None or not len(rows):
+        return []
+    faces = []
+    for f in rows:
+        x, y, fw, fh = (float(v) for v in f[:4])
+        score = float(f[14])
+        if fw <= 8 or fh <= 8 or score < YUNET_SCORE_TH:
+            continue
+        chin = y + fh
+        if chin <= 0 or y >= h or x >= w or x + fw <= 0:
+            continue
+        faces.append({"box": (x, y, x + fw, chin), "chin": chin, "score": score,
+                      "lm": np.asarray(f[4:14], np.float32).reshape(5, 2),
+                      "face_w": fw, "face_h": fh})
+    faces.sort(key=lambda f: -(f["box"][2] - f["box"][0]) * (f["box"][3] - f["box"][1]))
+    return faces
+
+
+def detect_face(rgb):
+    """最大一张脸；没有就 None。取景只需要一张，多脸由调用方自己判。"""
+    faces = detect_faces(rgb)
+    return faces[0] if faces else None
+
+
+def face_metrics(rgb):
+    """`face.measure()` 的老口径（detect_face@1 / blur_check 在用）：框、5 点、侧倾。
+
+    与老实现一样，`top_ratio` 是框顶（约眉弓）而不是发顶，不能拿来算留白。
+    """
+    faces = detect_faces(rgb)
+    if not faces:
         return None
-    dark = _dark_map(rgb, head_w * 0.45)
-    # 行的暗量：先按头宽限列，再取每行的 92 分位（一行的眼睛暗团只占行宽一小部分）
-    x0 = int(np.clip(round(cx - 0.52 * head_w), 0, w - 8))
-    x1 = int(np.clip(round(cx + 0.52 * head_w), x0 + 8, w - 2))
-    rows = np.percentile(dark[y0:y1, x0:x1], 92, axis=1)
-    half = max(2, int(round(EYE_ROW_HALFSPAN * hs)))
-    rows = _smooth(rows, 2 * half + 1)
-    peak = int(np.argmax(rows))
-    if rows[peak] < MIN_DARK_CONTRAST:
-        return None
-    brow = y0 + peak
-    eye_y = brow + EYE_BELOW_BROW * hs
-    # 瞳距：在眼行窗口里把暗量按列压成一条曲线，找中轴两侧的第一个峰
-    win = dark[max(0, int(eye_y) - half):int(eye_y) + half + 1, x0:x1]
-    col = np.percentile(win, 90, axis=0) if win.size else np.zeros(x1 - x0)
-    col = _smooth(col, max(3, int(0.06 * (x1 - x0))))
-    base = float(np.median(col))
-    best = None
-    for frac in np.arange(0.10, 0.42, 0.01):
-        d = frac * head_w
-        li = int(np.clip(round((cx - d) - x0), 0, len(col) - 1))
-        ri = int(np.clip(round((cx + d) - x0), 0, len(col) - 1))
-        sc = min(col[li], col[ri])
-        if col[li] > base and col[ri] > base and (best is None or sc > best[0]):
-            best = (sc, 2.0 * d)
-    ipd = float(best[1]) if best else IPD_OVER_HEAD_W * head_w
-    ipd = float(np.clip(ipd, 0.28 * head_w, 0.62 * head_w))
-    return {"eye_y": float(eye_y), "brow_y": float(brow), "ipd": ipd,
-            "eye_x": (float(cx - ipd / 2), float(cx + ipd / 2)),
-            "contrast": float(rows[peak]), "cx": cx, "head_w": head_w}
-
-
-def face_box_from_features(geom, eyes, rgb=None):
-    """眼线 + 嘴角 → 下巴 → 脸框。没有眼信息就退回纯比例（并被实测打脸）。"""
-    if eyes is None:
-        return None
-    crown, hs, head_w, cx = geom["crown"], geom["head_h_scale"], geom["head_w"], geom["cx"]
-    eye_y = eyes["eye_y"]
-    # 嘴角：眼行以下，同样的对称暗团判据（嘴是比脸颊暗的一团）
-    h, w = (rgb.shape[:2] if rgb is not None else (10 ** 6, 10 ** 6))
-    eyeh = max(8.0, eye_y - crown)
-    y0 = int(np.clip(round(eye_y + MOUTH_SEARCH[0] * eyeh), 0, h - 8))
-    y1 = int(np.clip(round(eye_y + MOUTH_SEARCH[1] * eyeh), y0 + 8, h - 2)) if rgb is not None else y0 + 8
-    mouth = None
-    if rgb is not None and y1 - y0 > 6:
-        dark = _dark_map(rgb, head_w * 0.45)
-        x0 = int(np.clip(round(cx - 0.34 * head_w), 0, w - 8))
-        x1 = int(np.clip(round(cx + 0.34 * head_w), x0 + 8, w - 2))
-        rows = np.percentile(dark[y0:y1, x0:x1], 92, axis=1)
-        rows = _smooth(rows, max(3, int(0.08 * (y1 - y0))))
-        peak = int(np.argmax(rows))
-        if rows[peak] >= MIN_DARK_CONTRAST * 0.6:
-            mouth = y0 + peak
-    eye_span = eye_y - crown
-    chin = mouth + 0.30 * eye_span if mouth is not None else eye_y + 0.95 * eye_span
-    chin = max(chin, eye_y + 0.55 * eye_span)
-    brow = crown + 0.06 * (chin - crown)               # retinaface 的框顶在额部，不在发顶
-    return {"chin": float(chin), "mouth": (float(mouth) if mouth is not None else None),
-            "box": (float(cx - head_w / 2), float(brow), float(cx + head_w / 2), float(chin)),
-            "head_box": (float(cx - head_w / 2), float(crown), float(cx + head_w / 2), float(chin))}
-
-
-def landmarks_from(geom, eyes, chin=None):
-    """→ blur_check.eye_window 需要的 5×2。只有前两行真的被用到。"""
-    cx, ipd, y = geom["cx"], eyes["ipd"], eyes["eye_y"]
-    half = ipd / 2.0
-    face_h = (chin or (y + 0.95 * (y - geom["crown"]))) - geom["crown"]
-    nose = y + 0.42 * face_h * 0.5
-    mouth = y + 0.60 * face_h * 0.5
-    mw = 0.30 * geom["head_w"]
-    return np.array([[cx - half, y], [cx + half, y], [cx, nose],
-                     [cx - mw, mouth], [cx + mw, mouth]], np.float32)
+    f = faces[0]
+    h, w = rgb.shape[:2]
+    x1, y1, x2, y2 = f["box"]
+    lm = f["lm"]
+    roll = float(np.degrees(np.arctan2(lm[1][1] - lm[0][1], lm[1][0] - lm[0][0])))
+    return {"n": len(faces), "box": f["box"], "score": f["score"], "lm": lm,
+            "roll": roll, "top_ratio": y1 / h, "width_ratio": (x2 - x1) / w,
+            "eye_y_ratio": float(lm[:2, 1].mean() / h)}
 
 
 def measure(rgb, alpha):
-    """接口对齐 `face.measure()`：出框 + 5 关键点 + 取景指标。认不出来返回 None。
-
-    `score` 不是检测置信度：暗结构对比度归一后的可用度，只给调用方筛掉「认不准」。
-    """
+    """接口对齐 `face.measure()`：出框 + 5 关键点 + 取景指标。认不出来返回 n=0。"""
     geom = head_geometry(alpha)
     if geom is None:
         return None
-    eyes = locate_eyes(rgb, geom)
-    if eyes is None:
+    face = detect_face(rgb)
+    if face is None:
         return {"n": 0, "box": None, "score": 0.0, "lm": None, "roll": 0.0,
-                "geom": geom, "eyes": None, "top_ratio": None, "width_ratio": None,
-                "eye_y_ratio": None}
-    fb = face_box_from_features(geom, eyes, rgb)
+                "geom": geom, "eyes": None, "face": None, "top_ratio": None,
+                "width_ratio": None, "eye_y_ratio": None}
+
     h, w = rgb.shape[:2]
-    lm = landmarks_from(geom, eyes, fb["chin"])
-    return {"n": 1, "box": fb["box"], "score": float(min(1.0, eyes["contrast"] / 40.0)),
-            "lm": lm, "roll": 0.0, "geom": geom, "eyes": eyes, "face": fb,
-            "top_ratio": float(fb["box"][1] / h), "width_ratio": float((fb["box"][2] - fb["box"][0]) / w),
-            "eye_y_ratio": float(eyes["eye_y"] / h)}
+    x1, y1, x2, chin = face["box"]
+    lm = face["lm"]
+    eye_y = float((lm[0, 1] + lm[1, 1]) / 2.0)
+    mouth_y = float((lm[3, 1] + lm[4, 1]) / 2.0)
+    ipd = float(np.linalg.norm(lm[0] - lm[1]))
+    cx = float((x1 + x2) / 2.0)
+    geom = dict(geom)
+    geom["cx"] = cx
+    crown = float(geom["crown"])
+    if chin - crown < 16:
+        return None
+    return {
+        "n": 1,
+        "box": face["box"],
+        "score": face["score"],
+        "lm": lm,
+        "roll": 0.0,
+        "geom": geom,
+        "eyes": {"eye_y": eye_y, "brow_y": None, "ipd": ipd,
+                 "eye_x": (float(lm[0, 0]), float(lm[1, 0])),
+                 "contrast": face["score"], "cx": cx, "head_w": float(geom["head_w"])},
+        "face": {"chin": float(chin), "mouth": mouth_y, "box": face["box"],
+                 "head_box": (x1, crown, x2, float(chin))},
+        "top_ratio": float(y1 / h),
+        "width_ratio": float((x2 - x1) / w),
+        "eye_y_ratio": float(eye_y / h),
+    }

@@ -55,7 +55,7 @@ export function OutputPlanPanel({
     )
   }
 
-  const src = entry.origin === "custom" ? "这一档" : "公告"
+  const src = entry.origin === "custom" || entry.origin === "standard" ? "这一档" : "公告"
   const dpiText =
     constraint.dpi != null
       ? `${constraint.dpi}（${src}标的）`
@@ -77,7 +77,7 @@ export function OutputPlanPanel({
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-1">
-          <Badge variant={entry.origin === "verified" ? "success" : entry.origin === "custom" ? "secondary" : "warning"}>
+          <Badge variant={entry.origin === "verified" || entry.origin === "standard" ? "success" : entry.origin === "custom" ? "secondary" : "warning"}>
             {originBadgeText(entry.origin)}
           </Badge>
           <Badge variant="outline">{entry.spec.category}</Badge>

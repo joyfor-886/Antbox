@@ -1,4 +1,4 @@
-# 蚂蚁工具箱内核 · 打包（pack/）
+# 蚂蚁工具箱（AntBox）内核 · 打包（pack/）
 
 **只能在 Windows 上出交付包**：PyInstaller 不能跨平台编译。macOS 上跑这份 spec 只能证明
 「spec 本身不炸、冻结态逻辑走得通」，产出的 `anttoolbox-kernel` 是 Mach-O，不是门店机器上
@@ -6,7 +6,7 @@
 
 | 文件 | 干什么 |
 |---|---|
-| `anttoolbox-kernel.spec` | PyInstaller 配置。入口 `kernel/api/__main__.py`（HTTP 服务本体），进程名 `anttoolbox-kernel`（ANTOOLBOX.md §4.1，不可变） |
+| `anttoolbox-kernel.spec` | 内部文件名暂不改；PyInstaller 配置。入口 `kernel/api/__main__.py`（HTTP 服务本体），进程名 `anttoolbox-kernel`（ANTBOX.md §4.1，不可变；内部标识暂沿用 anttoolbox*） |
 | `runtime_hook.py` | 冻结态启动前兜底：stdout/stderr 落日志、`U2NET_HOME` 提前设好、崩溃写「启动失败.log」 |
 | `assemble.py` | 把 dist 拼成绿色包：拷权重到 `models\<module>\` → 清清单外 → 压 zip |
 
@@ -50,7 +50,7 @@ anttoolbox-kernel\
 ├─ anttoolbox-kernel.exe        进程名固定，console=False，起来就是 127.0.0.1:26791 的服务
 ├─ _internal\                   Python 与依赖的 dll/pyd；别删、别挪、买家不用管
 ├─ models\
-│  ├─ idphoto\                  modnet / retinaface-resnet50 / birefnet-lite + 放这里.txt
+│  ├─ idphoto\                  modnet / yunet / birefnet-lite + 放这里.txt
 │  ├─ docscan\                  M-1 是空的，只有放这里.txt（目录照样进 zip）
 │  └─ 平铺文件                  查找链也认（paths.weight_candidates 的第二站）
 ├─ 内核运行.log                 第一次跑之后出现；stdout/stderr 的落盘副本
@@ -174,8 +174,8 @@ pure/PySide6、只漏 dll、只漏 datas、gradio 四种情况）；mac 上真�
 
 - 不把权重打进 exe 或 `_internal`；不加 UPX；不打安装器；内核不 import 任何 UI 框架。
 - 加权重进 `MANIFEST` 之前先按 §8 逐个核实**代码许可与权重许可两处**（`big-lama.pt` /
-  LaMa-ONNX 无授权声明、`rvm_mobilenetv3.*` GPL-3.0 且权重无单独授权 → 都在 `BANNED` 里，
-  写进清单会当场中止构建）。
+  LaMa-ONNX 无授权声明、`rvm_mobilenetv3.*` GPL-3.0 且权重无单独授权、`retinaface-resnet50.onnx`
+  授权链两跳都断 → 都在 `BANNED` 里，写进清单会当场中止构建）。
 - `pack\dist`、`pack\build`、`pack\release`、`*.log`、`自检结果.txt` 是产物，不进版本库
   （`.gitignore` 现在只挡了 `*.log`，这三条要补，归 `.gitignore` 的所有者改）。
 - 门店真实样张与 `kernel/tests/actual/` 含未成年人个人信息，不进版本库、不转发。

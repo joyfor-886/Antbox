@@ -258,9 +258,8 @@ def submit(files, opts: PrintOptions, *, needs_review=(), confirmed: bool = Fals
            on_job=None) -> PrintResult:
     """送印。`dry_run=True` 只构造命令（CI/mac 无打印机时就这么跑），不碰真硬件。
 
-    门禁（§F12 / 纪律⑤）：任一页处于「需人工确认」时打印入口被阻断，
-    只有 `confirmed=True`（店员逐页看过预览）才放行；被阻断时返回结构化结果，
-    **不抛异常也不静默跳过**。
+    C-1 已于 2026-10-18 改为提示：任一页处于「需人工确认」时**不阻断**，
+    只把 warnings 带回结果；`confirmed` 保留为兼容参数，不再参与放行。
     """
     bad = opts.validate()
     risky = opts.risky()
@@ -272,13 +271,10 @@ def submit(files, opts: PrintOptions, *, needs_review=(), confirmed: bool = Fals
         return PrintResult(ok=False, action="reject", platform=platform.system(),
                            code="risky_scaling", message="；".join(risky), warnings=warns)
     review = set(needs_review)
-    blocked = [str(f) for f in files if Path(str(f)).name in review or str(f) in review]
-    if blocked and not confirmed:
-        return PrintResult(ok=False, action="gate", platform=platform.system(),
-                           code="needs_review", blocked_by=sorted(blocked), warnings=warns,
-                           message=f"{len(blocked)} 页处于「需人工确认」或擦除质检不合格，"
-                                   "打印入口已阻断（§F12 门禁 / 纪律⑤）。"
-                                   "店员逐页确认后用 confirmed=True 重新提交")
+    reviewed = [str(f) for f in files if Path(str(f)).name in review or str(f) in review]
+    if reviewed:
+        warns = warns + [f"{len(reviewed)} 页处于「需人工确认」或擦除质检不合格；"
+                         "C-1 已改为提示，仍按当前结果送印"]
     cmd = build_command(files, opts)
     cmd.warnings = warns
     if cmd.code == "windows_pending":
@@ -334,7 +330,7 @@ def selftest() -> dict:
             printer="DemoPrinter", paper="a4", orientation="portrait", color_mode="gray",
             duplex="long", copies=2, nup=2)).argv,
         "printers": list_printers(),
-        "verified_here": ["参数→lp 选项映射（纯函数，可单测）", "打印门禁", "渲染管线一致性"],
+        "verified_here": ["参数→lp 选项映射（纯函数，可单测）", "打印提示与参数校验", "渲染管线一致性"],
         "windows_pending": ["PrintTicket 的实际生效性（尤其 DeviceScaling=None）",
                             "灰度/双面/份数在各家驱动上的行为", "队列错误码与缺纸/离线提示",
                             "系统打印对话框（mac 用 lpr -W ask，Windows 侧形态不同）"],

@@ -1,7 +1,7 @@
-"""证件照四条能力的真跑（`toolbox.idphoto.*@1`）。
+"""证件照七条能力的真跑（`toolbox.idphoto.*@1`）。
 
-跑的是**真权重**（`ANTTOOLBOX_WEIGHT_DIRS` 挂 `../idphoto/models`）：
-- `modnet.onnx` / `retinaface-resnet50.onnx` 在位 → 出真结果；
+跑的是**真权重**（本机 `kernel/models/idphoto/`）：
+- `modnet.onnx` / `face_detection_yunet_2023mar.onnx` 在位 → 出真结果；
 - `birefnet-general-lite.onnx` 必然不在位 → 必须走「缺权重」分支，**这是预期状态**。
   这一条尤其重要：rembg 档缺文件时默认动作是去 HuggingFace 下载（一次外发网络请求，
   §7 红线），能力层必须在进 rembg 之前就把它拦下来。
@@ -24,12 +24,13 @@ from kernel.api import handlers, server
 from kernel.api.errors import KernelError
 from kernel.api.staging import Staging
 from kernel.capabilities.context import Context
+from kernel.engine.idphoto import head_geom
 from kernel.shared import paths
 
 WEIGHTS_PRESENT = paths.weight_path("modnet.onnx", "idphoto") is not None
-FACE_WEIGHT = paths.weight_path("retinaface-resnet50.onnx", "idphoto") is not None
+YUNET_WEIGHT = paths.weight_path("face_detection_yunet_2023mar.onnx", "idphoto") is not None
 needs_modnet = pytest.mark.skipif(not WEIGHTS_PRESENT, reason="没挂 idphoto 权重目录")
-needs_face = pytest.mark.skipif(not FACE_WEIGHT, reason="缺 retinaface-resnet50.onnx")
+needs_yunet = pytest.mark.skipif(not YUNET_WEIGHT, reason="缺 face_detection_yunet_2023mar.onnx")
 
 # 真实人像样张：现役算法层的 demo（含未成年人无关的示意照），不在版本库里就跳过。
 # 拿它是因为「有脸」这个前提没法用合成图可靠地造出来。
@@ -184,7 +185,7 @@ def test_swap_bg_validates_params_before_weights(ctx):
 
 
 # ── 人脸度量 ────────────────────────────────────────────────────────────────
-@needs_face
+@needs_yunet
 def test_detect_face_gives_box_and_five_landmarks(ctx):
     sample = demo_portrait()
     if sample is None:
@@ -201,8 +202,8 @@ def test_detect_face_gives_box_and_five_landmarks(ctx):
 
 def test_detect_face_without_a_face_is_needs_review_not_crash(ctx):
     """算法判不出来 = NEEDS_REVIEW（转人工/重拍），**不是** INTERNAL_ERROR。"""
-    if not FACE_WEIGHT:
-        pytest.skip("没挂 retinaface 权重，这条走缺权重分支")
+    if not YUNET_WEIGHT:
+        pytest.skip("没挂 YuNet 权重，这条走缺权重分支")
     stored = upload(ctx, solid(), "flat.png")
     with pytest.raises(KernelError) as ex:
         call_error(ctx, "toolbox.idphoto.detect_face@1", {"image": stored.id})
@@ -212,8 +213,31 @@ def test_detect_face_without_a_face_is_needs_review_not_crash(ctx):
     assert "重拍" in ex.value.message
 
 
+@needs_yunet
+@pytest.mark.parametrize("capability", ["toolbox.idphoto.detect_face@1",
+                                        "toolbox.idphoto.blur_check@1"])
+def test_face_paths_use_yunet_not_the_frozen_retinaface(ctx, monkeypatch, capability):
+    """RetinaFace 已于 2026-10-18 从能力层移除：把 engine 的 face 模块打成必炸，
+    detect_face 与 blur_check 仍要出真结果。"""
+    def boom(*a, **k):
+        raise AssertionError("能力层不许再调用 RetinaFace")
+
+    monkeypatch.setattr("kernel.engine.idphoto.face.detect_faces", boom)
+    monkeypatch.setattr("kernel.engine.idphoto.face.measure", boom)
+    sample = demo_portrait()
+    if sample is None:
+        pytest.skip(f"没有 {DEMO_DIR} 里的人像样张")
+    stored = upload(ctx, sample, "portrait.jpg")
+    data = call(ctx, capability, {"image": stored.id})
+    if capability.endswith("blur_check@1"):
+        assert data["used_face"] is True
+    else:
+        assert data["count"] >= 1
+        assert len(data["primary"]["lm"]) == 5
+
+
 # ── 模糊预检 ────────────────────────────────────────────────────────────────
-@needs_face
+@needs_yunet
 def test_blur_check_uses_eye_region_and_reports_values(ctx):
     sample = demo_portrait()
     if sample is None:
@@ -238,6 +262,152 @@ def test_blur_check_small_image_fails_resolution_gate(ctx):
     assert [i["code"] for i in data["issues"]][0] == "low_res"
     assert data["action"] == "建议重拍/换图"
     assert "score" not in data and "rating" not in data    # 不输出 0–100 分（§3.2）
+
+
+# ── 取景体检 / 按头高出片（无 retinaface）─────────────────────────────────
+@needs_yunet
+def test_yunet_chin_matches_independent_ground_truth():
+    """取景的下巴必须落在嘴下方。钉住 2026-10-18 换检测器那次修复：
+
+    旧实现靠明暗结构猜下巴，五张样张里四张偏 60–230px（有的直接落在眼睛上）；
+    现在取 YuNet 人脸框底边。这张样张上 YuNet 与 MediaPipe FaceLandmarker 的
+    152 号下巴点相差 20.9px / 1500px（1.4% 画高），GT 录在这里当护栏，
+    测试本身不依赖 mediapipe。"""
+    p = DEMO_DIR / "张三.jpg"
+    if not p.is_file():
+        pytest.skip(f"没有 {p} 这张人像样张")
+    rgb = np.asarray(Image.open(p).convert("RGB"))
+    face = head_geom.detect_face(rgb)
+    assert face is not None
+    assert face["score"] >= 0.8
+    _, _, _, chin = face["box"]
+    assert abs(chin - 904.7) <= 0.02 * rgb.shape[0]
+    lm = face["lm"]
+    mouth_y = float((lm[3][1] + lm[4][1]) / 2.0)
+    assert chin > mouth_y + 0.15 * face["face_h"]
+
+
+@needs_modnet
+def test_preflight_reads_framing_without_retinaface(ctx, monkeypatch):
+    """产品路径的取证景不能再碰 retinaface：把 face.measure 打成必炸，
+    体检仍要给出头高/留白与清晰度。"""
+    def boom(*a, **k):
+        raise AssertionError("preflight 不许调用 RetinaFace")
+
+    monkeypatch.setattr("kernel.engine.idphoto.face.measure", boom)
+    sample = demo_portrait()
+    if sample is None:
+        pytest.skip(f"没有 {DEMO_DIR} 里的人像样张")
+    stored = upload(ctx, sample, "portrait.jpg")
+    data = call(ctx, "toolbox.idphoto.preflight@1",
+                {"image": stored.id, "size": "480x640"})
+    assert data["framing"]["known"] is True
+    assert data["framing"]["band"]["head"] == [0.63, 0.70]
+    assert data["framing"]["band"]["top"] == [0.05, 0.09]
+    assert data["framing"]["passes"] in (True, False)
+    assert data["head"]["found"] is True
+    assert set(data["blur"]["values"]) == {"long_side", "sharp", "noise"}
+    assert "不是公告硬指标" in data["reference"]["basis"]
+
+
+@needs_modnet
+def test_compose_natural_keeps_source_framing_and_target_size(ctx, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("compose 不许调用 RetinaFace")
+
+    monkeypatch.setattr("kernel.engine.idphoto.face.measure", boom)
+    sample = demo_portrait()
+    if sample is None:
+        pytest.skip(f"没有 {DEMO_DIR} 里的人像样张")
+    stored = upload(ctx, sample, "portrait.jpg")
+    data = call(ctx, "toolbox.idphoto.compose@1",
+                {"image": stored.id, "color": "blue", "size": "480x640", "dpi": 300})
+    assert data["framing"]["mode"] == "natural"
+    assert data["framing"]["known"] is True
+    assert data["framing"]["result"] == {
+        "head_ratio": data["framing"]["source"]["head_ratio"],
+        "top_ratio": data["framing"]["source"]["top_ratio"],
+        "center_ratio": 0.5,
+    }
+    out = ctx.staging.resolve(data["image"]["id"])
+    with Image.open(out.path) as im:
+        assert im.format == "JPEG" and im.size == (480, 640)
+        assert round(im.info.get("dpi", (0, 0))[0]) == 300
+
+
+@needs_modnet
+def test_compose_target_mode_returns_the_requested_framing(ctx):
+    sample = demo_portrait()
+    if sample is None:
+        pytest.skip(f"没有 {DEMO_DIR} 里的人像样张")
+    stored = upload(ctx, sample, "portrait.jpg")
+    data = call(ctx, "toolbox.idphoto.compose@1",
+                {"image": stored.id, "color": "white", "size": "480x640",
+                 "head_ratio": 0.42, "top_margin": 0.07})
+    assert data["framing"]["mode"] == "target"
+    assert data["framing"]["result"]["head_ratio"] == pytest.approx(0.42)
+    assert data["framing"]["result"]["top_ratio"] == pytest.approx(0.07)
+    assert data["framing"]["result"]["center_ratio"] == 0.5
+
+
+@needs_modnet
+def test_prepare_returns_full_res_transparent_master_and_head_geometry(ctx, monkeypatch):
+    """手动构图的底座：一次抠像给全分辨率 RGBA 母版，页面才能在本地实时裁切；
+    返回的源图头高/留白必须与 preflight 同口径，不能再碰 RetinaFace。"""
+    def boom(*a, **k):
+        raise AssertionError("prepare 不许调用 RetinaFace")
+
+    monkeypatch.setattr("kernel.engine.idphoto.face.measure", boom)
+    sample = demo_portrait()
+    if sample is None:
+        pytest.skip(f"没有 {DEMO_DIR} 里的人像样张")
+    stored = upload(ctx, sample, "portrait.jpg")
+    data = call(ctx, "toolbox.idphoto.prepare@1", {"image": stored.id})
+    assert data["framing"]["known"] is True
+    assert data["head"]["found"] is True
+    assert 0.0 < data["head"]["head_ratio"] < 0.95
+    assert set(data["blur"]["values"]) == {"long_side", "sharp", "noise"}
+    assert "不是公告硬指标" in data["reference"]["basis"]
+    out = ctx.staging.resolve(data["image"]["id"])
+    with Image.open(out.path) as im:
+        assert im.format == "PNG" and im.mode == "RGBA"
+        assert im.size == (data["width"], data["height"])
+        alpha = np.asarray(im)[..., 3]
+        assert alpha.min() == 0              # 背景真的透明，页面才能换任意底色
+        assert alpha.max() > 200
+    assert data["person_h"] > 0 and data["bbox"][2] > data["bbox"][0]
+
+
+def test_prepare_flat_image_is_needs_review(ctx, monkeypatch):
+    """母版的前提是有人像；给一张纯色图时必须是 NEEDS_REVIEW，不是内部错误。"""
+    if not WEIGHTS_PRESENT:
+        pytest.skip("没挂 modnet 权重")
+    monkeypatch.setattr("kernel.engine.idphoto.swap_bg.shrink_alpha",
+                        lambda a, px: np.zeros_like(np.asarray(a, np.float32)))
+    stored = upload(ctx, solid())
+    with pytest.raises(KernelError) as ex:
+        call_error(ctx, "toolbox.idphoto.prepare@1", {"image": stored.id})
+    assert ex.value.code == "NEEDS_REVIEW"
+    assert ex.value.domain == "algorithm"
+
+
+def test_compose_requires_a_concrete_size(ctx):
+    stored = upload(ctx, solid())
+    with pytest.raises(KernelError) as ex:
+        call_error(ctx, "toolbox.idphoto.compose@1", {"image": stored.id})
+    assert ex.value.code == "BAD_REQUEST"
+    assert "目标尺寸" in ex.value.message
+
+
+@needs_modnet
+def test_preflight_flat_image_is_unknown_not_a_crash(ctx):
+    """认不出头是「判不出来」，不是程序坏了：体检照常返回，出图走降级。"""
+    stored = upload(ctx, solid())
+    data = call(ctx, "toolbox.idphoto.preflight@1", {"image": stored.id})
+    assert data["framing"]["known"] is False
+    assert data["framing"]["passes"] is None
+    assert data["head"]["found"] is False
+    assert data["blur"]["passes"] in (True, False)
 
 
 # ── 缺权重：装机状态，不是故障 ─────────────────────────────────────────────
@@ -271,7 +441,7 @@ def test_detect_face_without_weight_is_setup_error_not_internal(ctx, monkeypatch
 
 
 def test_blur_check_degrades_visibly_when_face_weight_absent(ctx, monkeypatch):
-    """没有 retinaface 时预检退回中心区（engine 本来就支持的降级），
+    """没有 YuNet 时预检退回中心区（engine 本来就支持的降级），
     但**必须让界面看见**：静默换判据会让门店以为跑的是眼区判定。"""
     monkeypatch.setattr(paths, "weight_path", lambda name, module=None: None)
     rng = np.random.default_rng(3)

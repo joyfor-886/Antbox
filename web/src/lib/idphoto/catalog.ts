@@ -44,36 +44,12 @@ export function isPlausibleSpecId(id: string): boolean {
  * 「公务员」这类全称里已有的词不必收，搜索本来就能命中；这里只收全称里**没有**的说法。
  */
 const COLLOQUIAL: Record<string, string[]> = {
-  guokao: ["国考", "公考", "中央机关"],
-  "shengkao-guangdong": ["省考", "广东省考"],
-  "jiaoshi-zige": ["教资", "教师资格证", "幼师", "教师考试"],
-  fakao: ["法考", "司考", "司法考试"],
-  jingjishi: ["经济师", "初级经济师", "中级经济师", "人力", "专技"],
-  "yijian-zhizaoshi": ["一建", "建造"],
-  "xiaofang-gongchengshi": ["消防工程师", "一消", "消防"],
-  "zhiye-yaoshi": ["药师", "药店"],
-  "zhongguo-shehui-gongzuo-zhe": ["社工", "社工师", "社区工作者"],
-  putonghua: ["普测", "语文老师"],
-  "xuexinwang-caiji": ["学信网", "毕业照", "图像采集", "新华社采集", "大一寸蓝底"],
-  "cet-46": ["四六级", "英语四级", "英语六级"],
-  ncre: ["计算机等级", "电脑等级", "二级", "wps"],
-  "cpa-zhuce-kuaijishi": ["注册会计师", "注会"],
-  "chuji-kuaiji": ["初级会计", "初级会计师", "会计证"],
-  "zhongji-kuaiji": ["中级会计", "中级会计师"],
-  shenfenzheng: ["身份证", "二代证", "办身份证"],
-  "shebao-ka": ["社保卡", "社保", "医保卡"],
-  jiashizheng: ["驾照", "换驾照", "增驾"],
-  "jiashizheng-tijian": ["驾驶人体检", "体检表", "换证体检", "三力测试"],
-  puhu: ["护照", "办护照"],
-  "gangao-tongxingzheng": ["港澳通行证", "港澳", "通行证", "办港澳"],
-  "meiguo-qianzheng": ["美签", "签证"],
-  "hushi-zhiye": ["护士证", "护理"],
-  "yishi-zhiye": ["医师证", "执业医师"],
-  gaokao: ["高考", "高三"],
-  kaoyan: ["考研", "研招", "硕士"],
-  "shiye-danwei": ["事业编", "事业单位", "考编", "在编"],
-  "jiuye-dengji": ["就业证", "失业证", "就业创业证"],
-  "daoyou-zige": ["导游证", "带团"],
+  "standard-1in": ["1寸", "证件照"],
+  "standard-1in-small": ["小1寸"],
+  "standard-1in-large": ["大1寸"],
+  "standard-2in": ["2寸"],
+  "standard-2in-small": ["小2寸"],
+  "standard-2in-large": ["大2寸"],
 }
 
 const ALIAS_INDEX = new Map<string, string[]>(Object.entries(COLLOQUIAL))
@@ -106,12 +82,15 @@ export function matchQuery(query: string, key: string): boolean {
   return tokens.every((t) => key.includes(t))
 }
 
-/** 已核实 → 自定义 → 未核实；同档按分类、再按名称排。 */
+/** 标准寸照 → 自定义 → 已核实 → 未核实；同档按标准目录顺序，再按分类、名称排。 */
 function originRank(origin: SpecOrigin): number {
-  if (origin === "verified") return 0
+  if (origin === "standard") return 0
   if (origin === "custom") return 1
-  return 2
+  if (origin === "verified") return 2
+  return 3
 }
+
+const CATALOG_ORDER = new Map<string, number>(ID_PHOTO_SPECS.map((spec, index) => [spec.id, index]))
 
 export function filterEntries(entries: PickerEntry[], query: string, category: string | null): PickerEntry[] {
   const out = entries.filter((entry) => {
@@ -121,6 +100,11 @@ export function filterEntries(entries: PickerEntry[], query: string, category: s
   return out.sort((a, b) => {
     const d = originRank(a.origin) - originRank(b.origin)
     if (d !== 0) return d
+    const oa = CATALOG_ORDER.get(a.spec.id)
+    const ob = CATALOG_ORDER.get(b.spec.id)
+    if (oa != null && ob != null) return oa - ob
+    if (oa != null) return -1
+    if (ob != null) return 1
     if (a.spec.category !== b.spec.category) return a.spec.category.localeCompare(b.spec.category, "zh-Hans-CN")
     return a.spec.label.localeCompare(b.spec.label, "zh-Hans-CN")
   })
@@ -148,6 +132,7 @@ export type CustomSpecDraft = {
   /** 单位选毫米时必填；选像素时可留空，留空就不显示点数、也不反推毫米。 */
   dpi: number | null
   kbMax: number | null
+  kbMin: number | null
   bg: string[]
 }
 
@@ -173,6 +158,12 @@ export function validateDraft(draft: CustomSpecDraft): string[] {
   }
   if (draft.kbMax != null && !(draft.kbMax >= 1 && draft.kbMax <= 20000)) {
     problems.push("文件大小上限按 KB 计，请填 1 到 20000 之间。")
+  }
+  if (draft.kbMin != null && !(draft.kbMin >= 1 && draft.kbMin <= 20000)) {
+    problems.push("文件大小下限按 KB 计，请填 1 到 20000 之间。")
+  }
+  if (draft.kbMin != null && draft.kbMax != null && draft.kbMin >= draft.kbMax) {
+    problems.push("文件大小下限要小于上限；只卡上限就把下限留空。")
   }
   if (draft.unit === "px" && draft.dpi != null && (draft.width > 4000 || draft.height > 4000)) {
     problems.push("像素这么大还带了点数，确认一下是不是把毫米填错栏了。")
@@ -232,6 +223,7 @@ export function buildCustomSpec(draft: CustomSpecDraft): IdPhotoSpec {
     heightPx,
     dpi: declaredDpi,
     fileLimitKb: draft.kbMax,
+    fileLimitMinKb: draft.kbMin,
     bg: draft.bg.length > 0 ? draft.bg : null,
     note: `店里自定的这一档：${sizeText}。不是官方公布的规格，受理点认不认由店员判断；作废时可以直接删。`,
     source: "",

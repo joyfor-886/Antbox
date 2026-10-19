@@ -6,7 +6,7 @@
 #   .venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 #
 # 权重不走 pip，必须自己放到位（清单外的一律不进包，见 pack/assemble.py）：
-#   kernel\models\idphoto\    modnet.onnx  retinaface-resnet50.onnx  birefnet-general-lite.onnx
+#   kernel\models\idphoto\    modnet.onnx  face_detection_yunet_2023mar.onnx  birefnet-general-lite.onnx
 #   kernel\models\docscan\    fastvit_sa24_h_e_bifpn_256_fp32.onnx  lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx
 #                             uvdoc_best_model.pkl（只在带 torch 的拉直档才需要）
 # rembg 首次用会自己去 HuggingFace 拉 224MB，但本机要走 hf-mirror.com —— 手动放文件比让它下靠谱。

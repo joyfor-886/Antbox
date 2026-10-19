@@ -79,7 +79,7 @@ export function SpecCard({
           <span className="truncate text-xs/relaxed text-foreground">{spec.label}</span>
         </span>
         <span className="mt-1 flex flex-wrap items-center gap-1">
-          <Badge variant={origin === "verified" ? "success" : origin === "custom" ? "secondary" : "warning"}>
+          <Badge variant={origin === "verified" || origin === "standard" ? "success" : origin === "custom" ? "secondary" : "warning"}>
             {originBadgeText(origin)}
           </Badge>
           <Badge variant="outline">{spec.category}</Badge>

@@ -52,8 +52,10 @@ def test_every_shipped_weight_has_a_matching_sidecar():
     """盘上每份权重的旁证都在、八个字段齐、`onnxSha256` 等于文件本体。"""
     rows = provenance.check()
     names = {f"{r['module']}/{r['weight']}" for r in rows["checked"]}
-    assert {"idphoto/modnet.onnx", "idphoto/retinaface-resnet50.onnx",
+    assert {"idphoto/modnet.onnx", "idphoto/face_detection_yunet_2023mar.onnx",
             "docscan/uvdoc_best_model.pkl"} <= names or names == set()
+    # RetinaFace 已从打包清单移除（授权链两跳都断），开发机上那份文件不再要求有旁证存在：
+    # 它在 pack/assemble.py 的 BANNED 里，拼包时会被清掉。
     # DocAligner 那三枚 ONNX 因许可未闭环出局（§6 C-4，2026-10-17），**不许再回到仓里**：
     # 这条断言就是那道门，谁把它们（或任何找边权重）放回来这里就红。
     assert not [n for n in names if n.startswith("docscan/") and n.endswith(".onnx")], names

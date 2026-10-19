@@ -1,3 +1,5 @@
+@layer theme, base, v17, components, utilities;
+
 /*
  * 蚂蚁工具箱 Web 壳 —— 全局 CSS 入口（Tailwind v4 CSS-first）。
  *

@@ -36,6 +36,8 @@ export interface IdPhotoSpec {
   dpi: number | null;
   /** 来源声明的最大文件体积（KB）；未声明为 null。 */
   fileLimitKb: number | null;
+  /** 自定义规格可选的文件大小下限（KB）；未设置为 null。 */
+  fileLimitMinKb?: number | null;
   /** 允许的底色，如 ["白","蓝","红"]；来源未说明为 null。 */
   bg: string[] | null;
   /** 店员需要知道的一句话提示。 */
@@ -47,6 +49,8 @@ export interface IdPhotoSpec {
   /** 核对日期 YYYY-MM-DD。 */
   checkedAt: string;
   unverified?: boolean;
+  /** true = 常用标准寸照预设（店内口径），不是某一条官方公告。 */
+  standard?: boolean;
 }
 
 /** 全量目录（原样透出 JSON）。 */

@@ -109,7 +109,7 @@ class Context:
         self.warnings.append(errors.warn(code, message, **details))
 
     def note_weight_missing(self, code: str, message: str, **details) -> None:
-        """「缺权重但流程还能降级跑」的可见提示（例如模糊预检没有 retinaface 时退回中心区）。"""
+        """「缺权重但流程还能降级跑」的可见提示（例如模糊预检没有 YuNet 时退回中心区）。"""
         self.warnings.append(errors.warn(code, message, **details))
 
 

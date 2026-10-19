@@ -1,8 +1,10 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom"
 
 import { AppShell } from "@/components/AppShell"
-import { DocScanPage } from "@/pages/DocScanPage"
-import { IdPhotoPage } from "@/pages/IdPhotoPage"
+import { DocScanV17Page } from "@/pages/DocScanV17Page"
+import { IdPhotoV17Page } from "@/pages/IdPhotoV17Page"
+import { PrintV17Page } from "@/pages/PrintV17Page"
+import { DocscanWorkspaceLayout } from "@/lib/docscan/workspace-context"
 import { firstAvailableChildPath, navItems } from "@/navigation"
 
 function toolboxIndex(): string {
@@ -28,11 +30,14 @@ export function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route element={<DocscanWorkspaceLayout />}>
+          <Route path="/toolbox/docscan" element={<DocScanV17Page />} />
+          <Route path="/toolbox/print" element={<PrintV17Page />} />
+        </Route>
+        <Route path="/toolbox/idphoto" element={<IdPhotoV17Page />} />
         <Route element={<AppShell />}>
           <Route path="/" element={<Navigate to="/toolbox/idphoto" replace />} />
           <Route path="/toolbox" element={<Navigate to={toolboxIndex()} replace />} />
-          <Route path="/toolbox/idphoto" element={<IdPhotoPage />} />
-          <Route path="/toolbox/docscan" element={<DocScanPage />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

@@ -23,8 +23,8 @@ import { isSpecSelfConsistent, mmToPx, type IdPhotoSpec } from "@/data/idphoto-s
 /** 一对像素是什么性质：固定值 / 最低 / 最高 / 来源没说明。 */
 export type PxLimit = "exact" | "min" | "max" | "unstated"
 
-/** 条目来历：官方来源核实过 / 没核实到 / 店员自己填的。 */
-export type SpecOrigin = "verified" | "unverified" | "custom"
+/** 条目来历：官方来源核实过 / 没核实到 / 店员自己填的 / 常用标准寸照预设。 */
+export type SpecOrigin = "verified" | "unverified" | "custom" | "standard"
 
 export type PxSize = {
   width: number
@@ -57,6 +57,8 @@ export type OutputPlan = {
   /** 底色候选（给人看的话），以及是否已经唯一确定。 */
   bgChoice: string | null
   bgLocked: boolean
+  /** 报名系统给的文件大小区间；两头都可能为空。打印版永远不经过这里。 */
+  minFileKb: number | null
   maxFileKb: number | null
   /** 一句话说清这个尺寸是怎么来的。 */
   basis: string
@@ -155,6 +157,7 @@ function mayReadNote(origin: SpecOrigin): boolean {
 
 export function resolveOrigin(spec: IdPhotoSpec): SpecOrigin {
   if (spec.id.startsWith("custom-")) return "custom"
+  if (spec.standard) return "standard"
   return spec.unverified ? "unverified" : "verified"
 }
 
@@ -165,8 +168,8 @@ export function constraintOf(spec: IdPhotoSpec, origin: SpecOrigin = resolveOrig
     px = {
       width: spec.widthPx,
       height: spec.heightPx,
-      // 自定义那一档是店员自己定的数，不存在「公告没说这是定值还是下限」的问题。
-      limit: origin === "custom" ? "exact" : limitOfPxInNote(note, spec.widthPx, spec.heightPx),
+      // 自定义与标准寸照都是明确的数值，不存在「公告没说这是定值还是下限」的问题。
+      limit: origin === "custom" || origin === "standard" ? "exact" : limitOfPxInNote(note, spec.widthPx, spec.heightPx),
       fromNote: false,
     }
   } else if (mayReadNote(origin)) {
@@ -179,7 +182,7 @@ export function constraintOf(spec: IdPhotoSpec, origin: SpecOrigin = resolveOrig
   const mm = spec.widthMm != null && spec.heightMm != null ? { width: spec.widthMm, height: spec.heightMm } : null
   const kb = mayReadNote(origin) ? kbRangeFromNote(note) : { min: null, max: null }
   const kbMax = spec.fileLimitKb ?? kb.max
-  const kbMin = kb.min != null && (kbMax == null || kb.min < kbMax) ? kb.min : null
+  const kbMin = spec.fileLimitMinKb ?? (kb.min != null && (kbMax == null || kb.min < kbMax) ? kb.min : null)
 
   return {
     px,
@@ -258,14 +261,16 @@ export function planForOutput(
   origin: SpecOrigin = resolveOrigin(spec),
 ): OutputPlan {
   const checks: string[] = []
-  // 自定义那一档没有「公告」可引用，措辞换成「这一档」，否则界面会假装存在一个官方来源。
-  const src = origin === "custom" ? "这一档" : "公告"
+  // 自定义与标准寸照没有「公告」可引用，措辞换成「这一档」。
+  const src = origin === "custom" || origin === "standard" ? "这一档" : "公告"
   const bgChoice = formatBg(c.bg)
   const bgLocked = !!c.bg && c.bg.length === 1
-  if (c.bg && c.bg.length > 1) {
-    checks.push(`底色可以是用${c.bg.join("、")}的任意一种，这一单用哪种得跟客人定。`)
-  } else if (!c.bg) {
-    checks.push(`${src}没规定底色，本单底色按客人要求定。`)
+  if (origin !== "standard") {
+    if (c.bg && c.bg.length > 1) {
+      checks.push(`底色可以是用${c.bg.join("、")}的任意一种，这一单用哪种得跟客人定。`)
+    } else if (!c.bg) {
+      checks.push(`${src}没规定底色，本单底色按客人要求定。`)
+    }
   }
 
   let targetPx: OutputPlan["targetPx"] = null
@@ -336,6 +341,7 @@ export function planForOutput(
     dpiBasis,
     bgChoice,
     bgLocked,
+    minFileKb: c.kbMin,
     maxFileKb: c.kbMax,
     basis,
     checks,
@@ -345,6 +351,7 @@ export function planForOutput(
 
 /** 来源标签：卡片展开后给店员看的出处，只出现在已核实/自定义条目上。 */
 export function originBadgeText(origin: SpecOrigin): string {
+  if (origin === "standard") return "标准寸照"
   if (origin === "verified") return "官方来源已核实"
   if (origin === "custom") return "店内自定义"
   return "店内常见值，未在官方来源核到"

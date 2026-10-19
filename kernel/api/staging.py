@@ -210,9 +210,21 @@ class Staging:
             return None
 
     def _write_meta(self, digest: str, meta: dict) -> None:
-        tmp = self._meta_path(digest).with_suffix(".tmp")
-        tmp.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
-        tmp.replace(self._meta_path(digest))
+        """Write metadata atomically.
+
+        Concurrent calls for the same handle are legal (detect_face + blur_check);
+        a shared `<digest>.tmp` path makes one replace the other's temp and the
+        second os.replace fails with FileNotFoundError. Use a unique temp in the
+        same directory, then atomic replace.
+        """
+        fd, name = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=self.root)
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(meta, ensure_ascii=False))
+            tmp.replace(self._meta_path(digest))
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def _drop(self, digest: str) -> None:
         with self._lock:

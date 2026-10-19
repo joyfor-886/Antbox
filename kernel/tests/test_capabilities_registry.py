@@ -174,42 +174,44 @@ def test_domain_table(code, domain):
     assert errors.domain_of(code) == domain
 
 
-# ── C-1 打印门禁 ────────────────────────────────────────────────────────────
-def test_print_blocked_when_any_page_needs_review(ctx):
+# ── C-1 打印提示（2026-10-18 改判：不阻断） ─────────────────────────────────
+def test_print_advisory_when_any_page_needs_review(ctx):
     pages = [{"page": 1, "status": "done"}, {"page": 2, "status": "needs_review"}]
     with pytest.raises(KernelError) as ex:
         REGISTRY.invoke("toolbox.print.submit@1", {"pages": pages}, ctx)
     err = ex.value
-    assert err.code == "PRINT_BLOCKED"
-    assert err.domain == "policy"
-    assert err.status == 200                          # 门禁也要走信封，页面才读得到 code
-    assert err.details["blocked_pages"][0]["index"] == 1
-    assert err.retryable is False                     # 重试不解锁，处理完才解锁
+    assert err.code == "CAPABILITY_NOT_IMPLEMENTED"   # 缺输出端，不是被 C-1 拦
+    assert err.details["gate"] == "advisory"
+    assert err.details["warnings"][0]["index"] == 1
+    assert err.details["total_pages"] == 2
 
 
-def test_print_blocked_when_erase_quality_failed(ctx):
+def test_print_advisory_when_erase_quality_failed(ctx):
     pages = [{"page": 1, "status": "done", "erase_quality": {"passed": False}}]
     with pytest.raises(KernelError) as ex:
         REGISTRY.invoke("toolbox.print.submit@1", {"pages": pages}, ctx)
-    assert ex.value.code == "PRINT_BLOCKED"
-    assert "擦除质检不合格" in ex.value.details["blocked_pages"][0]["why"]
+    assert ex.value.code == "CAPABILITY_NOT_IMPLEMENTED"
+    assert "擦除质检不合格" in ex.value.details["warnings"][0]["why"]
 
 
-def test_print_gate_passes_then_admits_not_wired(ctx):
-    """全绿 → 门禁放行，但 mac 上真送印未验证（§11），这里不许假成功。"""
+def test_print_admits_not_wired_with_no_warnings(ctx):
+    """全绿 → 没有 C-1 警告；mac 上真送印未验证（§11），这里不许假成功。"""
     pages = [{"page": 1, "status": "done"}, {"page": 2, "status": "done"}]
     with pytest.raises(KernelError) as ex:
         REGISTRY.invoke("toolbox.print.submit@1", {"pages": pages}, ctx)
     assert ex.value.code == "CAPABILITY_NOT_IMPLEMENTED"
-    assert ex.value.details["gate"] == "passed"
+    assert ex.value.details["gate"] == "advisory"
+    assert ex.value.details["warnings"] == []
 
 
-def test_missing_pages_still_blocks(ctx):
-    """没带 pages 也拦：无法证明每页确认过 = 不许送印（门禁是默认拒绝）。"""
+def test_missing_pages_is_warned_not_blocked(ctx):
+    """没带 pages 只提示；入口仍然可用（用户自治）。"""
     assert blocking_pages({})[0]["status"] == "unknown"
     with pytest.raises(KernelError) as ex:
         REGISTRY.invoke("toolbox.print.submit@1", {}, ctx)
-    assert ex.value.code == "PRINT_BLOCKED"
+    assert ex.value.code == "CAPABILITY_NOT_IMPLEMENTED"
+    assert ex.value.details["gate"] == "advisory"
+    assert ex.value.details["warnings"][0]["status"] == "unknown"
 
 
 # ── 序列化形状：页面读得到才算数 ────────────────────────────────────────────

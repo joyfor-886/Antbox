@@ -2,6 +2,8 @@ import React from "react"
 import ReactDOM from "react-dom/client"
 
 import "./index.css"
+import "./styles/v17.css"
+import "./styles/v17-shell.css"
 import { App } from "./App"
 
 // 最小 Web 壳：不接 AntMate 宿主（店主 2026-10-17 定案），页面在浏览器里跑、

@@ -74,19 +74,22 @@ def test_color_mode_carries_a_cost_warning():
 
 # ---------- 门禁 ----------
 
-def test_pages_needing_review_block_printing():
-    """纪律⑤：未人工确认的擦除页一律禁止送印；阻断要结构化，不许静默跳过。"""
+def test_pages_needing_review_warn_but_still_print():
+    """C-1 改判：未确认页只提示，不阻断；不静默跳过。"""
     r = printing.submit(["p01.jpg", "p02.jpg"], _opts(), needs_review={"p02.jpg"},
                         dry_run=True)
-    assert r.ok is False and r.code == "needs_review"
-    assert r.blocked_by == ["p02.jpg"]
-    assert "阻断" in r.message
-
-
-def test_review_gate_opens_only_with_confirmation():
-    r = printing.submit(["p01.jpg", "p02.jpg"], _opts(), needs_review={"p02.jpg"},
-                        confirmed=True, dry_run=True)
     assert r.ok is True and r.code == "" and r.argv[0] == "lp"
+    assert r.blocked_by == []
+    assert any("C-1" in w and "仍按当前结果送印" in w for w in r.warnings)
+
+
+def test_review_warning_is_same_with_or_without_confirmation():
+    a = printing.submit(["p01.jpg", "p02.jpg"], _opts(), needs_review={"p02.jpg"},
+                        dry_run=True)
+    b = printing.submit(["p01.jpg", "p02.jpg"], _opts(), needs_review={"p02.jpg"},
+                        confirmed=True, dry_run=True)
+    assert a.ok is True and b.ok is True
+    assert a.warnings == b.warnings          # confirmed 已不再改变放行结果
 
 
 def test_bad_options_are_rejected_before_spawn():

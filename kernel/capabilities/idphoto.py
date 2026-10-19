@@ -1,6 +1,8 @@
-"""证件照五条能力 —— 把 `kernel/engine/idphoto/` 的算法本体包成 `name@version` 可调用面。
+"""证件照七条能力 —— 把 `kernel/engine/idphoto/` 的算法本体包成 `name@version` 可调用面。
 
-**engine 一行都不改**（它在 `v9-algo-freeze` 上刚做完逐位零回归验证，改了基线就白测）。
+**冻结的四个 engine 模块一行都不改**（`matting` / `face` / `blur_check` / `swap_bg` 在
+`v9-algo-freeze` 上刚做完逐位零回归验证，改了基线就白测；`head_geom` 是内核侧新增的
+取景模块，不在那条冻结线上）。
 这一层只做四件事：句柄换像素、参数校验与归一、把异常映射成带域错误码、产物落暂存回句柄。
 
 第五条 `fit_size` 不在那四件事的延长线上，它是**流水线之后的一步**：engine 的换底把压缩
@@ -8,7 +10,15 @@
 `EXPECTED_DIFF` 判据点红。所以定大小这条**另起一个 handler**：吃一条已经出好图的句柄，
 只重新编码、不重跑算法，现有那条线一个字没动。
 
-四条能力的 provider 都是 cpu 档（合同 D-2：证件照默认 cpu 把回归锁死，
+第六、七条 `preflight` / `compose` 是产品路径上的取景线，走 `head_geom`
+（MODNet alpha 取头顶 + YuNet 人脸框底边取下巴，0.2MB 权重）。RetinaFace 的授权链
+按店主 2026-10-17 裁定不成立，2026-10-18 起已从产品路径与打包清单移除：
+`detect_face` 的脸框/5 点、`blur_check` 的眼区判定都改用 YuNet；
+engine 的 `face.py` 只作为冻结回归基线保留，能力层不再调用。
+`preflight` 一次给出头高/留白判定与清晰度；`compose` 按「目标头高/留白」反推取景框，
+自然模式保持源图比例，一键修正传 clamp 后的目标值。
+
+能力 provider 都是 cpu 档（合同 D-2：证件照默认 cpu 把回归锁死，
 独显要调用方**显式**点名）；engine 内部本来就写死 CPUExecutionProvider，
 `prefer` 参数在这里只影响 `/api/status` 的探测回显，不会偷偷改算法档 —— 这一点在
 `Context.provider()` 的 `engine_note` 里如实带着，别让界面以为切了 GPU。
@@ -21,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from kernel.api.errors import KernelError
+from kernel.capabilities import idphoto_framing as framing_math
 from kernel.capabilities.registry import Registry
 from kernel.shared import imageio, inference, paths
 
@@ -76,13 +87,29 @@ def _trap_system_exit(fn, *a, **kw):
                           retryable=False) from ex
 
 
+def _alpha_for(ref, model: str, post: bool = False) -> np.ndarray:
+    """句柄 → alpha 0..1。权重先校验（缺了就 WEIGHT_MISSING），异常统一映射。"""
+    from kernel.engine.idphoto import matting as matting_mod
+
+    _require_weight(model)
+    try:
+        runner = matting_mod.get_runner(model)
+        return np.asarray(runner(ref.rgb, post), dtype=np.float32)
+    except KernelError:
+        raise
+    except inference.WeightMissing as ex:
+        raise KernelError.from_exception(ex) from ex
+    except Exception as ex:                        # noqa: BLE001 - 权重损坏/会话加载失败
+        raise KernelError.from_exception(ex) from ex
+
+
 # ── 1. 人脸度量 ────────────────────────────────────────────────────────────
 def detect_face(ctx, input: dict) -> dict:
-    """RetinaFace 出脸框 + 5 关键点 + 取景指标。检不到脸 = **判不出来**，不是程序坏了。"""
-    from kernel.engine.idphoto import face as face_mod
+    """YuNet 出脸框 + 5 关键点 + 取景指标。检不到脸 = **判不出来**，不是程序坏了。"""
+    from kernel.engine.idphoto import head_geom
 
     ref = ctx.image_from(input)
-    faces = face_mod.detect_faces(ref.rgb)
+    faces = head_geom.detect_faces(ref.rgb)
     data = {"faces": [_face_out(f) for f in faces], "count": len(faces), **ref.describe()}
     data["provider"] = ctx.provider()
     if not faces:
@@ -96,7 +123,7 @@ def detect_face(ctx, input: dict) -> dict:
         ctx.warn("NEEDS_REVIEW",
                  f"检出 {len(faces)} 张脸，默认按面积最大的那张取景（blur_check 在多脸时"
                  "会退回中心区，不猜是哪张脸）", count=len(faces))
-    data["primary"] = _round_metrics(face_mod.measure(ref.rgb))
+    data["primary"] = _round_metrics(head_geom.face_metrics(ref.rgb))
     return data
 
 
@@ -157,24 +184,24 @@ def matting(ctx, input: dict) -> dict:
 def blur_check(ctx, input: dict) -> dict:
     """三类硬失败（分辨率不足 / 糊 / 噪点），**不输出 0–100 分**（§3.2）。
 
-    判定走 `assess()` 原样，阈值一个不碰。没有 retinaface 权重时退回中心区判定 ——
+    判定走 `assess()` 原样，阈值一个不碰。没有 YuNet 权重时退回中心区判定 ——
     这是 engine 自己支持的降级（`blur_check.py` 不带 `--face` 就是这个行为），
     但**必须让界面看见**：所以发一条 WEIGHT_MISSING 警告，而不是静默换个判据。
     """
     from kernel.engine.idphoto import blur_check as bc
-    from kernel.engine.idphoto import face as face_mod
+    from kernel.engine.idphoto import head_geom
 
     ref = ctx.image_from(input)
     want_face = input.get("use_face") is not False
     fm = None
     if want_face:
-        if paths.weight_path("retinaface-resnet50.onnx", "idphoto") is None:
+        if paths.weight_path(head_geom.YUNET_WEIGHT, "idphoto") is None:
             ctx.warn("WEIGHT_MISSING",
-                     "缺 retinaface-resnet50.onnx，眼区判定用不了，已退回中心区判定"
+                     f"缺 {head_geom.YUNET_WEIGHT}，眼区判定用不了，已退回中心区判定"
                      "（判据更松，可能漏掉轻度偏软的照片）。补档位置："
-                     f"{' 或  '.join([str(p) for p in paths.weight_candidates('retinaface-resnet50.onnx', 'idphoto')][:2])}")
+                     f"{' 或  '.join([str(p) for p in paths.weight_candidates(head_geom.YUNET_WEIGHT, 'idphoto')][:2])}")
         else:
-            fm = face_mod.measure(ref.rgb)
+            fm = head_geom.face_metrics(ref.rgb)
             if fm and fm["n"] != 1:
                 fm = None          # 多人脸不猜是哪张脸（engine CLI 同样这么处理）
     verdict = bc.assess(ref.rgb, face=fm)
@@ -191,7 +218,174 @@ def blur_check(ctx, input: dict) -> dict:
     return out
 
 
-# ── 4. 换底 ────────────────────────────────────────────────────────────────
+# ── 4. 出片前体检（取景 + 清晰度，一次抠图）────────────────────────────────
+def preflight(ctx, input: dict) -> dict:
+    """一次给出「头高/留白是否在参考带内」与「清晰度三类硬失败」。
+
+    取景走 `head_geom`，**不再调用 RetinaFace**：后者权重授权链不成立，且这里只需要
+    发顶、下巴、中轴三个量。抠图 alpha 在这里只用于量头，不落产物句柄（`compose` 会
+    自己再抠一次，实测 0.2s，比多存一份 alpha 更省心）。
+
+    判定是**建议**不是门禁：取景不合格只提示「可一键修正」，清晰度不合格只提示重拍；
+    两者都不否决出图（店主裁定：预检宁可漏判也不误杀）。
+    """
+    from kernel.engine.idphoto import blur_check as bc
+    from kernel.engine.idphoto import head_geom
+    from kernel.engine.idphoto import swap_bg as sb
+
+    ref = ctx.image_from(input)
+    model = str(input.get("model") or MODEL_DEFAULT)
+    target = _trap_system_exit(sb.parse_size, str(input.get("size") or "keep"))
+
+    alpha = _alpha_for(ref, model)
+    head = head_geom.measure(ref.rgb, alpha)
+    source = framing_math.source_framing(head, ref.rgb.shape[1], ref.rgb.shape[0])
+
+    if source is not None:
+        verdict = framing_math.judge(source)
+        framing = {
+            "known": True,
+            "passes": verdict["passes"],
+            "issues": verdict["issues"],
+            "band": verdict["band"],
+            "correct": verdict["correct"],
+            "note": None,
+            "source": framing_math.head_out(source),
+        }
+        scale = framing_math.correction_scale(source, target)
+        if scale is not None and scale > framing_math.CORRECTION_SOFT_SCALE:
+            framing["note"] = (
+                f"修正要把头部放大 {scale:.1f} 倍，画面会偏软：原图头部只有 "
+                f"{source['head_px']:.0f}px，建议换一张更大的原图。")
+        used_head = head is not None and head.get("n") == 1 and head.get("lm") is not None
+    else:
+        framing = {
+            "known": False,
+            "passes": None,
+            "issues": [],
+            "band": {"head": list(framing_math.HEAD_BAND),
+                     "top": list(framing_math.TOP_BAND)},
+            "correct": None,
+            "note": None,
+            "source": {"found": False},
+            "text": "没认出头部轮廓，出图按常规人像比例；取景请人工看一眼",
+        }
+        used_head = False
+
+    blur = bc.assess(ref.rgb, face=head if used_head else None)
+    out = {
+        "framing": framing,
+        "head": framing_math.head_out(source),
+        "blur": {"passes": blur["passes"], "issues": blur["issues"],
+                 "values": blur["values"], "region": blur["region"],
+                 "used_head": used_head},
+        "reference": framing_math.reference_out(),
+        "target_size": list(target) if target else None,
+        **ref.describe(),
+    }
+    out["provider"] = ctx.provider()
+    if not blur["passes"]:
+        out["action"] = "建议重拍/换图"
+    return out
+
+
+# ── 4.5 取景母版 ───────────────────────────────────────────────────────────
+def prepare(ctx, input: dict) -> dict:
+    """一次抠像 → 全分辨率透明前景 + 头部几何，供页面实时手动取景。
+
+    与 `compose` 的分工：`compose` 是「参数进去、成品出来」，每次调用都重跑抠像；
+    手动缩放/平移/旋转如果每拖一下都调它，3000×4000 的图一次要 4 秒（2026-10-18 实测）。
+    这里把最贵的那步只做一次，返回**未裁切、带 alpha 的 PNG 母版**和源图头高/留白，
+    页面在母版上实时裁切，导出时再按目标像素合成。背景由页面填，所以换底也不用重跑抠像。
+    """
+    from PIL import Image
+
+    from kernel.engine.idphoto import blur_check as bc
+    from kernel.engine.idphoto import head_geom
+    from kernel.engine.idphoto import swap_bg as sb
+
+    ref = ctx.image_from(input)
+    model = str(input.get("model") or MODEL_DEFAULT)
+    post = bool(input.get("post"))
+    shrink = int(_num(input.get("shrink"), 1, name="shrink", lo=0, hi=8))
+    dpi = int(_num(input.get("dpi"), 300, name="dpi", lo=72, hi=1200))
+    target = _trap_system_exit(sb.parse_size, str(input.get("size") or "keep"))
+
+    _require_weight(model)
+    alpha = _alpha_for(ref, model, post=post)
+    old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)
+    alpha = sb.shrink_alpha(alpha, shrink)
+    ys, xs = np.where(alpha > 0.5)
+    if len(xs) < 50:
+        raise KernelError("NEEDS_REVIEW",
+                          "换底给不出可信人像：抠图结果里人像像素不足，"
+                          "请换一张正脸照或转人工确认", retryable=False)
+    bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+
+    head = head_geom.measure(ref.rgb, alpha)
+    source = framing_math.source_framing(head, ref.rgb.shape[1], ref.rgb.shape[0])
+    fg = sb.unmix(ref.rgb, alpha, old_bg).astype(np.uint8)
+    rgba = np.dstack([fg, (np.clip(alpha, 0, 1) * 255).astype(np.uint8)])
+    dst = _tmp_path(".png")
+    try:
+        Image.fromarray(rgba, "RGBA").save(dst, format="PNG", compress_level=3,
+                                           dpi=(dpi, dpi))
+    except Exception as ex:                        # noqa: BLE001
+        dst.unlink(missing_ok=True)
+        raise KernelError("INTERNAL_ERROR", f"母版写出失败：{type(ex).__name__}: {ex}") from ex
+
+    if source is not None:
+        verdict = framing_math.judge(source)
+        scale = framing_math.correction_scale(source, target)
+        note = None
+        if scale is not None and scale > framing_math.CORRECTION_SOFT_SCALE:
+            note = (f"修正要把头部放大 {scale:.1f} 倍，画面会偏软：原图头部只有 "
+                    f"{source['head_px']:.0f}px，建议换一张更大的原图。")
+        framing = {
+            "known": True,
+            "passes": verdict["passes"],
+            "issues": verdict["issues"],
+            "band": verdict["band"],
+            "correct": verdict["correct"],
+            "note": note,
+            "source": framing_math.head_out(source),
+        }
+    else:
+        framing = {
+            "known": False,
+            "passes": None,
+            "issues": [],
+            "band": {"head": list(framing_math.HEAD_BAND),
+                     "top": list(framing_math.TOP_BAND)},
+            "correct": None,
+            "note": None,
+            "source": {"found": False},
+            "text": "没认出头部轮廓，按人像比例给初始取景；请在预览里手动调",
+        }
+
+    used_head = head is not None and head.get("n") == 1 and head.get("lm") is not None
+    blur = bc.assess(ref.rgb, face=head if used_head else None)
+    out = {
+        "image": ctx.put_artifact(dst, filename="idphoto-master.png",
+                                  mime="image/png", module="idphoto"),
+        "framing": framing,
+        "head": framing_math.head_out(source),
+        "blur": {"passes": blur["passes"], "issues": blur["issues"],
+                 "values": blur["values"], "region": blur["region"],
+                 "used_head": used_head},
+        "reference": framing_math.reference_out(),
+        "target_size": list(target) if target else None,
+        "bbox": list(bbox),
+        "person_h": int(bbox[3] - bbox[1]),
+        "old_bg": tuple(int(v) for v in old_bg),
+        "dpi": dpi,
+        **ref.describe(),
+    }
+    out["provider"] = ctx.provider()
+    return out
+
+
+# ── 5. 换底 ────────────────────────────────────────────────────────────────
 def swap_bg(ctx, input: dict) -> dict:
     """抠像 → 反解前景 → 取景 → 换底（纯色/渐变/透明）。参数表与 engine CLI 同名同默认值。"""
     from kernel.engine.idphoto import matting as matting_mod
@@ -251,7 +445,122 @@ def swap_bg(ctx, input: dict) -> dict:
     return out
 
 
-# ── 5. 按目标文件大小重编码 ────────────────────────────────────────────────
+# ── 6. 按取景标尺出片（自然 / 一键修正 / 无人像降级）────────────────────────
+def compose(ctx, input: dict) -> dict:
+    """抠像 → 反解前景 → **按头高/留白取景** → 换底。
+
+    与 `swap_bg` 的差别只在取景框怎么定：`swap_bg` 按人像包围盒高度（fill=0.72），
+    头会随肩膀/衣服一起被缩；这里按 `head_geom` 量到的头高反推取景框，
+    传 `head_ratio`/`top_margin` 就是「一键修正」，不传则保持源图的头高/留白。
+
+    认不出头时退回 `swap_bg` 的人像包围盒取景（mode=fallback），并把
+    `framing.known=false` 如实带回去 —— 不拿一个猜出来的头框冒充合格。
+    """
+    from PIL import Image
+
+    from kernel.engine.idphoto import head_geom
+    from kernel.engine.idphoto import swap_bg as sb
+
+    ref = ctx.image_from(input)
+    model = str(input.get("model") or MODEL_DEFAULT)
+    grad = str(input.get("grad") or "none")
+    if grad not in ("none", "vertical", "radial"):
+        raise KernelError("BAD_REQUEST",
+                          f"grad 只能是 none/vertical/radial，收到 {grad!r}", retryable=False)
+    target = _trap_system_exit(sb.parse_size, str(input.get("size") or "keep"))
+    if target is None:
+        raise KernelError("BAD_REQUEST",
+                          "出片要给一个目标尺寸（例如 480x640 或 一寸），不能是 keep；"
+                          "取景标尺需要一个确定的画幅", retryable=False)
+    color_label = str(input.get("color") or "white")
+    transparent = bool(input.get("transparent"))
+    opts = sb.Options(
+        bg=_trap_system_exit(sb.parse_color, color_label),
+        bg2=_trap_system_exit(sb.parse_color, input["color2"]) if input.get("color2") else None,
+        grad=grad, size=target,
+        fill=_num(input.get("fill"), 0.72, name="fill", lo=0.2, hi=0.98),
+        headroom=_num(input.get("headroom"), 0.10, name="headroom", lo=0.0, hi=0.6),
+        shrink=int(_num(input.get("shrink"), 1, name="shrink", lo=0, hi=8)),
+        post=bool(input.get("post")), transparent=transparent,
+        dpi=int(_num(input.get("dpi"), 300, name="dpi", lo=72, hi=1200)),
+        model=model, color_label=color_label)
+    head_ratio = _num(input.get("head_ratio"), None, name="头部占比", lo=0.2, hi=0.7)
+    top_margin = _num(input.get("top_margin"), None, name="头顶留白", lo=-0.02, hi=0.35)
+
+    alpha = _alpha_for(ref, model, post=opts.post)
+    old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)
+    alpha = sb.shrink_alpha(alpha, opts.shrink)
+    ys, xs = np.where(alpha > 0.5)
+    if len(xs) < 50:
+        raise KernelError("NEEDS_REVIEW",
+                          "换底给不出可信人像：抠图结果里人像像素不足，"
+                          "请换一张正脸照或转人工确认", retryable=False)
+    bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+    head = head_geom.measure(ref.rgb, alpha)
+    source = framing_math.source_framing(head, ref.rgb.shape[1], ref.rgb.shape[0])
+
+    fg = sb.unmix(ref.rgb, alpha, old_bg).astype(np.uint8)
+    if source is not None:
+        mode = "target" if (head_ratio is not None or top_margin is not None) else "natural"
+        rect = framing_math.frame_rect(source, target, head_ratio, top_margin)
+        fw, fh = int(round(rect["frame_w"])), int(round(rect["frame_h"]))
+        ox, oy = int(round(rect["ox"])), int(round(rect["oy"]))
+        fg = sb._frame_plane(fg, fw, fh, ox, oy, target, Image.BICUBIC)
+        alpha = np.clip(sb._frame_plane(alpha, fw, fh, ox, oy, target, Image.BILINEAR),
+                        0.0, 1.0)
+    else:
+        mode = "fallback"
+        rect = None
+        fg, alpha = sb.frame_arrays(fg, alpha, bbox, target, opts.fill, opts.headroom)
+
+    if opts.transparent:
+        out_img = Image.fromarray(
+            np.dstack([fg, (np.clip(alpha, 0, 1) * 255).astype(np.uint8)]), "RGBA")
+    else:
+        bg = sb.make_bg(alpha.shape[0], alpha.shape[1], opts.bg, opts.bg2, opts.grad)
+        out_img = Image.fromarray(sb.over(fg, alpha, bg), "RGB")
+
+    dst = _tmp_path(opts.ext)
+    try:
+        sb.save_result(out_img, dst, opts, str(ref.stored.get("filename") or ""))
+    except Exception as ex:                        # noqa: BLE001
+        dst.unlink(missing_ok=True)
+        raise KernelError("INTERNAL_ERROR", f"成品写出失败：{type(ex).__name__}: {ex}") from ex
+
+    if source is not None:
+        framing = {
+            "mode": mode,
+            "known": True,
+            "source": framing_math.head_out(source),
+            "result": framing_math.result_framing(rect),
+            "judgement": framing_math.judge(source),
+            "requested": {"head_ratio": head_ratio, "top_margin": top_margin},
+            "reference": framing_math.reference_out(),
+        }
+    else:
+        framing = {
+            "mode": "fallback",
+            "known": False,
+            "source": {"found": False},
+            "result": None,
+            "judgement": None,
+            "requested": {"head_ratio": head_ratio, "top_margin": top_margin},
+            "reference": framing_math.reference_out(),
+            "text": "没认出头部轮廓，按常规人像比例出图",
+        }
+
+    out = {"image": ctx.put_artifact(dst, filename=f"idphoto{opts.ext}",
+                                    mime="image/png" if opts.transparent else "image/jpeg",
+                                    module="idphoto"),
+           "background": opts.bg_desc, "size": list(target), "dpi": opts.dpi,
+           "model": model, "old_bg": tuple(int(v) for v in old_bg),
+           "person_h": int(bbox[3] - bbox[1]), "bbox": list(bbox),
+           "framing": framing, **ref.describe()}
+    out["provider"] = ctx.provider()
+    return out
+
+
+# ── 7. 按目标文件大小重编码 ────────────────────────────────────────────────
 # 门店返工量最大的一条其实不是「拍得糊」，是**报名系统按文件大小把文件退回**
 # （店员原话：「上传说不能超过 50KB」）。这一条动不了 engine（见模块 docstring），
 # 于是做成流水线之后独立的一步：输入 = 一条已经出好的图（换底成品或任意一张成图），
@@ -543,10 +852,11 @@ def fit_size(ctx, input: dict) -> dict:
 # ── 注册 ───────────────────────────────────────────────────────────────────
 def register(reg: Registry) -> None:
     reg.add(name="toolbox.idphoto.detect_face", version="1", module="idphoto",
-            title="人脸度量（RetinaFace 框 + 5 关键点）", handler=detect_face,
-            weights=("retinaface-resnet50.onnx",),
+            title="人脸度量（YuNet 框 + 5 关键点）", handler=detect_face,
+            weights=("face_detection_yunet_2023mar.onnx",),
             input={"image": "sha256:<64hex>（POST /api/images 的句柄）"},
-            note="engine 本体 kernel/engine/idphoto/face.py，未改动")
+            note="取景标尺与模糊预检共用同一份 YuNet；engine 的旧 RetinaFace 实现"
+                 "只留作冻结基线，能力层不再调用")
     reg.add(name="toolbox.idphoto.matting", version="1", module="idphoto",
             title="抠图出 alpha", handler=matting,
             # 权重**不在这里静态声明**：`model` 是入参（modnet / birefnet-general-lite / …），
@@ -560,8 +870,22 @@ def register(reg: Registry) -> None:
     reg.add(name="toolbox.idphoto.blur_check", version="1", module="idphoto",
             title="模糊预检（三类硬失败，不评分）", handler=blur_check,
             weights=(),
-            input={"image": "句柄", "use_face": "bool，默认 true；缺 retinaface 自动降级"},
+            input={"image": "句柄", "use_face": "bool，默认 true；缺 YuNet 自动降级"},
             note="阈值/归一长边 1024 只缩不放都取自 engine 原样，一个数字没动")
+    reg.add(name="toolbox.idphoto.preflight", version="1", module="idphoto",
+            title="出片前体检（取景头高/留白 + 清晰度）", handler=preflight,
+            weights=(),
+            input={"image": "句柄", "model": "modnet(默认)", "size": "目标尺寸，可选；用来估算修正放大倍数"},
+            note="取景标尺走 head_geom（MODNet alpha 取头顶 + YuNet 人脸框底边取下巴），"
+                 "已不再依赖 retinaface；参考带是店内实测归纳，不是公告硬指标。判定只提示，不否决出图")
+    reg.add(name="toolbox.idphoto.prepare", version="1", module="idphoto",
+            title="取景母版（全分辨率透明前景 + 头部几何）", handler=prepare,
+            weights=(),
+            input={"image": "句柄", "model": "modnet(默认)|birefnet-general-lite",
+                   "post": "bool，抠图后闭运算/填洞", "shrink": "1",
+                   "dpi": "300（只写进母版元数据）", "size": "可选目标尺寸，用来估算修正放大倍数"},
+            note="抠像只跑一次：返回未裁切 RGBA PNG 母版 + 源图头高/留白/清晰度。"
+                 "页面在母版上实时缩放/平移/旋转，导出时按目标像素合成；换底不再重跑抠像")
     reg.add(name="toolbox.idphoto.swap_bg", version="1", module="idphoto",
             title="换底色（纯色/渐变/透明底）", handler=swap_bg,
             weights=(),
@@ -571,7 +895,19 @@ def register(reg: Registry) -> None:
                    "headroom": "0.10", "shrink": "1", "post": "false",
                    "transparent": "false", "dpi": "300", "model": "modnet"},
             note="反解前景 + 先取景再合成，都是 engine 原函数")
-    # 版本形态跟着本模块在册的四条走 `@1`（docscan 那组用 `@1.0` 是它自己的选择）：
+    reg.add(name="toolbox.idphoto.compose", version="1", module="idphoto",
+            title="按头高/留白取景出片（自然 / 一键修正 / 降级）", handler=compose,
+            weights=(),
+            input={"image": "句柄", "color": "red/white/blue/darkblue/darkred/gray 或 #RRGGBB",
+                   "grad": "none|vertical|radial", "size": "必填，480x640 或 一寸",
+                   "head_ratio": "可选，成品头高 ÷ 画面高；不传＝保持源图比例",
+                   "top_margin": "可选，头顶留白 ÷ 画面高；不传＝保持源图比例",
+                   "dpi": "300", "shrink": "1", "model": "modnet",
+                   "fill": "0.72（仅认不出头时降级用）", "headroom": "0.10（仅降级用）"},
+            note="取景框按 head_geom（MODNet 头顶 + YuNet 下巴）量到的头高反推，左右按中轴居中；"
+                 "传 head_ratio/top_margin 即一键修正。认不出头时退回人像包围盒取景，"
+                 "framing.known=false 如实带回。engine 的 matting/unmix/frame/over 原函数未改")
+    # 版本形态跟着本模块在册的七条走 `@1`（docscan 那组用 `@1.0` 是它自己的选择）：
     # 同一个 name 在页面上只对应一个版本串，别在 idphoto 里造出第三种写法。
     reg.add(name="toolbox.idphoto.fit_size", version="1", module="idphoto",
             title="按目标文件大小重压（上限 / 下限 / 区间）", handler=fit_size, weights=(),

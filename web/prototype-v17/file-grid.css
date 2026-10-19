@@ -1,0 +1,70 @@
+/* Dedicated thumbnail grid; separate from list rows. */
+.file-grid {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 8px;
+  align-content: start;
+  scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 calc(100% - 14px), transparent 100%);
+}
+.file-pane.is-grid-view .filelist { display: none; }
+.file-pane.is-grid-view .file-grid { display: grid; }
+
+.grid-card {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  border-radius: 14px;
+  text-align: left;
+  transition: background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+.grid-card:hover { background: var(--surface-control); }
+.grid-card.is-on {
+  background: var(--selected-bg);
+  box-shadow: var(--selected-shadow);
+}
+.grid-card .thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 210 / 297;
+  border-radius: 8px;
+}
+.grid-card.is-on .thumb { border-color: var(--teal); }
+.grid-card .grid-name {
+  display: block;
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid-card .grid-meta {
+  display: block;
+  font-size: 8.5px;
+  line-height: 1.4;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid-card .grid-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 8.5px;
+  color: var(--muted);
+}
+.grid-card .grid-status.ok { color: var(--green); }
+.grid-card .grid-status.warn { color: var(--coral-text); }
+.grid-card .grid-status .dot { width: 4px; height: 4px; }

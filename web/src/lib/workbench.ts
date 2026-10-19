@@ -101,6 +101,18 @@ export function useWorkface(module: WorkfaceModule) {
     setSelectedUid((cur) => (cur === uid ? null : cur))
   }, [])
 
+  const move = useCallback((uid: string, beforeUid: string | null) => {
+    setItems((prev) => {
+      const from = prev.findIndex((it) => it.uid === uid)
+      if (from < 0) return prev
+      const next = [...prev]
+      const [item] = next.splice(from, 1)
+      const to = beforeUid ? next.findIndex((it) => it.uid === beforeUid) : next.length
+      next.splice(to < 0 ? next.length : to, 0, item)
+      return next
+    })
+  }, [])
+
   // 组件卸载释放所有 objectURL。
   useEffect(() => {
     return () => {
@@ -111,5 +123,5 @@ export function useWorkface(module: WorkfaceModule) {
 
   const selected = items.find((it) => it.uid === selectedUid) ?? null
 
-  return { items, selected, selectedUid, setSelectedUid, addFiles, retry, remove, lastUploadError }
+  return { items, selected, selectedUid, setSelectedUid, addFiles, retry, remove, move, lastUploadError }
 }

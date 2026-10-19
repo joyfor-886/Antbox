@@ -35,7 +35,7 @@ _EXTRA_DIRS: list[tuple[Path, str | None]] = []
 EXPECTED_WEIGHTS: dict[str, list[tuple[str, str]]] = {
     "idphoto": [
         ("modnet.onnx", "抠图默认档，26MB，缺失则证件照换底不可用"),
-        ("retinaface-resnet50.onnx", "人脸度量与模糊预检的眼区定位，缺失则预检降级为全图判定"),
+        ("face_detection_yunet_2023mar.onnx", "取景与眼区判定的人脸框/5 关键点，0.2MB，缺失则体检降级为未识别"),
         ("birefnet-general-lite.onnx", "可选：单张精修档 224MB，缺失不影响默认流程"),
     ],
     "docscan": [],   # M-1 只建空壳，模型选型见 §6.8，M0 之后由 capabilities 登记

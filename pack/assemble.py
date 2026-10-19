@@ -35,8 +35,8 @@ MANIFEST = {
     "idphoto": [
         {"name": "modnet.onnx", "required": True,
          "why": "抠图默认档，26MB。缺了证件照换底不可用"},
-        {"name": "retinaface-resnet50.onnx", "required": True,
-         "why": "人脸度量与模糊预检的眼区定位，109MB。缺了预检降级为全图判定"},
+        {"name": "face_detection_yunet_2023mar.onnx", "required": True,
+         "why": "取景与眼区判定的人脸框/5 关键点，0.2MB。缺了取景体检降级为未识别"},
         {"name": "birefnet-general-lite.onnx", "required": False,
          "why": "可选：单张精修档 224MB，缺失不影响默认流程（走 rembg，认 U2NET_HOME）"},
     ],
@@ -52,6 +52,8 @@ MANIFEST = {
 # 明确不许出货的文件，比清单优先级高：出现在任何位置都直接删，
 # 而且写进清单会当场中止构建（见 _check_manifest）。
 BANNED = {
+    "retinaface-resnet50.onnx": "授权链两跳都断、中间人不明（kernel/models/LICENSE-AUDIT.md #2），"
+                                "2026-10-18 起产品路径已改用 YuNet —— 不进包；写进清单会中止构建",
     "rvm_mobilenetv3.onnx": "RobustVideoMatting 仓库通篇没有 License 章节，唯一声明是 "
                             "GPL-3.0 且权重无单独授权 —— 下架不发（见 idphoto/pack/assemble.py 同注）",
     "big-lama.pt": "LaMa / IOPaint 的 big-lama.pt 与 LaMa-ONNX 权重均无授权声明，法务未闭环"
