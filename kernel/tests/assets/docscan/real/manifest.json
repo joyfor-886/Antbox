@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "file": "exam-paper-desk-ajia4ty.jpg",
+      "title": "Exam paper 1.jpg",
+      "author": "Ajia4ty",
+      "license": "CC BY-SA 4.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Exam_paper_1.jpg",
+      "width": 1920,
+      "height": 2560,
+      "sha256": "6d39f12464d2a1b19affd0aec0a8fe5dd8157e595af7a432ff98d8891417988d",
+      "case": "page_partly_out_of_frame",
+      "expected": "自动找边必须要求人工确认：照片左侧裁掉了纸面，不能静默输出"
+    },
+    {
+      "file": "exam-paper-braille-n509fz.jpg",
+      "title": "Chinese braille exam paper in 2014 National College Entrance Examination (20171015160506).jpg",
+      "author": "N509FZ",
+      "license": "CC BY-SA 4.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Chinese_braille_exam_paper_in_2014_National_College_Entrance_Examination_(20171015160506).jpg",
+      "width": 1920,
+      "height": 1280,
+      "sha256": "9cb34f4870e94d724acaed39d381b318d939fc0cf68e737a0e5cce92a9df59ef",
+      "case": "two_page_display_glass_glare",
+      "expected": "自动找边可能选中右侧盲文页；白纸页要靠手动四角校正后按 A4 输出",
+      "manual_quad_px": [
+        [278.4, 102.4],
+        [940.8, 153.6],
+        [887.04, 864.0],
+        [192.0, 857.6]
+      ]
+    }
+  ]
+}
