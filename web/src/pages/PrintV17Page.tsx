@@ -99,12 +99,12 @@ export function PrintV17Page() {
         eyebrow={`${total || 0} 页 · ${review} 页待确认`}
         title="打印 / 导出"
         backHref="/toolbox/docscan"
-        headStatus={
+        headStatus={total === 0 ? null : (
           <div className="print-head-status">
-            <i className={`dot ${total === 0 ? "warn" : review ? "warn" : "ok"}`} />
-            <span>{total === 0 ? "还没有可打印的页面" : review ? `${review} 页待确认，仍可打印` : "全部页面已就绪"}</span>
+            <i className={`dot ${review ? "warn" : "ok"}`} />
+            <span>{review ? `${review} 页待确认，仍可打印` : "全部页面已就绪"}</span>
           </div>
-        }
+        )}
         status={
           <V17Statusbar
             left={
@@ -114,11 +114,25 @@ export function PrintV17Page() {
                 <span className="st-review"><b>{review}</b> 待确认</span>
               </>
             }
-            center={<><Icon name="i-lock" /><span>原图只在本机处理</span><i className="sep" /><span>暂存 15 分钟后清理</span></>}
+            center={<><Icon name="i-lock" /><span>本机处理</span><i className="sep" /><span>不上传</span></>}
             right={<><span>{PAPER_MM[ws.settings.paper].label}</span><i className="sep" /><span>实际大小 100%</span><i className="sep" /><span>{ws.settings.marginMm.toFixed(1)} mm</span></>}
           />
         }
       >
+        {total === 0 ? (
+          <section className="v17-idle-landing">
+            <div className="v17-idle-card">
+              <span className="v17-idle-icon"><Icon name="i-print" /></span>
+              <h2>还没有可打印的页面</h2>
+              <p>回试卷扫描导入并校正页面。</p>
+              <div className="v17-idle-actions">
+                <Link className="btn-confirm" to="/toolbox/docscan">
+                  <Icon name="i-docscan" /><span>回试卷扫描导入</span>
+                </Link>
+              </div>
+            </div>
+          </section>
+        ) : (
         <main className="print-main">
           <section className="print-card order-card" aria-label="打印页序">
             <header className="pc-head">
@@ -240,6 +254,7 @@ export function PrintV17Page() {
             {ws.exportError ? <p className="print-error">{ws.exportError.message}</p> : null}
           </aside>
         </main>
+        )}
 
         <div className="splitter" data-split="nav" role="separator" aria-orientation="vertical" aria-label="调整导航栏宽度；拖到最左收起为图标" tabIndex={0} />
         <div className={`toast${toast ? " is-on" : ""}`} role="status" aria-live="polite">{toast}</div>

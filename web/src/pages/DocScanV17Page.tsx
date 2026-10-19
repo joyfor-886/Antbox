@@ -4,6 +4,7 @@ import { Link } from "react-router-dom"
 import type { ScanPage } from "@/lib/docscan/use-docscan-workspace"
 import { useDocscanWorkspaceContext } from "@/lib/docscan/workspace-context"
 import { humanBytes, PAPER_MM } from "@/lib/docscan/contract"
+import { useFileDrop } from "@/lib/file-drop"
 import { V17Shell, V17Statusbar } from "@/v17/V17Shell"
 import { V17FilePane, V17Inspector } from "@/v17/V17Panes"
 import { V17CornerEditor } from "@/v17/V17CornerEditor"
@@ -24,7 +25,9 @@ function pageStatus(page: ScanPage): { tone: "ok" | "warn"; label: string } {
 function Thumb({ page, index }: { page: ScanPage; index: number }) {
   return (
     <span className="thumb">
-      {page.localUrl ? <img src={page.localUrl} alt="" draggable={false} /> : <i className="thumb-lines" />}
+      {page.rectified?.previewUrl || page.localUrl ? (
+        <img src={page.rectified?.previewUrl ?? page.localUrl} alt="" draggable={false} />
+      ) : <i className="thumb-lines" />}
       <em className="mono">{String(index + 1).padStart(2, "0")}</em>
     </span>
   )
@@ -33,9 +36,14 @@ function Thumb({ page, index }: { page: ScanPage; index: number }) {
 export function DocScanV17Page() {
   const ws = useDocscanWorkspaceContext()
   const inputRef = useRef<HTMLInputElement>(null)
+  const folderInputRef = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState<"all" | "review">("all")
   const [view, setView] = useState<View>("list")
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [clearArmed, setClearArmed] = useState(false)
+  const [dropUid, setDropUid] = useState<string | null>(null)
+  const dragIndexRef = useRef<number | null>(null)
+  const didDragRef = useRef(false)
 
   const selectedIndex = ws.pages.findIndex((p) => p.uid === ws.selectedUid)
   const reviewPages = ws.pages.filter((p) => p.needsReview)
@@ -46,6 +54,38 @@ export function DocScanV17Page() {
   const reviewPercent = ws.stats.total ? (ws.stats.review / ws.stats.total) * 100 : 0
 
   const pick = () => inputRef.current?.click()
+  const pickFolder = () => folderInputRef.current?.click()
+  const dragActive = useFileDrop((files) => ws.addFiles(files))
+
+  useEffect(() => {
+    if (ws.pages.length > 0 && !ws.selectedUid) ws.setSelectedUid(ws.pages[0].uid)
+  }, [ws.pages, ws.selectedUid])
+
+  const clearBatch = () => {
+    if (!clearArmed) {
+      setClearArmed(true)
+      window.setTimeout(() => setClearArmed(false), 3000)
+      return
+    }
+    ws.clearAll()
+    setClearArmed(false)
+  }
+
+  const moveTo = (to: number) => {
+    const from = dragIndexRef.current
+    dragIndexRef.current = null
+    if (from === null || from === to || !ws.pages[from]) return
+    const uid = ws.pages[from].uid
+    let index = from
+    while (index < to) {
+      ws.movePage(uid, 1)
+      index += 1
+    }
+    while (index > to) {
+      ws.movePage(uid, -1)
+      index -= 1
+    }
+  }
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -68,15 +108,15 @@ export function DocScanV17Page() {
       center={
         <>
           <Icon name="i-lock" />
-          <span>原图只在本机处理</span>
+          <span>本机处理</span>
           <i className="sep" />
-          <span>暂存 15 分钟后清理</span>
+          <span>暂存 15 分钟</span>
         </>
       }
       right={
         <>
           <span>内核 0.1.0</span><i className="sep" /><span>CPU</span>
-          <i className="sep" /><span>{ws.isBusy ? `处理中 ${ws.queuedTasks}` : "本机处理"}</span>
+          <i className="sep" /><span>{ws.isBusy ? `处理中 ${ws.queuedTasks}` : "就绪"}</span>
         </>
       }
     />
@@ -96,11 +136,58 @@ export function DocScanV17Page() {
       search
       status={status}
     >
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        multiple
+        hidden
+        onChange={(e) => {
+          if (e.target.files?.length) ws.addFiles(e.target.files)
+          e.target.value = ""
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        multiple
+        hidden
+        {...{ webkitdirectory: "" }}
+        onChange={(e) => {
+          if (e.target.files?.length) ws.addFiles(e.target.files)
+          e.target.value = ""
+        }}
+      />
+      {dragActive ? (
+        <div className="v17-drop-overlay" aria-hidden="true">
+          <div className="v17-drop-card"><Icon name="i-plus" /><b>松手导入试卷</b></div>
+        </div>
+      ) : null}
+
+      {ws.pages.length === 0 ? (
+        <section className="v17-idle-landing">
+          <div className="v17-idle-card">
+            <span className="v17-idle-icon"><Icon name="i-docscan" /></span>
+            <h2>拖入试卷照片或文件夹</h2>
+            <p>导入后自动找边；拖四角确认后再校正。</p>
+            <div className="v17-idle-actions">
+              <button className="btn-confirm" type="button" onClick={pick}>
+                <Icon name="i-plus" /><span>选择照片</span>
+              </button>
+              <button className="v17-idle-folder" type="button" onClick={pickFolder}>
+                <Icon name="i-files" /><span>选择文件夹</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+      <>
       <V17FilePane
         label="本批文件"
         title="试卷扫描"
         count={`${ws.pages.length} 页`}
-        className={view === "grid" ? "is-grid-view" : ""}
+        className={`docscan-file-pane${view === "grid" ? " is-grid-view" : ""}`}
         toolbar={<div className="file-tools">
           <div className="seg filters" role="group" aria-label="筛选页面">
             <button type="button" className={filter === "all" ? "is-on" : ""} onClick={() => setFilter("all")}>全部 <b>{ws.pages.length}</b></button>
@@ -118,17 +205,10 @@ export function DocScanV17Page() {
           <span>导入照片</span>
           <span className="import-hint">也可拖入</span>
         </button>
-        <input
-          ref={inputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-          multiple
-          hidden
-          onChange={(e) => {
-            if (e.target.files?.length) ws.addFiles(e.target.files)
-            e.target.value = ""
-          }}
-        />
+        <div className="v17-id-batch-actions">
+          <button type="button" onClick={() => selected && ws.removePage(selected.uid)} disabled={!selected}>移除当前</button>
+          <button type="button" className={clearArmed ? "is-armed" : ""} onClick={clearBatch}>{clearArmed ? "确定清空？" : "清空本批"}</button>
+        </div>
         {ws.importNotes.length > 0 ? (
           <div className="import-notes" role="status">
             {ws.importNotes.slice(0, 2).map((note) => <p key={note}>{note}</p>)}
@@ -154,11 +234,42 @@ export function DocScanV17Page() {
               const index = ws.pages.findIndex((p) => p.uid === page.uid)
               const status = pageStatus(page)
               return (
+                <div className="file-row-wrap" key={page.uid}>
                 <button
-                  key={page.uid}
                   type="button"
-                  className={`file-row${page.uid === ws.selectedUid ? " is-on" : ""}${status.tone === "ok" ? " is-done" : ""}${status.tone === "warn" ? " is-warn" : ""}`}
-                  onClick={() => ws.setSelectedUid(page.uid)}
+                  className={`file-row${page.uid === ws.selectedUid ? " is-on" : ""}${dropUid === page.uid ? " is-drop" : ""}${status.tone === "ok" ? " is-done" : ""}${status.tone === "warn" ? " is-warn" : ""}`}
+                  onClick={() => { if (!didDragRef.current) ws.setSelectedUid(page.uid) }}
+                  draggable
+                  onDragStart={(e) => {
+                    didDragRef.current = true
+                    dragIndexRef.current = index
+                    e.dataTransfer.effectAllowed = "move"
+                    e.dataTransfer.setData("text/plain", page.uid)
+                  }}
+                  onDragEnd={() => {
+                    dragIndexRef.current = null
+                    setDropUid(null)
+                    window.setTimeout(() => { didDragRef.current = false }, 0)
+                  }}
+                  onDragOver={(e) => {
+                    if (dragIndexRef.current === null || dragIndexRef.current === index) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = "move"
+                    setDropUid(page.uid)
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    const from = dragIndexRef.current
+                    const target = ws.pages.findIndex((p) => p.uid === page.uid)
+                    if (from !== null && target >= 0) {
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      const after = e.clientY > rect.top + rect.height / 2
+                      let to = target + (after ? 1 : 0)
+                      if (from < to) to -= 1
+                      moveTo(to)
+                    }
+                    setDropUid(null)
+                  }}
                   title={page.error?.message ?? page.reasonDetail ?? page.filename}
                 >
                   <Thumb page={page} index={index} />
@@ -168,6 +279,10 @@ export function DocScanV17Page() {
                     <span className={`file-status ${status.tone}`}><i />{status.label}</span>
                   </span>
                 </button>
+                <button type="button" className="v17-id-row-remove" aria-label={`移除 ${page.filename}`} title="移除这一页" onClick={() => ws.removePage(page.uid)}>
+                  <Icon name="i-close" />
+                </button>
+                </div>
               )
             })
           )}
@@ -255,7 +370,7 @@ export function DocScanV17Page() {
             <span>打印 / 导出…</span>
           </Link>
           <p className="action-note">
-            {ws.stats.review > 0 ? `${ws.stats.review} 页待确认 · 打印页会提示，不阻断` : "可以进入打印 / 导出"}
+            {ws.stats.review > 0 ? `${ws.stats.review} 页待确认` : "可以进入打印 / 导出"}
           </p>
         
         </>}
@@ -266,8 +381,8 @@ export function DocScanV17Page() {
               <span>{selected ? `第 ${String(selectedIndex + 1).padStart(2, "0")} 页` : "未选择页面"}</span>
               {selectedStatus ? <span className={`pill ${selectedStatus.tone === "warn" ? "coral" : "soft"}`}>{selectedStatus.label}</span> : null}
             </div>
-            <h2>{selected ? (selected.status === "failed" ? "这一页读不出来" : selected.needsReview ? "四角需要你看一眼" : "这一页可以出片") : "先选一张照片"}</h2>
-            <p>{selected ? (selected.status === "failed" ? "先点「重新找边」重试；还不行就换一张照片。" : selected.needsReview ? "自动找边没把握。拖四个角贴合纸边，再按当前四角校正。" : "角点已经可用，需要时也可以继续微调。") : "从左边选择页面，或者先导入照片。"}</p>
+            <h2>{selected ? (selected.status === "failed" ? "这一页读不出来" : selected.needsReview ? "确认四角" : "这一页可以出片") : "先选一张照片"}</h2>
+            <p>{selected ? (selected.status === "failed" ? "重试找边，或换一张照片。" : selected.needsReview ? "拖四个角贴合纸边，再按当前四角校正。" : "角点可用，可继续微调。") : "从左边选择页面，或者先导入照片。"}</p>
           </header>
 
           {selected ? (
@@ -317,13 +432,14 @@ export function DocScanV17Page() {
                     })}
                     <span className="queue-more">共 {reviewPages.length} 页</span>
                   </div>
-                  <p className="ins-note">确认后可以继续下一张；打印页会提示未确认页，但不会阻断。</p>
                 </section>
               ) : null}
             </>
           ) : null}
         
       </V17Inspector>
+      </>
+      )}
     </V17Shell>
   )
 }

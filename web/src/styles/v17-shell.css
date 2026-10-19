@@ -678,6 +678,8 @@
     --line-2: rgba(20, 70, 62, 0.12);
     --control-shadow: rgba(24, 72, 65, 0.12);
     --on-accent: #fff;
+    --photo-overlay: rgba(16, 50, 44, 0.62);
+    --photo-overlay-ink: #fff;
   }
 }
 .v17-scope {
@@ -1248,3 +1250,102 @@
   }
   .v17-scope .app.is-idphoto:has(.v17-id-float):has(.file-row:nth-child(2)) .file-pane { display: none; }
 }
+
+/* 试卷扫描等其它工作面：沿用同一套可读字号，不再另起一套小字 */
+.v17-scope .app:not(.is-idphoto):not(.is-print) .insp-kicker,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .ins-label,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .action-note,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .statusbar,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .shelf-label,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .shelf-count,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .recent-text em,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .recent-time,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .side-label,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .side-count { font-size: var(--ui-text-2xs); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .insp-head p,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .file-info b,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .recent-text b,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .flat-row b { font-size: var(--ui-text-sm); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .flat-row { font-size: var(--ui-text-md); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .ws-text b { font-size: 13.5px; }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .ws-text em,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .file-meta,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .file-status,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .pill { font-size: var(--ui-text-2xs); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .tool-link,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .import { font-size: var(--ui-text-xs); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .filters button,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .file-empty span,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .file-empty button,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .import-notes p { font-size: var(--ui-text-2xs); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .file-row { min-height: calc(var(--thumb-h) + 10px); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .thumb em { top: auto; bottom: 3px; left: 3px; padding: 0 3px; border-radius: 3px; font-size: 9px; }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .btn-confirm { font-size: var(--ui-text-sm); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .btn-print-entry { height: 36px; font-size: var(--ui-text-xs); }
+.v17-scope .docscan-file-pane { --thumb-h: 88px; }
+.v17-scope .docscan-file-pane .thumb { border-radius: var(--ui-radius-sm); }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .file-pane,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .preview-pane,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .inspector { animation: v17-ws-in 0.18s var(--ease); }
+.v17-scope .docscan-file-pane.is-grid-view .thumb em { font-size: 9px; }
+.v17-scope .docscan-file-pane.is-grid-view .file-info b { font-size: var(--ui-text-sm); }
+.v17-scope .docscan-file-pane.is-grid-view .file-meta,
+.v17-scope .docscan-file-pane.is-grid-view .file-status { font-size: var(--ui-text-2xs); }
+.v17-scope .v17-idle-actions a.btn-confirm { text-decoration: none; }
+
+/* 打印页：字号与控件高度向证件照页看齐 */
+.v17-scope .app.is-print .pc-eyebrow { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .pc-head h2 { font-size: 17px; }
+.v17-scope .app.is-print .pc-count { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .order-tools { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .order-info b { font-size: var(--ui-text-sm); }
+.v17-scope .app.is-print .order-info em { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-print .order-state,
+.v17-scope .app.is-print .order-seq { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-print .field { min-height: 42px; }
+.v17-scope .app.is-print .field > span { font-size: var(--ui-text-sm); }
+.v17-scope .app.is-print .field select,
+.v17-scope .app.is-print .field input[type="text"] { height: 32px; font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .stepper b { font-size: var(--ui-text-sm); }
+.v17-scope .app.is-print .mode-seg button { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .print-head-status { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .print-warning b { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .print-warning span { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-print .preview-note,
+.v17-scope .app.is-print .preview-page,
+.v17-scope .app.is-print .preview-spec { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-print .privacy-note { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-print .print-actions .btn-primary { font-size: var(--ui-text-sm); }
+.v17-scope .app.is-print .btn-secondary { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .statusbar { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-print .ws-text b { font-size: 13.5px; }
+.v17-scope .app.is-print .ws-text em,
+.v17-scope .app.is-print .recent-text em,
+.v17-scope .app.is-print .recent-time,
+.v17-scope .app.is-print .side-label,
+.v17-scope .app.is-print .side-count { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-print .recent-text b { font-size: var(--ui-text-sm); }
+.v17-scope .app.is-print .tool-link { font-size: var(--ui-text-xs); }
+.v17-scope .app.is-print .v17-idle-actions .btn-confirm { width: auto; min-width: 160px; height: 40px; }
+.v17-scope .app.is-print .v17-idle-card h2 { font-size: 22px; }
+.v17-scope .app.is-print .order-thumb { width: 48px; height: 64px; border-radius: 8px; }
+.v17-scope .app.is-print .order-thumb em { font-size: 9px; }
+.v17-scope .app.is-print .order-row { min-height: 74px; gap: 10px; }
+.v17-scope .app.is-print .grip .ic { width: 14px; height: 14px; }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .canvas-meta,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .canvas-hint,
+.v17-scope .app:not(.is-idphoto):not(.is-print) .canvas-tools .pill { font-size: var(--ui-text-2xs); }
+.v17-scope .v17-edit-stage .canvas-meta,
+.v17-scope .v17-edit-stage .canvas-tools {
+  z-index: 3;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: var(--photo-overlay);
+  box-shadow: var(--shadow-card);
+  color: var(--photo-overlay-ink);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.v17-scope .v17-edit-stage .canvas-tools .pill,
+.v17-scope .v17-edit-stage .canvas-tools .pill.coral { background: transparent; border-color: transparent; color: var(--photo-overlay-ink); }

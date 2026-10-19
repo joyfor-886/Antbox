@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react"
 
 import { humanBytes } from "@/lib/docscan/contract"
+import { useFileDrop } from "@/lib/file-drop"
 import { originBadgeText } from "@/lib/idphoto/constraints"
 import { useSpecPicker } from "@/lib/idphoto/use-spec-picker"
 import { useWorkface, type QueueItem } from "@/lib/workbench"
@@ -121,36 +122,6 @@ async function composeSheetImages(
   return out
 }
 
-/** 拖入文件夹时递归收集图片；拿不到 entries 就退回普通文件列表。 */
-async function filesFromDrop(dt: DataTransfer): Promise<File[]> {
-  const entries = Array.from(dt.items)
-    .map((item) => item.webkitGetAsEntry())
-    .filter((entry): entry is FileSystemEntry => entry !== null)
-  if (entries.length === 0) return Array.from(dt.files)
-  const out: File[] = []
-  const walk = async (entry: FileSystemEntry): Promise<void> => {
-    if (entry.isFile) {
-      await new Promise<void>((resolve) => (entry as FileSystemFileEntry).file(
-        (file) => { out.push(file); resolve() },
-        () => resolve(),
-      ))
-      return
-    }
-    if (!entry.isDirectory) return
-    const reader = (entry as FileSystemDirectoryEntry).createReader()
-    let batch: FileSystemEntry[]
-    do {
-      batch = await new Promise<FileSystemEntry[]>((resolve) => reader.readEntries(
-        (list) => resolve(list),
-        () => resolve([]),
-      ))
-      for (const child of batch) await walk(child)
-    } while (batch.length > 0)
-  }
-  for (const entry of entries) await walk(entry)
-  return out.length > 0 ? out : Array.from(dt.files)
-}
-
 export function IdPhotoV17Page() {
   const picker = useSpecPicker()
   const wb = useWorkface("idphoto")
@@ -181,7 +152,6 @@ export function IdPhotoV17Page() {
   const [dragging, setDragging] = useState(false)
   const [spaceHeld, setSpaceHeld] = useState(false)
   const [viewZoom, setViewZoom] = useState(1)
-  const [dragActive, setDragActive] = useState(false)
   const [selectedUids, setSelectedUids] = useState<string[]>([])
   const [fileFilter, setFileFilter] = useState<"all" | "preparing" | "ready" | "failed">("all")
   const [clearArmed, setClearArmed] = useState(false)
@@ -326,46 +296,7 @@ export function IdPhotoV17Page() {
     }
     wb.addFiles(files)
   }
-
-  // 整页接住拖拽：文件或文件夹都能导入；拖到页面上方时给出落点提示。
-  useEffect(() => {
-    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files")
-    let depth = 0
-    const onEnter = (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      e.preventDefault()
-      depth += 1
-      setDragActive(true)
-    }
-    const onOver = (e: DragEvent) => {
-      if (hasFiles(e)) e.preventDefault()
-    }
-    const onLeave = (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      depth = Math.max(0, depth - 1)
-      if (depth === 0) setDragActive(false)
-    }
-    const onDrop = (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      e.preventDefault()
-      depth = 0
-      setDragActive(false)
-      if (!e.dataTransfer) return
-      void filesFromDrop(e.dataTransfer).then((files) => {
-        if (files.length > 0) importFilesRef.current(files)
-      })
-    }
-    window.addEventListener("dragenter", onEnter)
-    window.addEventListener("dragover", onOver)
-    window.addEventListener("dragleave", onLeave)
-    window.addEventListener("drop", onDrop)
-    return () => {
-      window.removeEventListener("dragenter", onEnter)
-      window.removeEventListener("dragover", onOver)
-      window.removeEventListener("dragleave", onLeave)
-      window.removeEventListener("drop", onDrop)
-    }
-  }, [])
+  const dragActive = useFileDrop((files) => importFilesRef.current(files))
 
   useEffect(() => {
     prepareGenRef.current += 1
