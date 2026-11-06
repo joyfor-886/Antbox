@@ -1,2160 +1,2142 @@
 {
- "meta": {
-  "engine": "kernel/engine/docscan/classical.py（无模型：亮度掩膜 + Canny 轮廓 + Hough 直线矩形 三路候选，直线重拟合精化角点，按像素证据打分）",
-  "n_samples": 25,
-  "corner_err_metric": "mean of 4 canonical-corner euclid dist vs GT px",
-  "gt_source": "已迁移至 anttoolbox/samples/real（见 MANIFEST.json）",
-  "returned_quad": 25,
-  "auto_accepted": 6,
-  "auto_accepted_names": [
-   "dewarpnet_1_1",
-   "own_img18",
-   "own_img24",
-   "own_img26",
-   "own_img4",
-   "pagedewarp_boston_a"
-  ],
-  "corner_err_median_accepted_px": 18.6,
-  "corner_err_median_returned_px": 114.1,
-  "corner_err_n_accepted_with_gt": 2,
-  "corner_err_n_returned_with_gt": 8,
-  "t_total_median_s": 0.0738,
-  "t_total_max_s": 0.1386,
-  "t_check_median_s": 0.0077,
-  "docaligner": {
-   "weight": "fastvit_sa24_h_e_bifpn_256_fp32.onnx（已因许可未闭环出局，仅留对照数）",
-   "returned_quad": 11,
-   "auto_accepted_same_gate": 3,
-   "corner_err_median_returned_px": 127.5,
-   "corner_err_median_accepted_px": 10.5,
-   "t_model_median_s": 0.2786
-  }
- },
- "gt": {
-  "method": "Paper corners eyeballed from labelled grid views, then pinned with 6x zoom crops (10px ticks). canonical order tl,tr,br,bl in ORIGINAL image px.",
-  "precision": {
-   "refined": "~+-8-12px (zoom-crop verified)",
-   "coarse": "~+-25-40px (grid eyeball only)",
-   "ambiguous": "GT not reliable (occlusion / overlapping pages / 90deg rotated spread) -> excluded from corner-error stats"
+  "meta": {
+    "engine": "kernel/engine/docscan/classical.py（无模型：亮度掩膜 + Canny 轮廓 + Hough 直线矩形 三路候选，直线重拟合精化角点，按像素证据打分）",
+    "n_samples": 25,
+    "corner_err_metric": "mean of 4 canonical-corner euclid dist vs GT px",
+    "gt_source": "已迁移至 anttoolbox/samples/real（见 MANIFEST.json）",
+    "returned_quad": 25,
+    "auto_accepted": 5,
+    "auto_accepted_names": [
+      "dewarpnet_1_1",
+      "own_img24",
+      "own_img26",
+      "own_img4",
+      "pagedewarp_boston_a"
+    ],
+    "corner_err_median_accepted_px": 18.6,
+    "corner_err_median_returned_px": 114.1,
+    "corner_err_n_accepted_with_gt": 2,
+    "corner_err_n_returned_with_gt": 8,
+    "t_total_median_s": 0.0714,
+    "t_total_max_s": 0.1369,
+    "t_check_median_s": 0.0077,
+    "docaligner": {
+      "weight": "fastvit_sa24_h_e_bifpn_256_fp32.onnx（已因许可未闭环出局，仅留对照数）",
+      "returned_quad": 11,
+      "auto_accepted_same_gate": 3,
+      "corner_err_median_returned_px": 127.5,
+      "corner_err_median_accepted_px": 10.5,
+      "t_model_median_s": 0.2786
+    },
+    "regenerated_at": "2026-11-06",
+    "regenerated_code_rev": "e47efb5 + working tree",
+    "regenerated_note": "按 2026-11-06 现役 geometry.find_edges（无模型经典档，detect 默认 model=\"classical\"）重算 25 张样张的 accepted/flags/confidence/needs_review/quad/corner_err；GT records 与 docaligner 对照数沿用原人工标定，未重造。与旧快照唯一判决差异：own_img18 由 accepted=True 变为 page_out_of_frame（现役代码更严）。",
+    "samples_present_local": 13,
+    "untraceable_moved_out": "2026-11-06：12 张来源不可溯源样张（own_img*/course_notes_*/wechat_synth_course_notes_9）已移出仓库到 gitignored 的 _samples/untraceable/，rows 仍保留其历史记录；对应闸门只在样张放回时活跑。"
   },
-  "records": [
-   {
-    "name": "dewarpnet_1_1",
-    "file": "dewarpnet_1_1.png",
-    "wh": [
-     1137,
-     1521
-    ],
-    "gt": "refined",
-    "corners": {
-     "tl": [
-      82,
-      52
-     ],
-     "tr": [
-      992,
-      32
-     ],
-     "br": [
-      1102,
-      1420
-     ],
-     "bl": [
-      24,
-      1472
-     ]
-    }
-   },
-   {
-    "name": "dewarpnet_4_2",
-    "file": "dewarpnet_4_2.png",
-    "wh": [
-     796,
-     1609
-    ],
-    "gt": "refined",
-    "corners": {
-     "tl": [
-      33,
-      95
-     ],
-     "tr": [
-      560,
-      16
-     ],
-     "br": [
-      775,
-      1558
-     ],
-     "bl": [
-      181,
-      1580
-     ]
-    }
-   },
-   {
-    "name": "dewarpnet_13_2",
-    "file": "dewarpnet_13_2.png",
-    "wh": [
-     1416,
-     2115
-    ],
-    "gt": "refined",
-    "corners": {
-     "tl": [
-      28,
-      182
-     ],
-     "tr": [
-      1030,
-      33
-     ],
-     "br": [
-      1352,
-      1995
-     ],
-     "bl": [
-      200,
-      2075
-     ]
-    }
-   },
-   {
-    "name": "dewarpnet_14_2",
-    "file": "dewarpnet_14_2.png",
-    "wh": [
-     1122,
-     1455
-    ],
-    "gt": "refined",
-    "corners": {
-     "tl": [
-      30,
-      80
-     ],
-     "tr": [
-      995,
-      15
-     ],
-     "br": [
-      998,
-      1305
-     ],
-     "bl": [
-      158,
-      1425
-     ]
-    }
-   },
-   {
-    "name": "docunet_58_1",
-    "file": "docunet_58_1.png",
-    "wh": [
-     2550,
-     3300
-    ],
-    "gt": "refined",
-    "corners": {
-     "tl": [
-      15,
-      25
-     ],
-     "tr": [
-      2505,
-      22
-     ],
-     "br": [
-      2545,
-      3295
-     ],
-     "bl": [
-      10,
-      3290
-     ]
-    }
-   },
-   {
-    "name": "own_img24",
-    "file": "own_img24.jpg",
-    "wh": [
-     577,
-     822
-    ],
-    "gt": "refined",
-    "corners": {
-     "tl": [
-      45,
-      338
-     ],
-     "tr": [
-      362,
-      235
-     ],
-     "br": [
-      515,
-      690
-     ],
-     "bl": [
-      175,
-      805
-     ]
-    }
-   },
-   {
-    "name": "pagedewarp_ling_a",
-    "file": "pagedewarp_ling_a.jpg",
-    "wh": [
-     3456,
-     4608
-    ],
-    "gt": "refined",
-    "corners": {
-     "tl": [
-      303,
-      25
-     ],
-     "tr": [
-      3250,
-      180
-     ],
-     "br": [
-      3330,
-      4440
-     ],
-     "bl": [
-      120,
-      4450
-     ]
-    }
-   },
-   {
-    "name": "own_img10",
-    "file": "own_img10.jpg",
-    "wh": [
-     805,
-     564
-    ],
-    "gt": "coarse",
-    "corners": {
-     "tl": [
-      190,
-      160
-     ],
-     "tr": [
-      660,
-      105
-     ],
-     "br": [
-      760,
-      545
-     ],
-     "bl": [
-      60,
-      540
-     ]
-    }
-   },
-   {
-    "name": "own_img1",
-    "file": "own_img1.jpg",
-    "wh": [
-     876,
-     1280
-    ],
-    "gt": "ambiguous",
-    "corners": {
-     "tl": null,
-     "tr": null,
-     "br": null,
-     "bl": null
+  "gt": {
+    "method": "Paper corners eyeballed from labelled grid views, then pinned with 6x zoom crops (10px ticks). canonical order tl,tr,br,bl in ORIGINAL image px.",
+    "precision": {
+      "refined": "~+-8-12px (zoom-crop verified)",
+      "coarse": "~+-25-40px (grid eyeball only)",
+      "ambiguous": "GT not reliable (occlusion / overlapping pages / 90deg rotated spread) -> excluded from corner-error stats"
     },
-    "why": "blue book cover occludes the real document (white Persian-math page, lower-left); true corners hidden/off-frame"
-   },
-   {
-    "name": "own_img14",
-    "file": "own_img14.jpg",
-    "wh": [
-     577,
-     900
-    ],
-    "gt": "ambiguous",
-    "corners": {
-     "tl": [
-      232,
-      96
-     ],
-     "tr": [
-      500,
-      260
-     ],
-     "br": [
-      352,
-      700
-     ],
-     "bl": [
-      18,
-      475
-     ]
+    "records": [
+      {
+        "name": "dewarpnet_1_1",
+        "file": "dewarpnet_1_1.png",
+        "wh": [
+          1137,
+          1521
+        ],
+        "gt": "refined",
+        "corners": {
+          "tl": [
+            82,
+            52
+          ],
+          "tr": [
+            992,
+            32
+          ],
+          "br": [
+            1102,
+            1420
+          ],
+          "bl": [
+            24,
+            1472
+          ]
+        }
+      },
+      {
+        "name": "dewarpnet_4_2",
+        "file": "dewarpnet_4_2.png",
+        "wh": [
+          796,
+          1609
+        ],
+        "gt": "refined",
+        "corners": {
+          "tl": [
+            33,
+            95
+          ],
+          "tr": [
+            560,
+            16
+          ],
+          "br": [
+            775,
+            1558
+          ],
+          "bl": [
+            181,
+            1580
+          ]
+        }
+      },
+      {
+        "name": "dewarpnet_13_2",
+        "file": "dewarpnet_13_2.png",
+        "wh": [
+          1416,
+          2115
+        ],
+        "gt": "refined",
+        "corners": {
+          "tl": [
+            28,
+            182
+          ],
+          "tr": [
+            1030,
+            33
+          ],
+          "br": [
+            1352,
+            1995
+          ],
+          "bl": [
+            200,
+            2075
+          ]
+        }
+      },
+      {
+        "name": "dewarpnet_14_2",
+        "file": "dewarpnet_14_2.png",
+        "wh": [
+          1122,
+          1455
+        ],
+        "gt": "refined",
+        "corners": {
+          "tl": [
+            30,
+            80
+          ],
+          "tr": [
+            995,
+            15
+          ],
+          "br": [
+            998,
+            1305
+          ],
+          "bl": [
+            158,
+            1425
+          ]
+        }
+      },
+      {
+        "name": "docunet_58_1",
+        "file": "docunet_58_1.png",
+        "wh": [
+          2550,
+          3300
+        ],
+        "gt": "refined",
+        "corners": {
+          "tl": [
+            15,
+            25
+          ],
+          "tr": [
+            2505,
+            22
+          ],
+          "br": [
+            2545,
+            3295
+          ],
+          "bl": [
+            10,
+            3290
+          ]
+        }
+      },
+      {
+        "name": "own_img24",
+        "file": "own_img24.jpg",
+        "wh": [
+          577,
+          822
+        ],
+        "gt": "refined",
+        "corners": {
+          "tl": [
+            45,
+            338
+          ],
+          "tr": [
+            362,
+            235
+          ],
+          "br": [
+            515,
+            690
+          ],
+          "bl": [
+            175,
+            805
+          ]
+        }
+      },
+      {
+        "name": "pagedewarp_ling_a",
+        "file": "pagedewarp_ling_a.jpg",
+        "wh": [
+          3456,
+          4608
+        ],
+        "gt": "refined",
+        "corners": {
+          "tl": [
+            303,
+            25
+          ],
+          "tr": [
+            3250,
+            180
+          ],
+          "br": [
+            3330,
+            4440
+          ],
+          "bl": [
+            120,
+            4450
+          ]
+        }
+      },
+      {
+        "name": "own_img10",
+        "file": "own_img10.jpg",
+        "wh": [
+          805,
+          564
+        ],
+        "gt": "coarse",
+        "corners": {
+          "tl": [
+            190,
+            160
+          ],
+          "tr": [
+            660,
+            105
+          ],
+          "br": [
+            760,
+            545
+          ],
+          "bl": [
+            60,
+            540
+          ]
+        }
+      },
+      {
+        "name": "own_img1",
+        "file": "own_img1.jpg",
+        "wh": [
+          876,
+          1280
+        ],
+        "gt": "ambiguous",
+        "corners": {
+          "tl": null,
+          "tr": null,
+          "br": null,
+          "bl": null
+        },
+        "why": "blue book cover occludes the real document (white Persian-math page, lower-left); true corners hidden/off-frame"
+      },
+      {
+        "name": "own_img14",
+        "file": "own_img14.jpg",
+        "wh": [
+          577,
+          900
+        ],
+        "gt": "ambiguous",
+        "corners": {
+          "tl": [
+            232,
+            96
+          ],
+          "tr": [
+            500,
+            260
+          ],
+          "br": [
+            352,
+            700
+          ],
+          "bl": [
+            18,
+            475
+          ]
+        },
+        "why": "two overlapping loose pages; which sheet is 'the document' is subjective"
+      },
+      {
+        "name": "pagedewarp_ling_b",
+        "file": "pagedewarp_ling_b.jpg",
+        "wh": [
+          3456,
+          4608
+        ],
+        "gt": "ambiguous",
+        "corners": {
+          "tl": null,
+          "tr": null,
+          "br": null,
+          "bl": null
+        },
+        "why": "spread photographed rotated ~90deg; 4-corner quad ill-defined and eyeball crops showed wrong content"
+      }
+    ]
+  },
+  "rows": [
+    {
+      "name": "course_notes_1",
+      "wh": [
+        2480,
+        3521
+      ],
+      "quad": [
+        [
+          1284.04,
+          3003.81
+        ],
+        [
+          2289.94,
+          2572.71
+        ],
+        [
+          2452.19,
+          3476.64
+        ],
+        [
+          1538.99,
+          3509.08
+        ]
+      ],
+      "confidence": 0.5565,
+      "flags": [
+        "degenerate_quad",
+        "target_too_small",
+        "no_crop_boundary",
+        "crop_line_inside_page",
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：degenerate_quad、target_too_small、no_crop_boundary、crop_line_inside_page",
+      "method": "classical",
+      "evidence": {
+        "support": 0.9714,
+        "contrast": 16.74,
+        "stability": 0.0,
+        "area_ratio": 0.0829,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.958,
+            1.0,
+            1.0,
+            0.979
+          ],
+          "contrast_per_side": [
+            4.8,
+            22.9,
+            19.2,
+            14.2
+          ],
+          "edge_lens": [
+            236.1,
+            198.1,
+            197.1,
+            122.1
+          ],
+          "support": 0.9714,
+          "contrast": 16.74
+        },
+        "runner_up": [
+          "mask-approx+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.09051716700196266,
+        "check": 0.020169082999927923
+      }
     },
-    "why": "two overlapping loose pages; which sheet is 'the document' is subjective"
-   },
-   {
-    "name": "pagedewarp_ling_b",
-    "file": "pagedewarp_ling_b.jpg",
-    "wh": [
-     3456,
-     4608
-    ],
-    "gt": "ambiguous",
-    "corners": {
-     "tl": null,
-     "tr": null,
-     "br": null,
-     "bl": null
+    {
+      "name": "course_notes_25",
+      "wh": [
+        2433,
+        3504
+      ],
+      "quad": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          2428.39,
+          0.0
+        ],
+        [
+          2428.39,
+          3497.44
+        ],
+        [
+          0.0,
+          3497.44
+        ]
+      ],
+      "confidence": 0.2048,
+      "flags": [
+        "quad_is_frame",
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：quad_is_frame",
+      "method": "classical",
+      "evidence": {
+        "support": 0.2083,
+        "contrast": 0.75,
+        "stability": 0.992,
+        "area_ratio": 0.9968,
+        "is_frame": true,
+        "n_candidates": 1,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            0.0,
+            0.667,
+            0.0
+          ],
+          "contrast_per_side": [
+            1.5,
+            0.0,
+            9.3,
+            0.0
+          ],
+          "edge_lens": [
+            527.0,
+            759.0,
+            527.0,
+            759.0
+          ],
+          "support": 0.2083,
+          "contrast": 0.75
+        },
+        "runner_up": []
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.05116045899922028,
+        "check": 0.02024741700734012
+      }
     },
-    "why": "spread photographed rotated ~90deg; 4-corner quad ill-defined and eyeball crops showed wrong content"
-   }
+    {
+      "name": "course_notes_9",
+      "wh": [
+        2480,
+        3617
+      ],
+      "quad": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          2475.24,
+          0.0
+        ],
+        [
+          2475.24,
+          3612.9
+        ],
+        [
+          0.0,
+          3612.9
+        ]
+      ],
+      "confidence": 0.0364,
+      "flags": [
+        "quad_is_frame",
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：quad_is_frame",
+      "method": "classical",
+      "evidence": {
+        "support": 0.2266,
+        "contrast": 1.1,
+        "stability": 0.11,
+        "area_ratio": 0.9968,
+        "is_frame": true,
+        "n_candidates": 1,
+        "per_side": {
+          "support_per_side": [
+            0.812,
+            0.292,
+            0.292,
+            0.083
+          ],
+          "contrast_per_side": [
+            3.5,
+            0.4,
+            1.9,
+            0.0
+          ],
+          "edge_lens": [
+            520.0,
+            759.0,
+            520.0,
+            759.0
+          ],
+          "support": 0.2266,
+          "contrast": 1.1
+        },
+        "runner_up": []
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.07719899999210611,
+        "check": 0.021214042004430667
+      }
+    },
+    {
+      "name": "dewarpnet_13_2",
+      "wh": [
+        1416,
+        2115
+      ],
+      "quad": [
+        [
+          134.91,
+          1297.38
+        ],
+        [
+          1291.12,
+          1190.77
+        ],
+        [
+          1364.92,
+          1991.18
+        ],
+        [
+          208.7,
+          2097.78
+        ]
+      ],
+      "confidence": 1.0,
+      "flags": [
+        "nonpaper_target"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：nonpaper_target",
+      "method": "classical",
+      "evidence": {
+        "support": 1.0,
+        "contrast": 62.22,
+        "stability": 0.984,
+        "area_ratio": 0.3117,
+        "is_frame": false,
+        "n_candidates": 9,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            47.5,
+            77.0,
+            80.2,
+            44.1
+          ],
+          "edge_lens": [
+            417.4,
+            288.9,
+            417.4,
+            288.9
+          ],
+          "support": 1.0,
+          "contrast": 62.22
+        },
+        "runner_up": [
+          "contour",
+          "mask-approx+fit",
+          "contour"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "refined",
+      "corner_err_mean_px": 586.3,
+      "timings": {
+        "model": 0.08267587498994544,
+        "check": 0.009138666995568201
+      }
+    },
+    {
+      "name": "dewarpnet_14_2",
+      "wh": [
+        1122,
+        1455
+      ],
+      "quad": [
+        [
+          125.26,
+          1080.85
+        ],
+        [
+          598.78,
+          1044.42
+        ],
+        [
+          624.66,
+          1380.89
+        ],
+        [
+          151.15,
+          1417.31
+        ]
+      ],
+      "confidence": 0.7826,
+      "flags": [
+        "target_too_small"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：target_too_small",
+      "method": "classical",
+      "evidence": {
+        "support": 1.0,
+        "contrast": 47.1,
+        "stability": 0.123,
+        "area_ratio": 0.0982,
+        "is_frame": false,
+        "n_candidates": 7,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            52.9,
+            53.7,
+            41.3,
+            27.6
+          ],
+          "edge_lens": [
+            248.0,
+            176.2,
+            248.0,
+            176.2
+          ],
+          "support": 1.0,
+          "contrast": 47.1
+        },
+        "runner_up": [
+          "mask-approx",
+          "contour",
+          "contour+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "refined",
+      "corner_err_mean_px": 624.9,
+      "timings": {
+        "model": 0.06654049997450784,
+        "check": 0.007086458004778251
+      }
+    },
+    {
+      "name": "dewarpnet_1_1",
+      "wh": [
+        1137,
+        1521
+      ],
+      "quad": [
+        [
+          38.8,
+          85.14
+        ],
+        [
+          975.01,
+          34.15
+        ],
+        [
+          1094.88,
+          1427.36
+        ],
+        [
+          21.77,
+          1484.43
+        ]
+      ],
+      "confidence": 0.8963,
+      "flags": [],
+      "needs_review": false,
+      "reason": null,
+      "method": "classical",
+      "evidence": {
+        "support": 0.7656,
+        "contrast": 97.29,
+        "stability": 0.962,
+        "area_ratio": 0.8126,
+        "is_frame": false,
+        "n_candidates": 3,
+        "per_side": {
+          "support_per_side": [
+            0.625,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            118.1,
+            79.8,
+            111.7,
+            82.9
+          ],
+          "edge_lens": [
+            468.4,
+            698.6,
+            536.8,
+            699.1
+          ],
+          "support": 0.7656,
+          "contrast": 97.29
+        },
+        "runner_up": [
+          "mask-approx+fit",
+          "mask-rect"
+        ]
+      },
+      "accepted": true,
+      "gt_precision": "refined",
+      "corner_err_mean_px": 23.6,
+      "timings": {
+        "model": 0.051017749996390194,
+        "check": 0.00894895801320672
+      }
+    },
+    {
+      "name": "dewarpnet_4_2",
+      "wh": [
+        796,
+        1609
+      ],
+      "quad": [
+        [
+          40.19,
+          116.32
+        ],
+        [
+          793.88,
+          173.6
+        ],
+        [
+          793.88,
+          1606.82
+        ],
+        [
+          200.46,
+          1589.99
+        ]
+      ],
+      "confidence": 0.5966,
+      "flags": [
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "边缘证据 0.60 低于阈值 0.6",
+      "method": "classical",
+      "evidence": {
+        "support": 0.599,
+        "contrast": 31.1,
+        "stability": 0.616,
+        "area_ratio": 0.7621,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.812,
+            0.417,
+            0.938,
+            0.958
+          ],
+          "contrast_per_side": [
+            8.3,
+            23.8,
+            51.3,
+            38.4
+          ],
+          "edge_lens": [
+            357.0,
+            677.0,
+            280.4,
+            700.2
+          ],
+          "support": 0.599,
+          "contrast": 31.1
+        },
+        "runner_up": [
+          "mask-rect+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "refined",
+      "corner_err_mean_px": 94.7,
+      "timings": {
+        "model": 0.03984991702600382,
+        "check": 0.007800709019647911
+      }
+    },
+    {
+      "name": "docunet_12_1",
+      "wh": [
+        2008,
+        3102
+      ],
+      "quad": [
+        [
+          -7.58,
+          3.87
+        ],
+        [
+          1988.62,
+          5.11
+        ],
+        [
+          1992.36,
+          3093.63
+        ],
+        [
+          1209.24,
+          3093.63
+        ]
+      ],
+      "confidence": 0.2196,
+      "flags": [
+        "degenerate_quad",
+        "page_out_of_frame",
+        "quad_is_frame",
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "纸张超出照片范围（左上），未拍全的部分无法自动裁切；请重拍或手动调整四角",
+      "method": "classical",
+      "evidence": {
+        "support": 0.4193,
+        "contrast": 8.7,
+        "stability": 0.19,
+        "area_ratio": 0.6892,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.229,
+            0.854,
+            0.438,
+            0.917
+          ],
+          "contrast_per_side": [
+            1.8,
+            4.6,
+            15.3,
+            12.8
+          ],
+          "edge_lens": [
+            489.1,
+            756.7,
+            191.9,
+            813.6
+          ],
+          "support": 0.4193,
+          "contrast": 8.7
+        },
+        "runner_up": [
+          "mask-rect"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.09379854099825025,
+        "check": 0.016319916991051286
+      }
+    },
+    {
+      "name": "docunet_28_1",
+      "wh": [
+        2384,
+        3190
+      ],
+      "quad": [
+        [
+          21.34,
+          1346.4
+        ],
+        [
+          2365.09,
+          1312.04
+        ],
+        [
+          2300.96,
+          3156.29
+        ],
+        [
+          14.78,
+          3052.77
+        ]
+      ],
+      "confidence": 0.3888,
+      "flags": [
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "边缘证据 0.39 低于阈值 0.6",
+      "method": "classical",
+      "evidence": {
+        "support": 0.3333,
+        "contrast": 20.87,
+        "stability": 0.961,
+        "area_ratio": 0.5406,
+        "is_frame": false,
+        "n_candidates": 4,
+        "per_side": {
+          "support_per_side": [
+            0.146,
+            0.562,
+            0.562,
+            0.812
+          ],
+          "contrast_per_side": [
+            34.4,
+            19.8,
+            22.0,
+            2.8
+          ],
+          "edge_lens": [
+            558.5,
+            439.7,
+            545.3,
+            406.6
+          ],
+          "support": 0.3333,
+          "contrast": 20.87
+        },
+        "runner_up": [
+          "mask-approx+fit",
+          "mask-rect",
+          "mask-rect"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.0630876250215806,
+        "check": 0.018188292015111074
+      }
+    },
+    {
+      "name": "docunet_58_1",
+      "wh": [
+        2550,
+        3300
+      ],
+      "quad": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          2545.66,
+          0.0
+        ],
+        [
+          2545.66,
+          3297.19
+        ],
+        [
+          0.0,
+          3297.19
+        ]
+      ],
+      "confidence": 0.35,
+      "flags": [
+        "quad_is_frame",
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：quad_is_frame",
+      "method": "classical",
+      "evidence": {
+        "support": 0.1328,
+        "contrast": 34.24,
+        "stability": 0.992,
+        "area_ratio": 0.997,
+        "is_frame": true,
+        "n_candidates": 1,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            0.021,
+            0.0,
+            0.042
+          ],
+          "contrast_per_side": [
+            48.0,
+            36.3,
+            6.1,
+            32.2
+          ],
+          "edge_lens": [
+            586.0,
+            759.0,
+            586.0,
+            759.0
+          ],
+          "support": 0.1328,
+          "contrast": 34.24
+        },
+        "runner_up": []
+      },
+      "accepted": false,
+      "gt_precision": "refined",
+      "corner_err_mean_px": 22.5,
+      "timings": {
+        "model": 0.08568895800272003,
+        "check": 0.02124416598235257
+      }
+    },
+    {
+      "name": "docunet_65_1",
+      "wh": [
+        700,
+        2821
+      ],
+      "quad": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          696.3,
+          0.0
+        ],
+        [
+          696.3,
+          2244.44
+        ],
+        [
+          -0.0,
+          2244.44
+        ]
+      ],
+      "confidence": 0.2346,
+      "flags": [
+        "off_paper_aspect",
+        "crop_line_inside_page",
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：off_paper_aspect、crop_line_inside_page",
+      "method": "classical",
+      "evidence": {
+        "support": 0.1016,
+        "contrast": 5.44,
+        "stability": 0.961,
+        "area_ratio": 0.7931,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.0,
+            0.0,
+            0.812,
+            0.0
+          ],
+          "contrast_per_side": [
+            0.4,
+            0.7,
+            23.1,
+            10.1
+          ],
+          "edge_lens": [
+            188.0,
+            606.0,
+            188.0,
+            606.0
+          ],
+          "support": 0.1016,
+          "contrast": 5.44
+        },
+        "runner_up": [
+          "mask-approx"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.03449958300916478,
+        "check": 0.014157333003822714
+      }
+    },
+    {
+      "name": "own_img1",
+      "wh": [
+        876,
+        1280
+      ],
+      "quad": [
+        [
+          235.79,
+          911.05
+        ],
+        [
+          632.59,
+          655.95
+        ],
+        [
+          775.75,
+          878.77
+        ],
+        [
+          373.9,
+          1133.78
+        ]
+      ],
+      "confidence": 0.8354,
+      "flags": [
+        "crop_line_inside_page"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：crop_line_inside_page",
+      "method": "classical",
+      "evidence": {
+        "support": 0.9219,
+        "contrast": 44.44,
+        "stability": 0.385,
+        "area_ratio": 0.1113,
+        "is_frame": false,
+        "n_candidates": 14,
+        "per_side": {
+          "support_per_side": [
+            0.875,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            0.9,
+            82.0,
+            83.2,
+            6.9
+          ],
+          "edge_lens": [
+            280.0,
+            157.2,
+            282.5,
+            155.6
+          ],
+          "support": 0.9219,
+          "contrast": 44.44
+        },
+        "runner_up": [
+          "lines+fit",
+          "lines",
+          "lines+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "ambiguous",
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.04619691599509679,
+        "check": 0.005018374999053776
+      }
+    },
+    {
+      "name": "own_img10",
+      "wh": [
+        805,
+        564
+      ],
+      "quad": [
+        [
+          109.1,
+          185.36
+        ],
+        [
+          586.8,
+          12.71
+        ],
+        [
+          723.44,
+          374.96
+        ],
+        [
+          217.14,
+          539.14
+        ]
+      ],
+      "confidence": 0.9403,
+      "flags": [
+        "crop_line_inside_page"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：crop_line_inside_page",
+      "method": "classical",
+      "evidence": {
+        "support": 1.0,
+        "contrast": 101.48,
+        "stability": 0.526,
+        "area_ratio": 0.4337,
+        "is_frame": false,
+        "n_candidates": 3,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            105.4,
+            100.3,
+            9.5,
+            102.7
+          ],
+          "edge_lens": [
+            479.6,
+            365.5,
+            502.5,
+            349.2
+          ],
+          "support": 1.0,
+          "contrast": 101.48
+        },
+        "runner_up": [
+          "mask-rect",
+          "contour+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "coarse",
+      "corner_err_mean_px": 133.4,
+      "timings": {
+        "model": 0.06717791702249087,
+        "check": 0.004481917014345527
+      }
+    },
+    {
+      "name": "own_img14",
+      "wh": [
+        577,
+        900
+      ],
+      "quad": [
+        [
+          239.97,
+          95.34
+        ],
+        [
+          572.27,
+          323.7
+        ],
+        [
+          570.54,
+          650.61
+        ],
+        [
+          3.01,
+          532.59
+        ]
+      ],
+      "confidence": 0.9179,
+      "flags": [
+        "degenerate_quad",
+        "crop_hides_content"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：degenerate_quad、crop_hides_content",
+      "method": "classical",
+      "evidence": {
+        "support": 0.8177,
+        "contrast": 86.01,
+        "stability": 0.7,
+        "area_ratio": 0.3706,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.979,
+            0.812,
+            0.75,
+            1.0
+          ],
+          "contrast_per_side": [
+            112.6,
+            10.8,
+            59.4,
+            125.1
+          ],
+          "edge_lens": [
+            340.3,
+            275.9,
+            489.3,
+            419.8
+          ],
+          "support": 0.8177,
+          "contrast": 86.01
+        },
+        "runner_up": [
+          "mask-rect"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "ambiguous",
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.019415374990785494,
+        "check": 0.004155750008067116
+      }
+    },
+    {
+      "name": "own_img18",
+      "wh": [
+        577,
+        877
+      ],
+      "quad": [
+        [
+          -232.7,
+          458.54
+        ],
+        [
+          299.8,
+          163.69
+        ],
+        [
+          503.06,
+          600.76
+        ],
+        [
+          59.06,
+          962.61
+        ]
+      ],
+      "confidence": 0.982,
+      "flags": [
+        "page_out_of_frame"
+      ],
+      "needs_review": true,
+      "reason": "纸张超出照片范围（左上、左下），未拍全的部分无法自动裁切；请重拍或手动调整四角",
+      "method": "classical",
+      "evidence": {
+        "support": 0.8932,
+        "contrast": 96.57,
+        "stability": 0.967,
+        "area_ratio": 0.6146,
+        "is_frame": false,
+        "n_candidates": 4,
+        "per_side": {
+          "support_per_side": [
+            0.979,
+            1.0,
+            1.0,
+            0.833
+          ],
+          "contrast_per_side": [
+            89.2,
+            130.8,
+            103.9,
+            0.3
+          ],
+          "edge_lens": [
+            527.5,
+            417.7,
+            496.3,
+            504.7
+          ],
+          "support": 0.8932,
+          "contrast": 96.57
+        },
+        "runner_up": [
+          "mask-approx+fit",
+          "lines",
+          "lines+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.033897875022375956,
+        "check": 0.004187957994872704
+      }
+    },
+    {
+      "name": "own_img21",
+      "wh": [
+        577,
+        887
+      ],
+      "quad": [
+        [
+          121.47,
+          0.0
+        ],
+        [
+          568.82,
+          165.86
+        ],
+        [
+          575.83,
+          864.33
+        ],
+        [
+          26.86,
+          559.48
+        ]
+      ],
+      "confidence": 0.8089,
+      "flags": [
+        "degenerate_quad"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：degenerate_quad",
+      "method": "classical",
+      "evidence": {
+        "support": 0.6354,
+        "contrast": 77.4,
+        "stability": 0.957,
+        "area_ratio": 0.6319,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            0.417,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            95.8,
+            13.7,
+            91.2,
+            63.6
+          ],
+          "edge_lens": [
+            408.5,
+            598.0,
+            537.6,
+            485.8
+          ],
+          "support": 0.6354,
+          "contrast": 77.4
+        },
+        "runner_up": [
+          "mask-rect+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.047617999982321635,
+        "check": 0.004965458007063717
+      }
+    },
+    {
+      "name": "own_img24",
+      "wh": [
+        577,
+        822
+      ],
+      "quad": [
+        [
+          34.64,
+          318.27
+        ],
+        [
+          369.15,
+          232.75
+        ],
+        [
+          516.38,
+          683.09
+        ],
+        [
+          162.38,
+          793.51
+        ]
+      ],
+      "confidence": 1.0,
+      "flags": [],
+      "needs_review": false,
+      "reason": null,
+      "method": "classical",
+      "evidence": {
+        "support": 1.0,
+        "contrast": 133.6,
+        "stability": 0.978,
+        "area_ratio": 0.364,
+        "is_frame": false,
+        "n_candidates": 5,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            145.9,
+            129.0,
+            112.5,
+            138.2
+          ],
+          "edge_lens": [
+            318.9,
+            437.7,
+            342.5,
+            454.6
+          ],
+          "support": 1.0,
+          "contrast": 133.6
+        },
+        "runner_up": [
+          "mask-rect",
+          "contour",
+          "contour"
+        ]
+      },
+      "accepted": true,
+      "gt_precision": "refined",
+      "corner_err_mean_px": 13.5,
+      "timings": {
+        "model": 0.04806579201249406,
+        "check": 0.004329082992626354
+      }
+    },
+    {
+      "name": "own_img26",
+      "wh": [
+        1042,
+        1222
+      ],
+      "quad": [
+        [
+          195.17,
+          186.64
+        ],
+        [
+          678.76,
+          213.75
+        ],
+        [
+          764.83,
+          850.99
+        ],
+        [
+          202.22,
+          871.85
+        ]
+      ],
+      "confidence": 0.9577,
+      "flags": [],
+      "needs_review": false,
+      "reason": null,
+      "method": "classical",
+      "evidence": {
+        "support": 1.0,
+        "contrast": 48.35,
+        "stability": 0.988,
+        "area_ratio": 0.2715,
+        "is_frame": false,
+        "n_candidates": 4,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            53.5,
+            43.2,
+            92.6,
+            13.0
+          ],
+          "edge_lens": [
+            301.2,
+            399.9,
+            350.1,
+            426.1
+          ],
+          "support": 1.0,
+          "contrast": 48.35
+        },
+        "runner_up": [
+          "mask-approx",
+          "mask-rect+fit",
+          "contour+fit"
+        ]
+      },
+      "accepted": true,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.1304466669971589,
+        "check": 0.006427792017348111
+      }
+    },
+    {
+      "name": "own_img4",
+      "wh": [
+        1042,
+        1112
+      ],
+      "quad": [
+        [
+          178.54,
+          168.3
+        ],
+        [
+          743.45,
+          160.98
+        ],
+        [
+          763.94,
+          964.44
+        ],
+        [
+          225.38,
+          989.31
+        ]
+      ],
+      "confidence": 1.0,
+      "flags": [],
+      "needs_review": false,
+      "reason": null,
+      "method": "classical",
+      "evidence": {
+        "support": 1.0,
+        "contrast": 95.65,
+        "stability": 0.962,
+        "area_ratio": 0.3871,
+        "is_frame": false,
+        "n_candidates": 14,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            117.2,
+            103.6,
+            87.7,
+            21.8
+          ],
+          "edge_lens": [
+            386.0,
+            549.2,
+            368.4,
+            561.9
+          ],
+          "support": 1.0,
+          "contrast": 95.65
+        },
+        "runner_up": [
+          "lines+fit",
+          "lines",
+          "contour+fit"
+        ]
+      },
+      "accepted": true,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.05252999998629093,
+        "check": 0.006051125004887581
+      }
+    },
+    {
+      "name": "pagedewarp_boston_a",
+      "wh": [
+        2448,
+        3264
+      ],
+      "quad": [
+        [
+          163.2,
+          223.33
+        ],
+        [
+          2113.01,
+          0.0
+        ],
+        [
+          2130.19,
+          3225.35
+        ],
+        [
+          182.32,
+          3225.72
+        ]
+      ],
+      "confidence": 0.6864,
+      "flags": [],
+      "needs_review": false,
+      "reason": null,
+      "method": "classical",
+      "evidence": {
+        "support": 0.4531,
+        "contrast": 56.32,
+        "stability": 0.992,
+        "area_ratio": 0.7597,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.833,
+            0.75,
+            0.208,
+            1.0
+          ],
+          "contrast_per_side": [
+            45.2,
+            67.4,
+            33.4,
+            101.8
+          ],
+          "edge_lens": [
+            457.0,
+            751.0,
+            453.5,
+            699.1
+          ],
+          "support": 0.4531,
+          "contrast": 56.32
+        },
+        "runner_up": [
+          "mask-rect"
+        ]
+      },
+      "accepted": true,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.07622300001094118,
+        "check": 0.01949883298948407
+      }
+    },
+    {
+      "name": "pagedewarp_boston_b",
+      "wh": [
+        2448,
+        3264
+      ],
+      "quad": [
+        [
+          253.93,
+          48.67
+        ],
+        [
+          2276.21,
+          210.44
+        ],
+        [
+          2138.78,
+          3178.11
+        ],
+        [
+          214.74,
+          3259.71
+        ]
+      ],
+      "confidence": 0.4706,
+      "flags": [
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "边缘证据 0.47 低于阈值 0.6",
+      "method": "classical",
+      "evidence": {
+        "support": 0.2057,
+        "contrast": 42.52,
+        "stability": 0.792,
+        "area_ratio": 0.7633,
+        "is_frame": false,
+        "n_candidates": 5,
+        "per_side": {
+          "support_per_side": [
+            0.646,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            37.4,
+            57.1,
+            12.4,
+            47.7
+          ],
+          "edge_lens": [
+            472.4,
+            691.7,
+            448.4,
+            747.7
+          ],
+          "support": 0.2057,
+          "contrast": 42.52
+        },
+        "runner_up": [
+          "mask-rect+fit",
+          "lines+fit",
+          "lines+fit"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.09132279199548066,
+        "check": 0.019328499998664483
+      }
+    },
+    {
+      "name": "pagedewarp_ling_a",
+      "wh": [
+        3456,
+        4608
+      ],
+      "quad": [
+        [
+          0.0,
+          151.58
+        ],
+        [
+          2219.12,
+          151.58
+        ],
+        [
+          2219.12,
+          4601.94
+        ],
+        [
+          -0.0,
+          4601.94
+        ]
+      ],
+      "confidence": 0.3828,
+      "flags": [
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "边缘证据 0.38 低于阈值 0.6",
+      "method": "classical",
+      "evidence": {
+        "support": 0.1745,
+        "contrast": 28.72,
+        "stability": 0.992,
+        "area_ratio": 0.6201,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.958,
+            0.292,
+            0.146,
+            0.0
+          ],
+          "contrast_per_side": [
+            41.5,
+            39.4,
+            18.1,
+            1.9
+          ],
+          "edge_lens": [
+            366.0,
+            734.0,
+            366.0,
+            734.0
+          ],
+          "support": 0.1745,
+          "contrast": 28.72
+        },
+        "runner_up": [
+          "mask-approx"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "refined",
+      "corner_err_mean_px": 669.0,
+      "timings": {
+        "model": 0.0637387500028126,
+        "check": 0.007233125012135133
+      }
+    },
+    {
+      "name": "pagedewarp_ling_b",
+      "wh": [
+        3456,
+        4608
+      ],
+      "quad": [
+        [
+          856.27,
+          307.68
+        ],
+        [
+          2548.41,
+          513.35
+        ],
+        [
+          2464.07,
+          4188.1
+        ],
+        [
+          841.51,
+          4361.42
+        ]
+      ],
+      "confidence": 0.8081,
+      "flags": [
+        "crop_line_inside_page"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：crop_line_inside_page",
+      "method": "classical",
+      "evidence": {
+        "support": 1.0,
+        "contrast": 24.85,
+        "stability": 0.986,
+        "area_ratio": 0.4022,
+        "is_frame": false,
+        "n_candidates": 3,
+        "per_side": {
+          "support_per_side": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "contrast_per_side": [
+            30.1,
+            20.8,
+            5.7,
+            28.9
+          ],
+          "edge_lens": [
+            281.1,
+            606.2,
+            269.1,
+            668.6
+          ],
+          "support": 1.0,
+          "contrast": 24.85
+        },
+        "runner_up": [
+          "mask-rect",
+          "mask-approx"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": "ambiguous",
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.0940792909823358,
+        "check": 0.007254042022395879
+      }
+    },
+    {
+      "name": "wechat_synth_course_notes_9",
+      "wh": [
+        878,
+        1280
+      ],
+      "quad": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          876.31,
+          0.0
+        ],
+        [
+          876.31,
+          1279.08
+        ],
+        [
+          0.0,
+          1279.08
+        ]
+      ],
+      "confidence": 0.0586,
+      "flags": [
+        "quad_is_frame",
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "几何自检判疑：quad_is_frame",
+      "method": "classical",
+      "evidence": {
+        "support": 0.2266,
+        "contrast": 1.23,
+        "stability": 0.191,
+        "area_ratio": 0.9968,
+        "is_frame": true,
+        "n_candidates": 1,
+        "per_side": {
+          "support_per_side": [
+            0.812,
+            0.292,
+            0.292,
+            0.083
+          ],
+          "contrast_per_side": [
+            3.2,
+            0.5,
+            2.0,
+            0.1
+          ],
+          "edge_lens": [
+            520.0,
+            759.0,
+            520.0,
+            759.0
+          ],
+          "support": 0.2266,
+          "contrast": 1.23
+        },
+        "runner_up": []
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.05502929101930931,
+        "check": 0.005892082990612835
+      }
+    },
+    {
+      "name": "wechat_synth_pagedewarp_ling_a",
+      "wh": [
+        960,
+        1280
+      ],
+      "quad": [
+        [
+          0.0,
+          42.11
+        ],
+        [
+          616.42,
+          42.11
+        ],
+        [
+          616.42,
+          1278.32
+        ],
+        [
+          -0.0,
+          1278.32
+        ]
+      ],
+      "confidence": 0.3823,
+      "flags": [
+        "low_confidence"
+      ],
+      "needs_review": true,
+      "reason": "边缘证据 0.38 低于阈值 0.6",
+      "method": "classical",
+      "evidence": {
+        "support": 0.1745,
+        "contrast": 28.64,
+        "stability": 0.992,
+        "area_ratio": 0.6201,
+        "is_frame": false,
+        "n_candidates": 2,
+        "per_side": {
+          "support_per_side": [
+            0.958,
+            0.292,
+            0.146,
+            0.0
+          ],
+          "contrast_per_side": [
+            41.6,
+            39.2,
+            18.1,
+            1.8
+          ],
+          "edge_lens": [
+            366.0,
+            734.0,
+            366.0,
+            734.0
+          ],
+          "support": 0.1745,
+          "contrast": 28.64
+        },
+        "runner_up": [
+          "mask-approx"
+        ]
+      },
+      "accepted": false,
+      "gt_precision": null,
+      "corner_err_mean_px": null,
+      "timings": {
+        "model": 0.02581029201974161,
+        "check": 0.0053414159920066595
+      }
+    }
   ]
- },
- "rows": [
-  {
-   "name": "course_notes_1",
-   "wh": [
-    2480,
-    3521
-   ],
-   "quad": [
-    [
-     1284.0,
-     3003.8
-    ],
-    [
-     2289.9,
-     2572.7
-    ],
-    [
-     2452.2,
-     3476.6
-    ],
-    [
-     1539.0,
-     3509.1
-    ]
-   ],
-   "confidence": 0.5565,
-   "flags": [
-    "degenerate_quad",
-    "target_too_small",
-    "no_crop_boundary",
-    "crop_line_inside_page",
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：degenerate_quad、target_too_small、no_crop_boundary、crop_line_inside_page",
-   "method": "contour",
-   "evidence": {
-    "support": 0.9714,
-    "contrast": 16.74,
-    "stability": 0.0,
-    "area_ratio": 0.0829,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.958,
-      1.0,
-      1.0,
-      0.979
-     ],
-     "contrast_per_side": [
-      4.8,
-      22.9,
-      19.2,
-      14.2
-     ],
-     "edge_lens": [
-      236.1,
-      198.1,
-      197.1,
-      122.1
-     ],
-     "support": 0.9714,
-     "contrast": 16.74
-    },
-    "runner_up": [
-     "mask-approx+fit"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0932,
-    "check": 0.0201,
-    "total": 0.1134
-   }
-  },
-  {
-   "name": "course_notes_25",
-   "wh": [
-    2433,
-    3504
-   ],
-   "quad": [
-    [
-     0.0,
-     0.0
-    ],
-    [
-     2428.4,
-     0.0
-    ],
-    [
-     2428.4,
-     3497.4
-    ],
-    [
-     0.0,
-     3497.4
-    ]
-   ],
-   "confidence": 0.2048,
-   "flags": [
-    "quad_is_frame",
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：quad_is_frame",
-   "method": "mask-approx(frame)",
-   "evidence": {
-    "support": 0.2083,
-    "contrast": 0.75,
-    "stability": 0.992,
-    "area_ratio": 0.9968,
-    "is_frame": true,
-    "n_candidates": 1,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      0.0,
-      0.667,
-      0.0
-     ],
-     "contrast_per_side": [
-      1.5,
-      0.0,
-      9.3,
-      0.0
-     ],
-     "edge_lens": [
-      527.0,
-      759.0,
-      527.0,
-      759.0
-     ],
-     "support": 0.2083,
-     "contrast": 0.75
-    },
-    "runner_up": []
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0531,
-    "check": 0.0206,
-    "total": 0.0738
-   }
-  },
-  {
-   "name": "course_notes_9",
-   "wh": [
-    2480,
-    3617
-   ],
-   "quad": [
-    [
-     0.0,
-     0.0
-    ],
-    [
-     2475.2,
-     0.0
-    ],
-    [
-     2475.2,
-     3612.9
-    ],
-    [
-     0.0,
-     3612.9
-    ]
-   ],
-   "confidence": 0.0364,
-   "flags": [
-    "quad_is_frame",
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：quad_is_frame",
-   "method": "mask-approx(frame)",
-   "evidence": {
-    "support": 0.2266,
-    "contrast": 1.1,
-    "stability": 0.11,
-    "area_ratio": 0.9968,
-    "is_frame": true,
-    "n_candidates": 1,
-    "per_side": {
-     "support_per_side": [
-      0.812,
-      0.292,
-      0.292,
-      0.083
-     ],
-     "contrast_per_side": [
-      3.5,
-      0.4,
-      1.9,
-      0.0
-     ],
-     "edge_lens": [
-      520.0,
-      759.0,
-      520.0,
-      759.0
-     ],
-     "support": 0.2266,
-     "contrast": 1.1
-    },
-    "runner_up": []
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0769,
-    "check": 0.0213,
-    "total": 0.0982
-   }
-  },
-  {
-   "name": "dewarpnet_13_2",
-   "wh": [
-    1416,
-    2115
-   ],
-   "quad": [
-    [
-     134.9,
-     1297.4
-    ],
-    [
-     1291.1,
-     1190.8
-    ],
-    [
-     1364.9,
-     1991.2
-    ],
-    [
-     208.7,
-     2097.8
-    ]
-   ],
-   "confidence": 1.0,
-   "flags": [
-    "nonpaper_target"
-   ],
-   "needs_review": true,
-   "reason": null,
-   "method": "mask-rect",
-   "evidence": {
-    "support": 1.0,
-    "contrast": 62.22,
-    "stability": 0.984,
-    "area_ratio": 0.3117,
-    "is_frame": false,
-    "n_candidates": 9,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      47.5,
-      77.0,
-      80.2,
-      44.1
-     ],
-     "edge_lens": [
-      417.4,
-      288.9,
-      417.4,
-      288.9
-     ],
-     "support": 1.0,
-     "contrast": 62.22
-    },
-    "runner_up": [
-     "contour",
-     "mask-approx+fit",
-     "contour"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "refined",
-   "corner_err_mean_px": 586.3,
-   "timings": {
-    "model": 0.0848,
-    "check": 0.0096,
-    "total": 0.0944
-   }
-  },
-  {
-   "name": "dewarpnet_14_2",
-   "wh": [
-    1122,
-    1455
-   ],
-   "quad": [
-    [
-     125.3,
-     1080.8
-    ],
-    [
-     598.8,
-     1044.4
-    ],
-    [
-     624.7,
-     1380.9
-    ],
-    [
-     151.1,
-     1417.3
-    ]
-   ],
-   "confidence": 0.7826,
-   "flags": [
-    "target_too_small"
-   ],
-   "needs_review": true,
-   "reason": null,
-   "method": "mask-rect",
-   "evidence": {
-    "support": 1.0,
-    "contrast": 47.1,
-    "stability": 0.123,
-    "area_ratio": 0.0982,
-    "is_frame": false,
-    "n_candidates": 7,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      52.9,
-      53.7,
-      41.3,
-      27.6
-     ],
-     "edge_lens": [
-      248.0,
-      176.2,
-      248.0,
-      176.2
-     ],
-     "support": 1.0,
-     "contrast": 47.1
-    },
-    "runner_up": [
-     "mask-approx",
-     "contour",
-     "contour+fit"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "refined",
-   "corner_err_mean_px": 624.9,
-   "timings": {
-    "model": 0.0674,
-    "check": 0.0071,
-    "total": 0.0745
-   }
-  },
-  {
-   "name": "dewarpnet_1_1",
-   "wh": [
-    1137,
-    1521
-   ],
-   "quad": [
-    [
-     38.8,
-     85.1
-    ],
-    [
-     975.0,
-     34.2
-    ],
-    [
-     1094.9,
-     1427.4
-    ],
-    [
-     21.8,
-     1484.4
-    ]
-   ],
-   "confidence": 0.8963,
-   "flags": [],
-   "needs_review": false,
-   "reason": null,
-   "method": "contour+fit",
-   "evidence": {
-    "support": 0.7656,
-    "contrast": 97.29,
-    "stability": 0.962,
-    "area_ratio": 0.8126,
-    "is_frame": false,
-    "n_candidates": 3,
-    "per_side": {
-     "support_per_side": [
-      0.625,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      118.1,
-      79.8,
-      111.7,
-      82.9
-     ],
-     "edge_lens": [
-      468.4,
-      698.6,
-      536.8,
-      699.1
-     ],
-     "support": 0.7656,
-     "contrast": 97.29
-    },
-    "runner_up": [
-     "mask-approx+fit",
-     "mask-rect"
-    ]
-   },
-   "accepted": true,
-   "gt_precision": "refined",
-   "corner_err_mean_px": 23.6,
-   "timings": {
-    "model": 0.0628,
-    "check": 0.0093,
-    "total": 0.0721
-   }
-  },
-  {
-   "name": "dewarpnet_4_2",
-   "wh": [
-    796,
-    1609
-   ],
-   "quad": [
-    [
-     40.2,
-     116.3
-    ],
-    [
-     793.9,
-     173.6
-    ],
-    [
-     793.9,
-     1606.8
-    ],
-    [
-     200.5,
-     1590.0
-    ]
-   ],
-   "confidence": 0.5966,
-   "flags": [
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "边缘证据 0.60 低于阈值 0.6",
-   "method": "mask-approx+fit",
-   "evidence": {
-    "support": 0.599,
-    "contrast": 31.1,
-    "stability": 0.616,
-    "area_ratio": 0.7621,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.812,
-      0.417,
-      0.938,
-      0.958
-     ],
-     "contrast_per_side": [
-      8.3,
-      23.8,
-      51.3,
-      38.4
-     ],
-     "edge_lens": [
-      357.0,
-      677.0,
-      280.4,
-      700.2
-     ],
-     "support": 0.599,
-     "contrast": 31.1
-    },
-    "runner_up": [
-     "mask-rect+fit"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "refined",
-   "corner_err_mean_px": 94.7,
-   "timings": {
-    "model": 0.04,
-    "check": 0.0081,
-    "total": 0.048
-   }
-  },
-  {
-   "name": "docunet_12_1",
-   "wh": [
-    2008,
-    3102
-   ],
-   "quad": [
-    [
-     -7.6,
-     3.9
-    ],
-    [
-     1988.6,
-     5.1
-    ],
-    [
-     1992.4,
-     3093.6
-    ],
-    [
-     1209.2,
-     3093.6
-    ]
-   ],
-   "confidence": 0.2196,
-   "flags": [
-    "degenerate_quad",
-    "quad_is_frame",
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：degenerate_quad、quad_is_frame",
-   "method": "mask-approx+fit",
-   "evidence": {
-    "support": 0.4193,
-    "contrast": 8.7,
-    "stability": 0.19,
-    "area_ratio": 0.6892,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.229,
-      0.854,
-      0.438,
-      0.917
-     ],
-     "contrast_per_side": [
-      1.8,
-      4.6,
-      15.3,
-      12.8
-     ],
-     "edge_lens": [
-      489.1,
-      756.7,
-      191.9,
-      813.6
-     ],
-     "support": 0.4193,
-     "contrast": 8.7
-    },
-    "runner_up": [
-     "mask-rect"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0962,
-    "check": 0.0162,
-    "total": 0.1124
-   }
-  },
-  {
-   "name": "docunet_28_1",
-   "wh": [
-    2384,
-    3190
-   ],
-   "quad": [
-    [
-     21.3,
-     1346.4
-    ],
-    [
-     2365.1,
-     1312.0
-    ],
-    [
-     2301.0,
-     3156.3
-    ],
-    [
-     14.8,
-     3052.8
-    ]
-   ],
-   "confidence": 0.3888,
-   "flags": [
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "边缘证据 0.39 低于阈值 0.6",
-   "method": "mask-approx+fit",
-   "evidence": {
-    "support": 0.3333,
-    "contrast": 20.87,
-    "stability": 0.961,
-    "area_ratio": 0.5406,
-    "is_frame": false,
-    "n_candidates": 4,
-    "per_side": {
-     "support_per_side": [
-      0.146,
-      0.562,
-      0.562,
-      0.812
-     ],
-     "contrast_per_side": [
-      34.4,
-      19.8,
-      22.0,
-      2.8
-     ],
-     "edge_lens": [
-      558.5,
-      439.7,
-      545.3,
-      406.6
-     ],
-     "support": 0.3333,
-     "contrast": 20.87
-    },
-    "runner_up": [
-     "mask-approx+fit",
-     "mask-rect",
-     "mask-rect"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0659,
-    "check": 0.0188,
-    "total": 0.0847
-   }
-  },
-  {
-   "name": "docunet_58_1",
-   "wh": [
-    2550,
-    3300
-   ],
-   "quad": [
-    [
-     0.0,
-     0.0
-    ],
-    [
-     2545.7,
-     0.0
-    ],
-    [
-     2545.7,
-     3297.2
-    ],
-    [
-     0.0,
-     3297.2
-    ]
-   ],
-   "confidence": 0.35,
-   "flags": [
-    "quad_is_frame",
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：quad_is_frame",
-   "method": "mask-approx(frame)",
-   "evidence": {
-    "support": 0.1328,
-    "contrast": 34.24,
-    "stability": 0.992,
-    "area_ratio": 0.997,
-    "is_frame": true,
-    "n_candidates": 1,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      0.021,
-      0.0,
-      0.042
-     ],
-     "contrast_per_side": [
-      48.0,
-      36.3,
-      6.1,
-      32.2
-     ],
-     "edge_lens": [
-      586.0,
-      759.0,
-      586.0,
-      759.0
-     ],
-     "support": 0.1328,
-     "contrast": 34.24
-    },
-    "runner_up": []
-   },
-   "accepted": false,
-   "gt_precision": "refined",
-   "corner_err_mean_px": 22.5,
-   "timings": {
-    "model": 0.0863,
-    "check": 0.0215,
-    "total": 0.1078
-   }
-  },
-  {
-   "name": "docunet_65_1",
-   "wh": [
-    700,
-    2821
-   ],
-   "quad": [
-    [
-     0.0,
-     0.0
-    ],
-    [
-     696.3,
-     0.0
-    ],
-    [
-     696.3,
-     2244.4
-    ],
-    [
-     -0.0,
-     2244.4
-    ]
-   ],
-   "confidence": 0.2346,
-   "flags": [
-    "off_paper_aspect",
-    "crop_line_inside_page",
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：off_paper_aspect、crop_line_inside_page",
-   "method": "mask-rect",
-   "evidence": {
-    "support": 0.1016,
-    "contrast": 5.44,
-    "stability": 0.961,
-    "area_ratio": 0.7931,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.0,
-      0.0,
-      0.812,
-      0.0
-     ],
-     "contrast_per_side": [
-      0.4,
-      0.7,
-      23.1,
-      10.1
-     ],
-     "edge_lens": [
-      188.0,
-      606.0,
-      188.0,
-      606.0
-     ],
-     "support": 0.1016,
-     "contrast": 5.44
-    },
-    "runner_up": [
-     "mask-approx"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0356,
-    "check": 0.0138,
-    "total": 0.0494
-   }
-  },
-  {
-   "name": "own_img1",
-   "wh": [
-    876,
-    1280
-   ],
-   "quad": [
-    [
-     235.8,
-     911.0
-    ],
-    [
-     632.6,
-     655.9
-    ],
-    [
-     775.8,
-     878.8
-    ],
-    [
-     373.9,
-     1133.8
-    ]
-   ],
-   "confidence": 0.8354,
-   "flags": [
-    "crop_line_inside_page"
-   ],
-   "needs_review": true,
-   "reason": null,
-   "method": "lines+fit",
-   "evidence": {
-    "support": 0.9219,
-    "contrast": 44.44,
-    "stability": 0.385,
-    "area_ratio": 0.1113,
-    "is_frame": false,
-    "n_candidates": 14,
-    "per_side": {
-     "support_per_side": [
-      0.875,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      0.9,
-      82.0,
-      83.2,
-      6.9
-     ],
-     "edge_lens": [
-      280.0,
-      157.2,
-      282.5,
-      155.6
-     ],
-     "support": 0.9219,
-     "contrast": 44.44
-    },
-    "runner_up": [
-     "lines+fit",
-     "lines",
-     "lines+fit"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "ambiguous",
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0474,
-    "check": 0.0053,
-    "total": 0.0527
-   }
-  },
-  {
-   "name": "own_img10",
-   "wh": [
-    805,
-    564
-   ],
-   "quad": [
-    [
-     109.1,
-     185.4
-    ],
-    [
-     586.8,
-     12.7
-    ],
-    [
-     723.4,
-     375.0
-    ],
-    [
-     217.1,
-     539.1
-    ]
-   ],
-   "confidence": 0.9403,
-   "flags": [
-    "crop_line_inside_page"
-   ],
-   "needs_review": true,
-   "reason": null,
-   "method": "contour",
-   "evidence": {
-    "support": 1.0,
-    "contrast": 101.48,
-    "stability": 0.526,
-    "area_ratio": 0.4337,
-    "is_frame": false,
-    "n_candidates": 3,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      105.4,
-      100.3,
-      9.5,
-      102.7
-     ],
-     "edge_lens": [
-      479.6,
-      365.5,
-      502.5,
-      349.2
-     ],
-     "support": 1.0,
-     "contrast": 101.48
-    },
-    "runner_up": [
-     "mask-rect",
-     "contour+fit"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "coarse",
-   "corner_err_mean_px": 133.4,
-   "timings": {
-    "model": 0.0666,
-    "check": 0.0046,
-    "total": 0.0712
-   }
-  },
-  {
-   "name": "own_img14",
-   "wh": [
-    577,
-    900
-   ],
-   "quad": [
-    [
-     240.0,
-     95.3
-    ],
-    [
-     572.3,
-     323.7
-    ],
-    [
-     570.5,
-     650.6
-    ],
-    [
-     3.0,
-     532.6
-    ]
-   ],
-   "confidence": 0.9179,
-   "flags": [
-    "degenerate_quad",
-    "crop_hides_content"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：degenerate_quad、crop_hides_content",
-   "method": "mask-approx+fit",
-   "evidence": {
-    "support": 0.8177,
-    "contrast": 86.01,
-    "stability": 0.7,
-    "area_ratio": 0.3706,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.979,
-      0.812,
-      0.75,
-      1.0
-     ],
-     "contrast_per_side": [
-      112.6,
-      10.8,
-      59.4,
-      125.1
-     ],
-     "edge_lens": [
-      340.3,
-      275.9,
-      489.3,
-      419.8
-     ],
-     "support": 0.8177,
-     "contrast": 86.01
-    },
-    "runner_up": [
-     "mask-rect"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "ambiguous",
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0198,
-    "check": 0.0042,
-    "total": 0.024
-   }
-  },
-  {
-   "name": "own_img18",
-   "wh": [
-    577,
-    877
-   ],
-   "quad": [
-    [
-     -232.7,
-     458.5
-    ],
-    [
-     299.8,
-     163.7
-    ],
-    [
-     503.1,
-     600.8
-    ],
-    [
-     59.1,
-     962.6
-    ]
-   ],
-   "confidence": 0.982,
-   "flags": [],
-   "needs_review": false,
-   "reason": null,
-   "method": "mask-rect+fit",
-   "evidence": {
-    "support": 0.8932,
-    "contrast": 96.57,
-    "stability": 0.967,
-    "area_ratio": 0.6146,
-    "is_frame": false,
-    "n_candidates": 4,
-    "per_side": {
-     "support_per_side": [
-      0.979,
-      1.0,
-      1.0,
-      0.833
-     ],
-     "contrast_per_side": [
-      89.2,
-      130.8,
-      103.9,
-      0.3
-     ],
-     "edge_lens": [
-      527.5,
-      417.7,
-      496.3,
-      504.7
-     ],
-     "support": 0.8932,
-     "contrast": 96.57
-    },
-    "runner_up": [
-     "mask-approx+fit",
-     "lines",
-     "lines+fit"
-    ]
-   },
-   "accepted": true,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0327,
-    "check": 0.0042,
-    "total": 0.0369
-   }
-  },
-  {
-   "name": "own_img21",
-   "wh": [
-    577,
-    887
-   ],
-   "quad": [
-    [
-     121.5,
-     0.0
-    ],
-    [
-     568.8,
-     165.9
-    ],
-    [
-     575.8,
-     864.3
-    ],
-    [
-     26.9,
-     559.5
-    ]
-   ],
-   "confidence": 0.8089,
-   "flags": [
-    "degenerate_quad"
-   ],
-   "needs_review": true,
-   "reason": null,
-   "method": "mask-approx",
-   "evidence": {
-    "support": 0.6354,
-    "contrast": 77.4,
-    "stability": 0.957,
-    "area_ratio": 0.6319,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      0.417,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      95.8,
-      13.7,
-      91.2,
-      63.6
-     ],
-     "edge_lens": [
-      408.5,
-      598.0,
-      537.6,
-      485.8
-     ],
-     "support": 0.6354,
-     "contrast": 77.4
-    },
-    "runner_up": [
-     "mask-rect+fit"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0481,
-    "check": 0.0049,
-    "total": 0.053
-   }
-  },
-  {
-   "name": "own_img24",
-   "wh": [
-    577,
-    822
-   ],
-   "quad": [
-    [
-     34.6,
-     318.3
-    ],
-    [
-     369.2,
-     232.7
-    ],
-    [
-     516.4,
-     683.1
-    ],
-    [
-     162.4,
-     793.5
-    ]
-   ],
-   "confidence": 1.0,
-   "flags": [],
-   "needs_review": false,
-   "reason": null,
-   "method": "mask-approx",
-   "evidence": {
-    "support": 1.0,
-    "contrast": 133.6,
-    "stability": 0.978,
-    "area_ratio": 0.364,
-    "is_frame": false,
-    "n_candidates": 5,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      145.9,
-      129.0,
-      112.5,
-      138.2
-     ],
-     "edge_lens": [
-      318.9,
-      437.7,
-      342.5,
-      454.6
-     ],
-     "support": 1.0,
-     "contrast": 133.6
-    },
-    "runner_up": [
-     "mask-rect",
-     "contour",
-     "contour"
-    ]
-   },
-   "accepted": true,
-   "gt_precision": "refined",
-   "corner_err_mean_px": 13.5,
-   "timings": {
-    "model": 0.0488,
-    "check": 0.0045,
-    "total": 0.0533
-   }
-  },
-  {
-   "name": "own_img26",
-   "wh": [
-    1042,
-    1222
-   ],
-   "quad": [
-    [
-     195.2,
-     186.6
-    ],
-    [
-     678.8,
-     213.7
-    ],
-    [
-     764.8,
-     851.0
-    ],
-    [
-     202.2,
-     871.8
-    ]
-   ],
-   "confidence": 0.9577,
-   "flags": [],
-   "needs_review": false,
-   "reason": null,
-   "method": "contour+fit",
-   "evidence": {
-    "support": 1.0,
-    "contrast": 48.35,
-    "stability": 0.988,
-    "area_ratio": 0.2715,
-    "is_frame": false,
-    "n_candidates": 4,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      53.5,
-      43.2,
-      92.6,
-      13.0
-     ],
-     "edge_lens": [
-      301.2,
-      399.9,
-      350.1,
-      426.1
-     ],
-     "support": 1.0,
-     "contrast": 48.35
-    },
-    "runner_up": [
-     "mask-approx",
-     "mask-rect+fit",
-     "contour+fit"
-    ]
-   },
-   "accepted": true,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.1317,
-    "check": 0.0069,
-    "total": 0.1386
-   }
-  },
-  {
-   "name": "own_img4",
-   "wh": [
-    1042,
-    1112
-   ],
-   "quad": [
-    [
-     178.5,
-     168.3
-    ],
-    [
-     743.4,
-     161.0
-    ],
-    [
-     763.9,
-     964.4
-    ],
-    [
-     225.4,
-     989.3
-    ]
-   ],
-   "confidence": 1.0,
-   "flags": [],
-   "needs_review": false,
-   "reason": null,
-   "method": "contour",
-   "evidence": {
-    "support": 1.0,
-    "contrast": 95.65,
-    "stability": 0.962,
-    "area_ratio": 0.3871,
-    "is_frame": false,
-    "n_candidates": 14,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      117.2,
-      103.6,
-      87.7,
-      21.8
-     ],
-     "edge_lens": [
-      386.0,
-      549.2,
-      368.4,
-      561.9
-     ],
-     "support": 1.0,
-     "contrast": 95.65
-    },
-    "runner_up": [
-     "lines+fit",
-     "lines",
-     "contour+fit"
-    ]
-   },
-   "accepted": true,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0527,
-    "check": 0.0063,
-    "total": 0.059
-   }
-  },
-  {
-   "name": "pagedewarp_boston_a",
-   "wh": [
-    2448,
-    3264
-   ],
-   "quad": [
-    [
-     163.2,
-     223.3
-    ],
-    [
-     2113.0,
-     0.0
-    ],
-    [
-     2130.2,
-     3225.3
-    ],
-    [
-     182.3,
-     3225.7
-    ]
-   ],
-   "confidence": 0.6864,
-   "flags": [],
-   "needs_review": false,
-   "reason": null,
-   "method": "mask-approx+fit",
-   "evidence": {
-    "support": 0.4531,
-    "contrast": 56.32,
-    "stability": 0.992,
-    "area_ratio": 0.7597,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.833,
-      0.75,
-      0.208,
-      1.0
-     ],
-     "contrast_per_side": [
-      45.2,
-      67.4,
-      33.4,
-      101.8
-     ],
-     "edge_lens": [
-      457.0,
-      751.0,
-      453.5,
-      699.1
-     ],
-     "support": 0.4531,
-     "contrast": 56.32
-    },
-    "runner_up": [
-     "mask-rect"
-    ]
-   },
-   "accepted": true,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0774,
-    "check": 0.0199,
-    "total": 0.0973
-   }
-  },
-  {
-   "name": "pagedewarp_boston_b",
-   "wh": [
-    2448,
-    3264
-   ],
-   "quad": [
-    [
-     253.9,
-     48.7
-    ],
-    [
-     2276.2,
-     210.4
-    ],
-    [
-     2138.8,
-     3178.1
-    ],
-    [
-     214.7,
-     3259.7
-    ]
-   ],
-   "confidence": 0.4706,
-   "flags": [
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "边缘证据 0.47 低于阈值 0.6",
-   "method": "mask-approx+fit",
-   "evidence": {
-    "support": 0.2057,
-    "contrast": 42.52,
-    "stability": 0.792,
-    "area_ratio": 0.7633,
-    "is_frame": false,
-    "n_candidates": 5,
-    "per_side": {
-     "support_per_side": [
-      0.646,
-      0.0,
-      0.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      37.4,
-      57.1,
-      12.4,
-      47.7
-     ],
-     "edge_lens": [
-      472.4,
-      691.7,
-      448.4,
-      747.7
-     ],
-     "support": 0.2057,
-     "contrast": 42.52
-    },
-    "runner_up": [
-     "mask-rect+fit",
-     "lines+fit",
-     "lines+fit"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.093,
-    "check": 0.02,
-    "total": 0.113
-   }
-  },
-  {
-   "name": "pagedewarp_ling_a",
-   "wh": [
-    3456,
-    4608
-   ],
-   "quad": [
-    [
-     0.0,
-     151.6
-    ],
-    [
-     2219.1,
-     151.6
-    ],
-    [
-     2219.1,
-     4601.9
-    ],
-    [
-     -0.0,
-     4601.9
-    ]
-   ],
-   "confidence": 0.3828,
-   "flags": [
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "边缘证据 0.38 低于阈值 0.6",
-   "method": "mask-rect",
-   "evidence": {
-    "support": 0.1745,
-    "contrast": 28.72,
-    "stability": 0.992,
-    "area_ratio": 0.6201,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.958,
-      0.292,
-      0.146,
-      0.0
-     ],
-     "contrast_per_side": [
-      41.5,
-      39.4,
-      18.1,
-      1.9
-     ],
-     "edge_lens": [
-      366.0,
-      734.0,
-      366.0,
-      734.0
-     ],
-     "support": 0.1745,
-     "contrast": 28.72
-    },
-    "runner_up": [
-     "mask-approx"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "refined",
-   "corner_err_mean_px": 669.0,
-   "timings": {
-    "model": 0.0674,
-    "check": 0.0077,
-    "total": 0.0751
-   }
-  },
-  {
-   "name": "pagedewarp_ling_b",
-   "wh": [
-    3456,
-    4608
-   ],
-   "quad": [
-    [
-     856.3,
-     307.7
-    ],
-    [
-     2548.4,
-     513.3
-    ],
-    [
-     2464.1,
-     4188.1
-    ],
-    [
-     841.5,
-     4361.4
-    ]
-   ],
-   "confidence": 0.8081,
-   "flags": [
-    "crop_line_inside_page"
-   ],
-   "needs_review": true,
-   "reason": null,
-   "method": "contour+fit",
-   "evidence": {
-    "support": 1.0,
-    "contrast": 24.85,
-    "stability": 0.986,
-    "area_ratio": 0.4022,
-    "is_frame": false,
-    "n_candidates": 3,
-    "per_side": {
-     "support_per_side": [
-      1.0,
-      1.0,
-      1.0,
-      1.0
-     ],
-     "contrast_per_side": [
-      30.1,
-      20.8,
-      5.7,
-      28.9
-     ],
-     "edge_lens": [
-      281.1,
-      606.2,
-      269.1,
-      668.6
-     ],
-     "support": 1.0,
-     "contrast": 24.85
-    },
-    "runner_up": [
-     "mask-rect",
-     "mask-approx"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": "ambiguous",
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0974,
-    "check": 0.0077,
-    "total": 0.1051
-   }
-  },
-  {
-   "name": "wechat_synth_course_notes_9",
-   "wh": [
-    878,
-    1280
-   ],
-   "quad": [
-    [
-     0.0,
-     0.0
-    ],
-    [
-     876.3,
-     0.0
-    ],
-    [
-     876.3,
-     1279.1
-    ],
-    [
-     0.0,
-     1279.1
-    ]
-   ],
-   "confidence": 0.0586,
-   "flags": [
-    "quad_is_frame",
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "几何自检判疑：quad_is_frame",
-   "method": "mask-approx(frame)",
-   "evidence": {
-    "support": 0.2266,
-    "contrast": 1.23,
-    "stability": 0.191,
-    "area_ratio": 0.9968,
-    "is_frame": true,
-    "n_candidates": 1,
-    "per_side": {
-     "support_per_side": [
-      0.812,
-      0.292,
-      0.292,
-      0.083
-     ],
-     "contrast_per_side": [
-      3.2,
-      0.5,
-      2.0,
-      0.1
-     ],
-     "edge_lens": [
-      520.0,
-      759.0,
-      520.0,
-      759.0
-     ],
-     "support": 0.2266,
-     "contrast": 1.23
-    },
-    "runner_up": []
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0561,
-    "check": 0.0062,
-    "total": 0.0623
-   }
-  },
-  {
-   "name": "wechat_synth_pagedewarp_ling_a",
-   "wh": [
-    960,
-    1280
-   ],
-   "quad": [
-    [
-     0.0,
-     42.1
-    ],
-    [
-     616.4,
-     42.1
-    ],
-    [
-     616.4,
-     1278.3
-    ],
-    [
-     -0.0,
-     1278.3
-    ]
-   ],
-   "confidence": 0.3823,
-   "flags": [
-    "low_confidence"
-   ],
-   "needs_review": true,
-   "reason": "边缘证据 0.38 低于阈值 0.6",
-   "method": "mask-rect",
-   "evidence": {
-    "support": 0.1745,
-    "contrast": 28.64,
-    "stability": 0.992,
-    "area_ratio": 0.6201,
-    "is_frame": false,
-    "n_candidates": 2,
-    "per_side": {
-     "support_per_side": [
-      0.958,
-      0.292,
-      0.146,
-      0.0
-     ],
-     "contrast_per_side": [
-      41.6,
-      39.2,
-      18.1,
-      1.8
-     ],
-     "edge_lens": [
-      366.0,
-      734.0,
-      366.0,
-      734.0
-     ],
-     "support": 0.1745,
-     "contrast": 28.64
-    },
-    "runner_up": [
-     "mask-approx"
-    ]
-   },
-   "accepted": false,
-   "gt_precision": null,
-   "corner_err_mean_px": null,
-   "timings": {
-    "model": 0.0262,
-    "check": 0.0054,
-    "total": 0.0316
-   }
-  }
- ]
 }

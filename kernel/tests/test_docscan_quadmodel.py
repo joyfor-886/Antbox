@@ -97,6 +97,9 @@ def test_decode_heatmap_rejects_a_flat_heatmap():
 
 
 REAL = Path(__file__).resolve().parents[2] / "samples" / "real"
+# 2026-11-06：own_img14 属来源不可溯源的样张，已移出仓库到 gitignored 的
+# `_samples/untraceable/`。本机还能找到就照跑；完全不在才跳过（不因为移库就假装没这张）。
+LOCAL_UNTRACEABLE = Path(__file__).resolve().parents[2] / "_samples" / "untraceable"
 _needs_model = pytest.mark.skipif(
     not M.availability()["available"],
     reason="未安装四角模型权重（~/.anttoolbox/models/docquadnet256.onnx|.ort）")
@@ -108,7 +111,9 @@ def test_real_skewed_page_beats_the_frame_pinned_classical_quad():
     import cv2
     path = REAL / "own_img14.jpg"
     if not path.is_file():
-        pytest.skip(f"缺少样张 {path}")
+        path = LOCAL_UNTRACEABLE / "own_img14.jpg"
+    if not path.is_file():
+        pytest.skip("样张 own_img14 既不在仓库也不在本机 _samples/untraceable/（该张来源不可溯源，已移出版本库）")
     img = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
     res = M.detect(img)
     assert res["applied"] is True, res

@@ -225,7 +225,10 @@ def test_rendered_page_has_visible_content(tmp_path):   # pragma: no cover
                    capture_output=True)
     png = tmp_path / "v.pdf.png"
     if not png.is_file():
-        pytest.skip("本机没有 qlmanage")
+        # 之前这里写「本机没有 qlmanage」是错的：qlmanage 可能装了但渲染失败
+        # （例如沙箱里 Quartz 初始化被拒：`sandbox initialization failed`）。
+        # 如实说明是「渲染器不可用」，别把人往「缺工具」上带偏。
+        pytest.skip("系统 PDF 渲染器 qlmanage 不可用（未安装或沙箱内渲染被拒），无法验证真渲染")
     a = np.asarray(Image.open(png).convert("L"))
     assert (a < 128).sum() > 0, "渲染出来一片空白：内容流又写坏了"
     assert (a[:20, :] == 255).all(), "缩略图顶部边距区不该有内容"

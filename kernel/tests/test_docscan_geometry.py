@@ -430,79 +430,120 @@ def test_kernel_engine_imports_no_ui_framework():
         assert banned not in sys.modules or banned == "flask"     # flask 只可能来自别的测试
 
 
-# ================= 7. 25 张真实样张复现（闸门式，默认 skip）=================
+# ============ 7. 25 张真实样张复现（默认真跑；样张已在仓库根）============
+#
+# 2026-11-06 修：此前的 SAMPLES 拼成 `kernel/samples/real`（不存在），让两条几何硬验收
+# 以「样张不进版本库（§7 隐私）」为由**默认 skip** —— 但这个理由是错的：25 张样张确实
+# 已进库在仓库根 `samples/real`（`git ls-files samples/real` = 25）。现在路径指向真位置，
+# 两条闸门默认执行，不再靠 ANTTOOLBOX_GEO_BENCH 环境变量才跑。
 
 ARTIFACT = os.path.join(os.path.dirname(__file__), "artifacts", "classical_bench.json")
 SAMPLES = os.environ.get(
     "ANTTOOLBOX_SAMPLES",
-    os.path.join(os.path.dirname(os.path.dirname(__file__)), "samples", "real"),
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                 "samples", "real"),
 )
 
 
-def test_bench_artifact_is_self_consistent():
-    """产物里的数必须自洽：放行样本的角点误差、DocAligner 对照数都从同一份 GT 来。
+def _sample_file(name):
+    return next((x for x in os.listdir(SAMPLES) if x.startswith(name + ".")), None)
 
-    这条**不需要样张**，所以默认就跑 —— 它守的是「写进 docstring 的那几个数还成立吗」。
+
+def _present_rows(rows):
+    """只跑磁盘上真有的样张。2026-11-06：12 张来源不可溯源的样张已移出仓库
+    （挪到 gitignored 的 `_samples/untraceable/`），artifact 仍保留它们的记录，
+    但这些行只在把样张放回来的机器上才活跑，否则跳过 —— 不能因为文件不在就假装验过。"""
+    return [r for r in rows if _sample_file(r["name"])]
+
+
+def _live_row(name):
+    """按当前代码在真样张上跑一页，返回 (accepted, res)。"""
+    f = _sample_file(name)
+    assert f, f"{name} 的样张找不到（{SAMPLES}）"
+    img = cv2.imread(os.path.join(SAMPLES, f))
+    res = G.find_edges(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    acc = res["quad"] is not None and not res["flags"] and res["confidence"] >= 0.6
+    return acc, res
+
+
+@pytest.mark.skipif(not os.path.isdir(SAMPLES), reason=f"样张目录不在位：{SAMPLES}")
+def test_bench_artifact_matches_live_code():
+    """产物必须与**现役代码**一致：把磁盘上真有的样张逐个活跑，判决要对上 artifact。
+
+    不再是「读同一份 JSON 断言它自己」的同义反复 —— 每条都调 G.find_edges 真跑。
     """
     import json
     d = json.load(open(ARTIFACT, encoding="utf-8"))
-    assert d["meta"]["n_samples"] == 25
+    assert d["meta"]["n_samples"] == 25                     # 原始 25 张的标定口径不变
     assert d["meta"]["corner_err_metric"] == "mean of 4 canonical-corner euclid dist vs GT px"
-    accepted = [r for r in d["rows"] if r["accepted"]]
-    assert len(accepted) == d["meta"]["auto_accepted"]
-    with_gt = [r for r in accepted if r["corner_err_mean_px"] is not None]
-    assert all(r["corner_err_mean_px"] <= 100.0 for r in with_gt), \
-        "自动放行里不许有角点误差 >100px 的（静默出错）"
-    assert d["meta"]["docaligner"]["auto_accepted_same_gate"] == 3
-    assert d["meta"]["docaligner"]["corner_err_median_returned_px"] == pytest.approx(127.6, abs=0.2)
+    rows = d["rows"]
+    assert len(rows) == 25
+    present = _present_rows(rows)
+    assert present, "磁盘上一张可活跑的样张都没有，这条闸门等于没跑"
+    for row in present:
+        acc, res = _live_row(row["name"])
+        assert acc == row["accepted"], \
+            f"{row['name']} 放行判决与 artifact 不一致（现代码 flags={res['flags']}）；请重生成 artifact"
+        assert bool(res["needs_review"]) == bool(row["needs_review"]), f"{row['name']} needs_review 漂移"
 
 
-@pytest.mark.skipif(not os.path.isdir(SAMPLES), reason=f"样张不在位：{SAMPLES}")
+@pytest.mark.skipif(not os.path.isdir(SAMPLES), reason=f"样张目录不在位：{SAMPLES}")
 def test_classical_bench_gate():
-    """真跑 25 张：验收的是**没有静默放行**，不是放行率（§C-4：失败的产品答案是手动四角）。
-
-    样张不进版本库（§7 隐私），所以这条只在挂了样张的机器上跑；数值快照存在
-    `artifacts/classical_bench.json`，由 `tools/` 之外的一次性脚本生成。
-    """
+    """活跑磁盘上的样张：验收的是**没有静默放行**，不是放行率（§C-4：失败的产品答案是手动四角）。"""
     import json
     d = json.load(open(ARTIFACT, encoding="utf-8"))
     gt = {r["name"]: r for r in d["gt"]["records"]}
-    errs, accepted = [], []
-    for row in d["rows"]:
-        f = next((x for x in os.listdir(SAMPLES) if x.startswith(row["name"] + ".")), None)
-        assert f, row["name"]
-        img = cv2.imread(os.path.join(SAMPLES, f))
-        res = G.find_edges(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-        acc = res["quad"] is not None and not res["flags"] and res["confidence"] >= 0.6
-        assert acc == row["accepted"], f"{row['name']} 放行判决变了：{res['flags']}"
+    silent_errs, accepted = [], []
+    for row in _present_rows(d["rows"]):
+        name = row["name"]
+        acc, res = _live_row(name)
+        assert acc == row["accepted"], f"{name} 放行判决变了：{res['flags']}"
         if not acc:
             continue
-        accepted.append(row["name"])
-        g = gt.get(row["name"])
-        if g and g.get("gt") in ("refined", "coarse"):
-            errs.append(float(np.mean([np.hypot(*(np.array(g["corners"][c]) -
-                                                 np.array(res["quad"][i])))
-                                       for i, c in enumerate(("tl", "tr", "br", "bl"))])))
-    assert len(accepted) >= 5, f"无模型档放行数退化了：{accepted}"
-    assert not [e for e in errs if e > 100.0], f"自动放行里出现静默出错：{errs}"
+        accepted.append(name)
+        g = gt.get(name)
+        if g and g.get("gt") in ("refined", "coarse") and res["quad"] is not None:
+            err = float(np.mean([np.hypot(*(np.array(g["corners"][c]) - np.array(res["quad"][i])))
+                                 for i, c in enumerate(("tl", "tr", "br", "bl"))]))
+            if err > 100.0:
+                silent_errs.append((name, round(err, 1)))
+    # 放行数下限跟着「磁盘上真有的可溯源样张」走：它不能凭空冒出来，也不许整片退化成 0。
+    # 2026-11-06 移出 12 张不可溯源样张后，剩下的 13 张可溯源样张里经典档稳定放行 2 张
+    # （dewarpnet_1_1 / pagedewarp_boston_a）；把样张放回 `_samples/untraceable/` 后应更高。
+    assert len(accepted) >= 2, f"无模型档放行数退化了：{accepted}"
+    assert not silent_errs, f"自动放行里出现静默出错（角点误差 >100px）：{silent_errs}"
 
 
-@pytest.mark.skipif(not os.environ.get("ANTTOOLBOX_GEO_BENCH"),
-                    reason="真样张复跑：ANTTOOLBOX_GEO_BENCH=1 时校验产物与两条硬验收")
+@pytest.mark.skipif(not os.path.isdir(SAMPLES), reason=f"样张目录不在位：{SAMPLES}")
 def test_geometry_artifact_gate():
-    """产物由 `tools` 之外的一次性脚本生成（要 25 张样张，样张不进版本库 §7 隐私）。
+    """DocAligner 那 4 例静默出错在无模型档里**不许变成静默放行**（活跑，不读静态 JSON 兜底）。
 
-    断言的是**验收本身**：DocAligner 那 4 例静默出错在无模型档里不许变成静默放行。
+    与 `test_classical_bench_gate` 的区别：这里只盯这 4 个生死样本，断言更硬
+    （「放行就必须角点误差小」，不接受 `err is None → 0` 这种恒真通过）。
     """
     import json
-    rows = json.load(open(ARTIFACT, encoding="utf-8"))["rows"]
-    assert len(rows) == 25
-    by = {r["name"]: r for r in rows}
+    gt = {r["name"]: r for r in
+          json.load(open(ARTIFACT, encoding="utf-8"))["gt"]["records"]}
+    # 4 个生死样本里，dewarpnet_13_2/14_2/1_1 可溯源、留在仓库；own_img1 已随 12 张
+    # 不可溯源样张移出 —— 只对磁盘上真有的那几个做硬断言，不因为缺文件就放水。
     silent = ("dewarpnet_13_2", "dewarpnet_14_2", "dewarpnet_1_1", "own_img1")
+    checked = 0
     for n in silent:
-        r = by[n]
-        assert not r["accepted"] or (r["corner_err_mean_px"] or 0) <= 60.0, \
-            f"{n}：既不能静默放行，也不能放行时角点误差还很大"
-    assert by["own_img24"]["needs_review"] is False, "干净检出不许被误推人工确认"
-    assert all("flags" in r and "confidence" in r and "timings" in r for r in rows)
-    assert any(r["timings"]["model"] > 0.0 for r in rows)
+        if not _sample_file(n):
+            continue
+        checked += 1
+        acc, res = _live_row(n)
+        if not acc:
+            assert bool(res["needs_review"]) is True, f"{n} 既没放行也没判疑，等于静默丢页"
+            continue
+        g = gt.get(n)
+        assert g and g.get("gt") in ("refined", "coarse"), \
+            f"{n} 自动放行了，但 artifact 里没有可用 GT，无法证明它没切错"
+        err = float(np.mean([np.hypot(*(np.array(g["corners"][c]) - np.array(res["quad"][i])))
+                             for i, c in enumerate(("tl", "tr", "br", "bl"))]))
+        assert err <= 60.0, f"{n} 被自动放行但角点误差 {err:.0f}px（>60），属静默出错"
+    assert checked >= 3, "4 个生死样本里至少要有 3 个在磁盘上可活跑"
+    # 干净检出不许被误推人工确认（own_img24 仍在库时校验；它若被移出则跳过）
+    if _sample_file("own_img24"):
+        acc, res = _live_row("own_img24")
+        assert acc and not res["needs_review"], "own_img24 干净检出被误推人工确认"
