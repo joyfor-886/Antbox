@@ -67,10 +67,12 @@ desktop/build/icon-1024.png
 # 本地实验、第三方素材与 IDE 记录，不进产品仓库
 .trae/
 .vendor/
-hivision-eval/hiv/.venv-hiv/
 web/prototype-v17/shots/
 .aiyin-shots/
 .scan-ux-shots/
 .screenshots/
 doubao_pics/
 相片插统计表.xlsx
+
+# 第三方一次性评估资料（HivisionIDPhotos 拷贝，全仓零引用），移出版本库、仅留本地
+hivision-eval/
