@@ -40,13 +40,18 @@ MANIFEST = {
         {"name": "birefnet-general-lite.onnx", "required": False,
          "why": "可选：单张精修档 224MB，缺失不影响默认流程（走 rembg，认 U2NET_HOME）"},
     ],
-    # M-1 docscan 只有几何段骨架在写、权重一张都不发：DocAligner/UVDoc 那四件
-    # （fastvit_sa24_h_e_bifpn_256_fp32.onnx / lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx /
-    # lcnet100_h_e_bifpn_256_fp32.onnx / uvdoc_best_model.pkl）现在是
-    # kernel/engine/docscan/geometry.py 里的本地表，还没登记进 paths.EXPECTED_WEIGHTS["docscan"]。
-    # 登记之后再把它们加进这里 —— 清单和 status 端点必须说同一句话，
-    # 否则买家会收到一个「装了但没人认领」的文件（lcnet100 那件本来就是探针对照组，不该出货）。
-    "docscan": [],
+    # docscan 的权重都在 paths.EXPECTED_WEIGHTS["docscan"] 有登记（geometry/quadmodel 自己
+    # 调 register_expected_weights），清单与 status 端点说同一句话。
+    # DocAligner 四件（fastvit / lcnet050 / lcnet100）2026-10-17 出局，不进包；
+    # UVDoc 运行态用 ONNX（onnxruntime 随包），原始 pkl 不发放、不给 torch 加体积。
+    "docscan": [
+        {"name": "docquadnet256.ort", "required": False,
+         "why": "可选：四角初值模型 DocQuadNet-256（Apache-2.0，13MB），"
+                "缺失回退经典找边，不影响出图"},
+        {"name": "uvdoc_best_model.onnx", "required": False,
+         "why": "可选：UVDoc 弯曲拉直（MIT，32MB，由官方 pkl 等价导出），"
+                "缺失则用文本行拉直"},
+    ],
 }
 
 # 明确不许出货的文件，比清单优先级高：出现在任何位置都直接删，
@@ -63,7 +68,7 @@ BANNED = {
 
 # 判定「这是个权重文件」的扩展名集合，与 shared/inference.py `_resolve_weight`
 # 会尝试的后缀 (.onnx/.tflite/.ngc/.bin) 一致，再加上训练/转换产物常见后缀。
-WEIGHT_SUFFIXES = {".onnx", ".tflite", ".ngc", ".bin", ".pt", ".pth", ".ckpt",
+WEIGHT_SUFFIXES = {".onnx", ".ort", ".tflite", ".ngc", ".bin", ".pt", ".pth", ".ckpt",
                    ".pkl", ".pickle", ".h5", ".pb", ".tflite.bin"}
 
 MODULES = list(MANIFEST)
@@ -134,6 +139,39 @@ def copy_weights(dist, src_dirs, dry, report):
             if not dry:
                 shutil.copy2(src, dst)
     return models
+
+
+def copy_model_meta(dist, src_dirs, dry, report):
+    """补齐运行时要读的模型元数据（不是权重，sweep_stale 不会碰）。
+
+    `kernel/shared/model_registry.py:catalog_path()` 直接读 `models/catalog.json`；
+    缺了它，「模型库」整页会退化成「模型目录不存在」，用户以为包坏了。
+    `*.provenance.json` 决定 status 里每个权重的来源/许可能不能答出来。
+    现行流程靠人工把这两类文件拷进 dist，重打一次就漏一次，所以在拼包步骤里钉死。
+    """
+    models = dist / "models"
+    models.mkdir(parents=True, exist_ok=True)
+    for name in ("catalog.json", "LICENSE-AUDIT.md"):
+        src = next((d / name for d in src_dirs if (d / name).is_file()), None)
+        if src is None:
+            continue
+        dst = models / name
+        if not dry and not (dst.is_file() and dst.stat().st_size == src.stat().st_size):
+            shutil.copy2(src, dst)
+        report["meta"].append((name, src.stat().st_size))
+    for module, rows in MANIFEST.items():
+        wanted = {f"{w['name']}.provenance.json".lower() for w in rows}
+        dst_dir = models / module
+        for d in src_dirs:
+            mdir = d / module
+            if not mdir.is_dir():
+                continue
+            for f in mdir.iterdir():
+                if f.is_file() and f.name.lower() in wanted:
+                    dst = dst_dir / f.name
+                    if not dry and not (dst.is_file() and dst.stat().st_size == f.stat().st_size):
+                        shutil.copy2(f, dst)
+                    report["meta"].append((f"{module}/{f.name}", f.stat().st_size))
 
 
 def sweep_stale(models, dry, report):
@@ -229,8 +267,9 @@ def main(argv=None):
     src_dirs = source_dirs(args.weights_dir, use_defaults=not args.no_default_dirs)
     print("权重出处候选链：\n" + ("\n".join(f"  {d}" for d in src_dirs) or "  （空）"))
 
-    report = {"copied": [], "kept": [], "missing": [], "stale": [], "banned": []}
+    report = {"copied": [], "kept": [], "missing": [], "stale": [], "banned": [], "meta": []}
     models = copy_weights(dist, src_dirs, args.dry_run, report)
+    copy_model_meta(dist, src_dirs, args.dry_run, report)
     sweep_stale(models, args.dry_run, report)
     write_module_notes(models, args.dry_run)
 

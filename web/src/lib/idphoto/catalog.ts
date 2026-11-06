@@ -50,6 +50,7 @@ const COLLOQUIAL: Record<string, string[]> = {
   "standard-2in": ["2寸"],
   "standard-2in-small": ["小2寸"],
   "standard-2in-large": ["大2寸"],
+  "standard-5in": ["5寸"],
 }
 
 const ALIAS_INDEX = new Map<string, string[]>(Object.entries(COLLOQUIAL))

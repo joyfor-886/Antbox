@@ -13,7 +13,7 @@ export const BEAUTY_PRESETS: { id: BeautyPreset; label: string; strength: number
   { id: "original", label: "原图", strength: 0 },
   { id: "natural", label: "自然", strength: 0.35 },
   { id: "standard", label: "标准", strength: 0.6 },
-  { id: "strong", label: "强", strength: 0.85 },
+  { id: "strong", label: "强", strength: 0.7 },
 ]
 
 export function hasStyle(beauty: BeautyOptions): boolean {
@@ -58,38 +58,74 @@ function skinMask(source: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
   return canvas
 }
 
-function smoothSkin(ctx: CanvasRenderingContext2D, img: CanvasImageSource, w: number, h: number, strength: number) {
+function smoothSkin(ctx: CanvasRenderingContext2D, strength: number) {
+  const w = ctx.canvas.width
+  const h = ctx.canvas.height
   const mask = skinMask(ctx.canvas, ctx)
   if (!mask) return
-  const blurred = document.createElement("canvas")
-  blurred.width = w
-  blurred.height = h
-  const bctx = blurred.getContext("2d")
-  if (!bctx) return
-  bctx.filter = `blur(${1.2 + strength * 3.2}px)`
-  bctx.drawImage(img, 0, 0, w, h)
+
+  // 半径按成品高度归一，保证预览与导出的观感一致。
+  const scale = Math.max(0.75, h / 413)
+
+  const low = document.createElement("canvas")
+  low.width = w
+  low.height = h
+  const lctx = low.getContext("2d")
+  if (!lctx) return
+  lctx.filter = `blur(${(1.2 + strength * 3.2) * scale}px)`
+  lctx.drawImage(ctx.canvas, 0, 0, w, h)
+
+  // 频率分离：大半径压掉斑块，小半径细节按 textureKeep 加回。
+  const fine = document.createElement("canvas")
+  fine.width = w
+  fine.height = h
+  const fctx = fine.getContext("2d")
+  if (!fctx) return
+  fctx.filter = `blur(${Math.max(0.45, 0.9 * scale)}px)`
+  fctx.drawImage(ctx.canvas, 0, 0, w, h)
 
   const soft = document.createElement("canvas")
   soft.width = w
   soft.height = h
   const sctx = soft.getContext("2d")
   if (!sctx) return
-  sctx.filter = "blur(3px)"
+  sctx.filter = `blur(${3 * scale}px)`
   sctx.drawImage(mask, 0, 0)
 
-  bctx.globalCompositeOperation = "destination-in"
-  bctx.drawImage(soft, 0, 0)
-  ctx.save()
-  ctx.globalAlpha = Math.min(0.62, strength * 0.7)
-  ctx.drawImage(blurred, 0, 0)
-  ctx.restore()
+  const src = ctx.getImageData(0, 0, w, h)
+  const lowData = lctx.getImageData(0, 0, w, h)
+  const fineData = fctx.getImageData(0, 0, w, h)
+  const maskData = sctx.getImageData(0, 0, w, h)
+  const alpha = Math.min(0.58, strength * 0.68)
+  const textureKeep = 0.6
+  const edgeProtect = 0.65
+  const edgeCut = 18
+
+  for (let i = 0; i < src.data.length; i += 4) {
+    const m = maskData.data[i + 3] / 255
+    if (m <= 0) continue
+    const dr = src.data[i] - fineData.data[i]
+    const dg = src.data[i + 1] - fineData.data[i + 1]
+    const db = src.data[i + 2] - fineData.data[i + 2]
+    // 边缘越强，磨皮权重越低：眼睛、眉毛、嘴唇和发丝不被抹平。
+    const edge = Math.min(1, Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) / edgeCut)
+    const a = alpha * m * (1 - edgeProtect * edge)
+    if (a <= 0) continue
+    const sr = Math.min(255, Math.max(0, lowData.data[i] + dr * textureKeep))
+    const sg = Math.min(255, Math.max(0, lowData.data[i + 1] + dg * textureKeep))
+    const sb = Math.min(255, Math.max(0, lowData.data[i + 2] + db * textureKeep))
+    src.data[i] = Math.round(src.data[i] * (1 - a) + sr * a)
+    src.data[i + 1] = Math.round(src.data[i + 1] * (1 - a) + sg * a)
+    src.data[i + 2] = Math.round(src.data[i + 2] * (1 - a) + sb * a)
+  }
+  ctx.putImageData(src, 0, 0)
 }
 
 /** 对已经合成好的画布做同款肤色平滑；预览和导出共用，避免两套效果。 */
 export function smoothCanvasSkin(canvas: HTMLCanvasElement, strength: number): void {
   const ctx = canvas.getContext("2d")
   if (!ctx || strength <= 0) return
-  smoothSkin(ctx, canvas, canvas.width, canvas.height, strength)
+  smoothSkin(ctx, strength)
 }
 
 export async function renderStyled(baseUrl: string, beauty: BeautyOptions): Promise<string> {
@@ -103,7 +139,7 @@ export async function renderStyled(baseUrl: string, beauty: BeautyOptions): Prom
   const ctx = canvas.getContext("2d")
   if (!ctx) return baseUrl
   ctx.drawImage(img, 0, 0, w, h)
-  if (beauty.strength > 0) smoothSkin(ctx, img, w, h, beauty.strength)
+  if (beauty.strength > 0) smoothSkin(ctx, beauty.strength)
   // 打印版走最高档；要压到报名上限的是另一份下载，不在这里损失画质。
   return canvas.toDataURL("image/jpeg", 0.98)
 }

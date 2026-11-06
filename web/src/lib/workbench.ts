@@ -10,7 +10,7 @@
  *     绝不把大图内联进任何内核请求（合同「传引用不传内联」）。
  * 队列状态沿用合同 §8：待处理 / 处理中 / 已完成 / 需人工确认 / 失败。
  */
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import { kernelClient, type KernelFailure } from "@/lib/kernel-client"
 
 export type QueueStatus = "pending" | "processing" | "done" | "needs_review" | "failed"
@@ -25,6 +25,8 @@ export type QueueItem = {
   handleId?: string
   status: QueueStatus
   error?: KernelFailure
+  /** 由重绘等派生的照片：母版已在内存结果里，不需要重新抠像。 */
+  derived?: boolean
 };
 
 export type WorkfaceModule = "idphoto" | "docscan"
@@ -63,7 +65,7 @@ export function useWorkface(module: WorkfaceModule) {
   const addFiles = useCallback(
     (incoming: FileList | File[]) => {
       const files = Array.from(incoming).filter((f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(f.name))
-      if (files.length === 0) return
+      if (files.length === 0) return []
       const created: QueueItem[] = files.map((file) => {
         const uid = nextUid()
         filesRef.current.set(uid, file)
@@ -79,9 +81,30 @@ export function useWorkface(module: WorkfaceModule) {
       setSelectedUid((cur) => cur ?? created[0]?.uid ?? null)
       // 立即走两步式第一步（拿 handle）；内核缺席时这里自然落「失败」态。
       for (const item of created) void uploadOne(item.uid, filesRef.current.get(item.uid)!)
+      return created
     },
     [uploadOne],
   )
+
+  const addDerived = useCallback((input: {
+    filename: string
+    bytes: number
+    previewUrl?: string
+    handleId: string
+  }): QueueItem => {
+    const item: QueueItem = {
+      uid: nextUid(),
+      filename: input.filename,
+      bytes: input.bytes,
+      previewUrl: input.previewUrl,
+      handleId: input.handleId,
+      status: "pending",
+      derived: true,
+    }
+    setItems((prev) => [...prev, item])
+    setSelectedUid(item.uid)
+    return item
+  }, [])
 
   const retry = useCallback(
     (uid: string) => {
@@ -113,15 +136,27 @@ export function useWorkface(module: WorkfaceModule) {
     })
   }, [])
 
-  // 组件卸载释放所有 objectURL。
-  useEffect(() => {
-    return () => {
-      items.forEach((it) => it.previewUrl && URL.revokeObjectURL(it.previewUrl))
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  /**
+   * 批次恢复（recent-batches）：整队替换队列与文件表，保留原 uid。
+   * 没句柄的项（File 还在内存 / 句柄过期）由 uploadOne 重新上传，管线照常接管。
+   * objectURL 生命周期：这里的 previewUrl 由调用方给好；旧队列的 revoke 也由调用方负责。
+   */
+  const restoreQueue = useCallback(
+    (next: QueueItem[], files: Map<string, File>) => {
+      filesRef.current = files
+      setItems(next)
+      setSelectedUid(next[0]?.uid ?? null)
+      for (const item of next) {
+        if (!item.handleId) {
+          const file = files.get(item.uid)
+          if (file) void uploadOne(item.uid, file)
+        }
+      }
+    },
+    [uploadOne],
+  )
 
   const selected = items.find((it) => it.uid === selectedUid) ?? null
 
-  return { items, selected, selectedUid, setSelectedUid, addFiles, retry, remove, move, lastUploadError }
+  return { items, selected, selectedUid, setSelectedUid, addFiles, addDerived, retry, remove, move, restoreQueue, filesRef, lastUploadError }
 }

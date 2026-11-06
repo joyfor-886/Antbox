@@ -23,7 +23,7 @@ import json
 import threading
 from pathlib import Path
 
-WEIGHT_SUFFIXES = (".onnx", ".tflite", ".pkl", ".pt", ".bin")
+WEIGHT_SUFFIXES = (".onnx", ".ort", ".tflite", ".pkl", ".pt", ".bin")
 SIDECAR_SUFFIX = ".provenance.json"
 REQUIRED_FIELDS = ("name", "source", "sourceRevision", "sourceModelSha256", "conversion",
                    "onnxSha256", "license", "licenseFile")

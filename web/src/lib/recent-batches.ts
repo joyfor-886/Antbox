@@ -1,0 +1,218 @@
+/*
+ * recent-batches.ts —— 侧栏「最近批次」：会话快照的落库、记录与恢复。
+ *
+ * 约定（用户已拍板）：
+ *   - 会话内状态保持靠 App 级 workspace（use-idphoto-workspace / use-docscan-workspace）；
+ *     这里只做「显式可找回」的批次记录（清空找回、换规格找回、跨模块长会话降级）。
+ *   - 快照只存元数据 + 句柄 + 设置（JSON 可序列化），不存像素/objectURL。
+ *   - 句柄 900s TTL 过期后恢复降级：行保留元数据，提示重新导入。
+ *   - 刷新后不自动恢复（需求边界），但记录本身在 localStorage 里留存。
+ */
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
+import { useLocation, useNavigate } from "react-router-dom"
+
+import { useDocscanWorkspaceContext } from "@/lib/docscan/workspace-context"
+import { useIdphotoWorkspaceContext } from "@/lib/idphoto/idphoto-workspace-context"
+import type { DocscanBatchSnapshot, IdphotoBatchSnapshot } from "@/lib/batch-snapshot"
+
+export type { DocscanBatchSnapshot, IdphotoBatchSnapshot }
+
+export type RecentBatch = {
+  id: string
+  module: "idphoto" | "docscan"
+  title: string
+  itemCount: number
+  startedAt: number
+  recordedAt: number
+  signature: string
+  payload: IdphotoBatchSnapshot | DocscanBatchSnapshot
+}
+
+const KEY = "ant:toolbox:recent-batches:v1"
+const LIMIT = 10
+
+// ── 存储（坏 JSON / 字段对不上整条丢弃，沿用 storage.ts 风格）────────────────
+function sanitizeRecord(value: unknown): RecentBatch | null {
+  if (typeof value !== "object" || value === null) return null
+  const v = value as Record<string, unknown>
+  if (typeof v.id !== "string" || typeof v.module !== "string") return null
+  if (v.module !== "idphoto" && v.module !== "docscan") return null
+  if (typeof v.title !== "string" || typeof v.signature !== "string") return null
+  const itemCount = typeof v.itemCount === "number" ? v.itemCount : 0
+  const startedAt = typeof v.startedAt === "number" ? v.startedAt : 0
+  const recordedAt = typeof v.recordedAt === "number" ? v.recordedAt : 0
+  const payload = typeof v.payload === "object" && v.payload !== null ? v.payload : null
+  if (!payload) return null
+  return {
+    id: v.id, module: v.module, title: v.title, itemCount,
+    startedAt, recordedAt, signature: v.signature,
+    payload: payload as RecentBatch["payload"],
+  }
+}
+
+function load(): RecentBatch[] {
+  try {
+    const raw = window.localStorage.getItem(KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const out: RecentBatch[] = []
+    for (const item of parsed) {
+      const rec = sanitizeRecord(item)
+      if (rec) out.push(rec)
+    }
+    const limited = out.slice(0, LIMIT)
+    // 历史/外部写入可能超限：读取时自愈回写，保证存储上限也是 10 条。
+    if (out.length > LIMIT) save(limited)
+    return limited
+  } catch {
+    return []
+  }
+}
+
+function save(list: RecentBatch[]): void {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(list))
+  } catch {
+    // 存储不可用：本轮会话内记录仍有效。
+  }
+}
+
+// ── 极简外部 store（BatchRecorder 写，侧栏订阅）─────────────────────────────
+let records: RecentBatch[] = load()
+const listeners = new Set<() => void>()
+
+function emit(): void {
+  save(records)
+  listeners.forEach((l) => l())
+}
+
+export function subscribeRecentBatches(cb: () => void): () => void {
+  listeners.add(cb)
+  return () => { listeners.delete(cb) }
+}
+
+export function getRecentBatches(): RecentBatch[] {
+  return records
+}
+
+/** 两类快照的首项 uid（结构不同，这里做一次类型收窄）。 */
+function firstUidOf(payload: IdphotoBatchSnapshot | DocscanBatchSnapshot): string | null {
+  if ("items" in payload) return payload.items[0]?.uid ?? null
+  return payload.pages[0]?.uid ?? null
+}
+
+function itemCountOf(payload: IdphotoBatchSnapshot | DocscanBatchSnapshot): number {
+  return "items" in payload ? payload.items.length : payload.pages.length
+}
+
+/** 同模块且首项 uid 相同视为同一批：保留原 id/startedAt，顶置替换。 */
+function upsertRecord(batch: RecentBatch): void {
+  const firstUid = firstUidOf(batch.payload)
+  const same = firstUid != null
+    ? records.find((r) => r.module === batch.module && firstUidOf(r.payload) === firstUid)
+    : undefined
+  if (same) {
+    records = records.map((r) => (r === same
+      ? { ...batch, id: same.id, startedAt: same.startedAt }
+      : r))
+  } else {
+    records.unshift(batch)
+  }
+  records = records.slice(0, LIMIT)
+  emit()
+}
+
+function newId(): string {
+  return `b${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+/**
+ * 显式记录一次批次（清空/换批前调用，先记后清才能找回旧批）。
+ * 路由切走的自动记录由 BatchRecorder 负责，同样走这里。
+ */
+export function recordBatchNow(
+  module: RecentBatch["module"],
+  payload: IdphotoBatchSnapshot | DocscanBatchSnapshot,
+): void {
+  const itemCount = itemCountOf(payload)
+  if (itemCount === 0) return
+  const now = Date.now()
+  const title = "items" in payload
+    ? `证件照 · ${payload.specLabel} · ${itemCount} 张`
+    : `试卷扫描 · ${itemCount} 页`
+  upsertRecord({
+    id: newId(),
+    module,
+    title,
+    itemCount,
+    startedAt: now,
+    recordedAt: now,
+    signature: payload.signature,
+    payload,
+  })
+}
+
+/** 路由切走时把有内容的工作会话落成最近批次。挂在 WorkspaceProviders 内。 */
+export function BatchRecorder() {
+  const idphoto = useIdphotoWorkspaceContext()
+  const docscan = useDocscanWorkspaceContext()
+  const location = useLocation()
+  const prevPathRef = useRef(location.pathname)
+  const lastSigRef = useRef<{ idphoto?: string; docscan?: string }>({})
+
+  useEffect(() => {
+    const prev = prevPathRef.current
+    prevPathRef.current = location.pathname
+    if (location.pathname === prev) return
+
+    if (prev === "/toolbox/idphoto") {
+      if (idphoto.wb.items.length === 0) return
+      const snap = idphoto.buildSnapshot()
+      if (lastSigRef.current.idphoto === snap.signature) return
+      lastSigRef.current.idphoto = snap.signature
+      recordBatchNow("idphoto", snap)
+    } else if (prev === "/toolbox/docscan" || prev === "/toolbox/print") {
+      if (docscan.pages.length === 0) return
+      const snap = docscan.buildSnapshot()
+      if (lastSigRef.current.docscan === snap.signature) return
+      lastSigRef.current.docscan = snap.signature
+      recordBatchNow("docscan", snap)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname])
+
+  return null
+}
+
+function relativeTime(ts: number): string {
+  const diff = Date.now() - ts
+  if (diff < 60_000) return "刚刚"
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
+  return new Date(ts).toLocaleString("zh-Hans-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+}
+
+/** 侧栏「最近批次」数据 + 恢复动作。 */
+export function useRecentBatches() {
+  const recordsNow = useSyncExternalStore(subscribeRecentBatches, getRecentBatches)
+  const navigate = useNavigate()
+  const idphoto = useIdphotoWorkspaceContext()
+  const docscan = useDocscanWorkspaceContext()
+
+  const restore = useCallback((record: RecentBatch) => {
+    if (record.module === "idphoto") {
+      navigate("/toolbox/idphoto")
+      void idphoto.restoreBatch(record.payload as IdphotoBatchSnapshot)
+    } else {
+      navigate("/toolbox/docscan")
+      void docscan.restoreBatch(record.payload as DocscanBatchSnapshot)
+    }
+  }, [navigate, idphoto, docscan])
+
+  return {
+    records: recordsNow.slice(0, 6),
+    relativeTime,
+    restore,
+  }
+}

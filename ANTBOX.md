@@ -210,9 +210,10 @@ M-1 出口条件里不含拉直。
 和常驻提示，但**不弹二次确认、不禁用、不阻断**。用户按当前结果执行。
 理由：用户自治——入口和结果由店员决定，产品不替用户做“不能印”的判断。代价是未确认结果可能
 被印出来；提示必须让用户看得见，不能静默。
-**同步状态（2026-10-18）**：`kernel/capabilities/print.py` 与 `kernel/shared/printing.py` 已不再阻断，
-只带回 warnings；测试已从“阻断”改为“允许 + 警告”；V17 动作卡已取消禁用，打印/导出页原型
-`web/prototype-v17/print.html` 已出。React 实装与 Windows 真送印仍待后续。
+**同步状态（2026-11-04）**：内核已移除 `kernel/capabilities/print.py` 与 `toolbox.print.submit`
+（不再保留永远返回未实现的死能力）；送印由桌面壳接管：渲染层生成与 PDF 导出同版面的打印文档，
+Electron 主进程用 `webContents.print` 走系统对话框或直接送印。macOS 已实测取到真实打印机列表并提
+交打印任务；Windows 真机送印仍需在带打印机的环境复核。C-1 仍作为界面提示（跳过页需用户确认）。
 
 **C-2 擦除首版只有半自动档，自动档推二期**
 店主 2026-10-17 裁定：认可「笔刷圈选 + SAM2 吸附 + LaMa 修补」的半自动形态上线，
@@ -436,7 +437,7 @@ DocAligner 那次翻车之后，必须先把**尺子**定下来，否则每个�
 anttoolbox/                         内核仓库（本文件所在）
 ├─ kernel/
 │   ├─ api/          HTTP + 宿主签名校验 + 能力路由（空壳，待 §4 冻结）
-│   ├─ capabilities/ toolbox.idphoto.* / toolbox.docscan.* / toolbox.print.*（空壳）
+│   ├─ capabilities/ toolbox.idphoto.* / toolbox.docscan.* / toolbox.kernel.*（打印由桌面壳接管）
 │   ├─ engine/
 │   │   ├─ idphoto/  迁自 idphoto 的算法层：matting / face / blur_check / swap_bg
 │   │   └─ docscan/  geometry / color / erase / layout（M-1 只建空壳）

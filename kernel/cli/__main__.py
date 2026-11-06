@@ -27,7 +27,6 @@ CAPABILITIES = {
     "toolbox.idphoto.swap_bg": "证件照换底",
     "toolbox.idphoto.blur_check": "模糊预检",
     "toolbox.docscan.scan": "试卷找边→校正→增强→导出",
-    "toolbox.print.submit": "送印（系统打印能力）",
 }
 
 

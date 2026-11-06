@@ -12,7 +12,7 @@
 
   --ink: #153230;
   --ink-2: #2f4a47;
-  --muted: #5f7773;
+  --muted: #566f6a;
   --faint: #8ba19d;
 
   --teal: #0f7a75;
@@ -487,6 +487,36 @@
   background: transparent;
   border: 1px solid var(--faint);
   box-shadow: none;
+}
+.v17-scope .recent-name {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.v17-scope .recent-name b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v17-scope .recent-name em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v17-scope .recent-time {
+  font-size: 10px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  flex: none;
 }
 .v17-scope .recent-text { flex: 1; min-width: 0; }
 .v17-scope .recent-text b {
@@ -1941,11 +1971,11 @@
 
 /* 紧凑模式：1180px 以下由 JS 切换 */
 .v17-scope .app.is-compact {
-  grid-template-columns: 68px 0 minmax(0, 1fr) 280px;
+  grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 280px;
   grid-template-rows: 56px minmax(0, 1fr) 32px;
 }
 .v17-scope .is-compact .file-pane { display: none; }
-.v17-scope .is-compact .splitter { display: none; }
+.v17-scope .is-compact .splitter:not([data-split="nav"]) { display: none; }
 .v17-scope .is-compact .file-dock {
   display: flex;
   flex-direction: column;
@@ -1987,43 +2017,8 @@
   color: var(--teal-deep);
 }
 
-/* 紧凑 tag 栏：只留图标 */
-.v17-scope .is-compact .sidebar {
-  padding: 12px 6px;
-  align-items: center;
-}
-.v17-scope .is-compact .brand-text, .v17-scope .is-compact .ws-text, .v17-scope .is-compact .ws-count, .v17-scope .is-compact .recent-list, .v17-scope .is-compact .side-head, .v17-scope .is-compact .tool-link span, .v17-scope .is-compact .help-link span, .v17-scope .is-compact .store-meta, .v17-scope .is-compact .store-card .icon-btn { display: none; }
-.v17-scope .is-compact .side-brand { justify-content: center; padding: 0; }
-.v17-scope .is-compact .brand-mark { height: 28px; }
-.v17-scope .is-compact .nav-label { display: none; }
-.v17-scope .is-compact .ws-list { width: 100%; gap: 6px; margin-top: 14px; }
-.v17-scope .is-compact .ws-tag {
-  width: 44px;
-  height: 44px;
-  margin: 0 auto;
-  padding: 0;
-  justify-content: center;
-  border-radius: 12px;
-}
-.v17-scope .is-compact .ws-ico { width: 30px; height: 30px; }
-.v17-scope .is-compact .tool-list, .v17-scope .is-compact .side-bottom { width: 100%; align-items: center; }
-.v17-scope .is-compact .tool-link, .v17-scope .is-compact .help-link {
-  width: 40px;
-  height: 40px;
-  justify-content: center;
-  padding: 0;
-  margin: 0 auto;
-}
-.v17-scope .is-compact .store-card {
-  width: 40px;
-  height: 40px;
-  justify-content: center;
-  padding: 0;
-  margin: 0 auto;
-  border: 0;
-}
-.v17-scope .is-compact .store-ico { width: 32px; height: 32px; }
-.v17-scope .is-compact .side-bottom { gap: 6px; margin-top: auto; }
+/* 紧凑 tag 栏的图标态由 .is-nav-collapsed 统一处理（v17-shell.css），
+   这里不再按 is-compact 写死，否则展开后标签文字会被一起隐藏。 */
 
 /* 紧凑顶栏 */
 .v17-scope .is-compact .topbar { padding: 0 8px; gap: 10px; }
@@ -2095,18 +2090,15 @@
 }
 .v17-scope .ws-tag.is-on .ws-ico .ic { color: #fff; }
 
-/* 文件仓折叠图标：只在紧凑模式出现，位于预览窗内 */
+/* 文件仓入口：只在紧凑模式出现，和视图切换并排，不再覆盖页签 */
 .v17-scope .file-toggle {
-  position: absolute;
-  top: 12px;
-  left: 14px;
-  z-index: 17;
-  width: 38px;
-  height: 38px;
+  width: auto;
+  height: 32px;
+  padding: 0 8px;
   display: none;
   align-items: center;
-  justify-content: center;
-  border-radius: 11px;
+  gap: 5px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow: 0 2px 10px rgba(24, 72, 65, 0.1), inset 0 1px 0 #fff;
@@ -2114,22 +2106,19 @@
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
 }
-.v17-scope .file-toggle .ic { width: 17px; height: 17px; }
+.v17-scope .file-toggle .ic { width: 15px; height: 15px; }
+.v17-scope .file-toggle-label { font-size: 11px; font-weight: 600; color: var(--ink-2); }
 .v17-scope .file-badge {
-  position: absolute;
-  top: -5px;
-  right: -5px;
   min-width: 16px;
   height: 16px;
-  padding: 0 3px;
+  padding: 0 4px;
   display: grid;
   place-items: center;
   border-radius: 8px;
   background: var(--teal);
   color: #fff;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 600;
-  box-shadow: 0 2px 6px rgba(15, 122, 117, 0.24);
 }
 .v17-scope .is-compact .file-toggle { display: flex; }
 .v17-scope .is-compact .canvas-meta { display: none; }
@@ -2271,14 +2260,14 @@
 /* 品牌 logo 缩小 */
 .v17-scope .brand-mark { height: 22px; }
 .v17-scope .brand-text b { font-size: 14.5px; }
-.v17-scope .is-compact .brand-mark { height: 20px; }
-.v17-scope .is-compact .sidebar .ic { width: 21px; height: 21px; }
-.v17-scope .is-compact .ws-ico { width: 30px; height: 30px; }
-.v17-scope .is-compact .ws-ico .ic { width: 21px; height: 21px; }
-.v17-scope .is-compact .tool-link .ic { width: 21px; height: 21px; }
-.v17-scope .is-compact .help-link .ic { width: 20px; height: 20px; }
-.v17-scope .is-compact .store-ico { width: 30px; height: 30px; }
-.v17-scope .is-compact .store-ico .ic { width: 20px; height: 20px; }
+.v17-scope .is-compact.is-nav-collapsed .brand-mark { height: 20px; }
+.v17-scope .is-compact.is-nav-collapsed .sidebar .ic { width: 21px; height: 21px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-ico { width: 30px; height: 30px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-ico .ic { width: 21px; height: 21px; }
+.v17-scope .is-compact.is-nav-collapsed .tool-link .ic { width: 21px; height: 21px; }
+.v17-scope .is-compact.is-nav-collapsed .help-link .ic { width: 20px; height: 20px; }
+.v17-scope .is-compact.is-nav-collapsed .store-ico { width: 30px; height: 30px; }
+.v17-scope .is-compact.is-nav-collapsed .store-ico .ic { width: 20px; height: 20px; }
 .v17-scope .tn-box .brand-mark { height: 32px; }
 
 /* ==========================================================================
@@ -2304,40 +2293,40 @@
 .v17-scope .store-ico .ic { width: 20px; height: 20px; }
 
 /* 紧凑：所有项共用中轴线，active 不再偏右 */
-.v17-scope .is-compact .sidebar { padding-left: 0; padding-right: 0; align-items: center; }
-.v17-scope .is-compact .side-brand { width: 44px; padding: 0; justify-content: center; }
-.v17-scope .is-compact .ws-list { width: 44px; margin: 14px auto 0; }
-.v17-scope .is-compact .ws-tag {
+.v17-scope .is-compact.is-nav-collapsed .sidebar { padding-left: 0; padding-right: 0; align-items: center; }
+.v17-scope .is-compact.is-nav-collapsed .side-brand { width: 44px; padding: 0; justify-content: center; }
+.v17-scope .is-compact.is-nav-collapsed .ws-list { width: 44px; margin: 14px auto 0; }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag {
   width: 44px;
   height: 44px;
   margin: 0;
   padding: 0;
   justify-content: center;
 }
-.v17-scope .is-compact .ws-ico { width: 44px; height: 44px; }
-.v17-scope .is-compact .ws-ico .ic { width: 21px; height: 21px; }
-.v17-scope .is-compact .tool-list, .v17-scope .is-compact .side-bottom {
+.v17-scope .is-compact.is-nav-collapsed .ws-ico { width: 44px; height: 44px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-ico .ic { width: 21px; height: 21px; }
+.v17-scope .is-compact.is-nav-collapsed .tool-list, .v17-scope .is-compact.is-nav-collapsed .side-bottom {
   width: 44px;
   margin-left: auto;
   margin-right: auto;
   align-items: center;
 }
-.v17-scope .is-compact .tool-link, .v17-scope .is-compact .help-link {
+.v17-scope .is-compact.is-nav-collapsed .tool-link, .v17-scope .is-compact.is-nav-collapsed .help-link {
   width: 40px;
   height: 40px;
   margin: 0 auto;
   padding: 0;
   justify-content: center;
 }
-.v17-scope .is-compact .store-card {
+.v17-scope .is-compact.is-nav-collapsed .store-card {
   width: 40px;
   height: 40px;
   margin: 0 auto;
   padding: 0;
   justify-content: center;
 }
-.v17-scope .is-compact .store-ico { width: 30px; height: 30px; }
-.v17-scope .is-compact .store-ico .ic { width: 20px; height: 20px; }
+.v17-scope .is-compact.is-nav-collapsed .store-ico { width: 30px; height: 30px; }
+.v17-scope .is-compact.is-nav-collapsed .store-ico .ic { width: 20px; height: 20px; }
 
 /* ==========================================================================
    v12：tag 栏位置与节奏修正。
@@ -2355,14 +2344,14 @@
 .v17-scope .tool-list { gap: 4px; }
 
 /* 紧凑 rail：logo 与标题同高；第一个图标对齐文件仓框顶 */
-.v17-scope .is-compact .sidebar { padding-top: 12px; }
-.v17-scope .is-compact .side-brand { margin-top: 6px; }
-.v17-scope .is-compact .ws-list {
+.v17-scope .is-compact.is-nav-collapsed .sidebar { padding-top: 12px; }
+.v17-scope .is-compact.is-nav-collapsed .side-brand { margin-top: 6px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-list {
   width: 44px;
   margin: 16px auto 0;
   gap: 12px;
 }
-.v17-scope .is-compact .ws-tag {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag {
   width: 44px;
   height: 44px;
   margin: 0;
@@ -2370,29 +2359,29 @@
   justify-content: center;
   position: relative;
 }
-.v17-scope .is-compact .ws-ico { width: 44px; height: 44px; }
-.v17-scope .is-compact .ws-ico .ic { width: 21px; height: 21px; }
-.v17-scope .is-compact .tool-list {
+.v17-scope .is-compact.is-nav-collapsed .ws-ico { width: 44px; height: 44px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-ico .ic { width: 21px; height: 21px; }
+.v17-scope .is-compact.is-nav-collapsed .tool-list {
   width: 44px;
   margin: 18px auto 0;
   gap: 10px;
   align-items: center;
 }
-.v17-scope .is-compact .tool-link, .v17-scope .is-compact .help-link {
+.v17-scope .is-compact.is-nav-collapsed .tool-link, .v17-scope .is-compact.is-nav-collapsed .help-link {
   width: 40px;
   height: 40px;
   margin: 0 auto;
   padding: 0;
   justify-content: center;
 }
-.v17-scope .is-compact .side-bottom {
+.v17-scope .is-compact.is-nav-collapsed .side-bottom {
   width: 44px;
   margin-left: auto;
   margin-right: auto;
   gap: 10px;
   align-items: center;
 }
-.v17-scope .is-compact .store-card {
+.v17-scope .is-compact.is-nav-collapsed .store-card {
   width: 40px;
   height: 40px;
   margin: 0 auto;
@@ -2401,20 +2390,20 @@
 }
 
 /* 紧凑选中态：浅色底、同色线图标、左侧指示条，不再白图标压深色块 */
-.v17-scope .is-compact .ws-tag.is-on {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on {
   background: rgba(15, 122, 117, 0.1);
   border-color: rgba(15, 122, 117, 0.22);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
-.v17-scope .is-compact .ws-tag.is-on:hover {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on:hover {
   background: rgba(15, 122, 117, 0.14);
 }
-.v17-scope .is-compact .ws-tag.is-on .ws-ico, .v17-scope .is-compact .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
-.v17-scope .is-compact .ws-tag:not(.is-on) .ws-ico {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico, .v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag:not(.is-on) .ws-ico {
   color: var(--muted);
   opacity: 0.78;
 }
-.v17-scope .is-compact .ws-tag.is-on::before {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on::before {
   content: "";
   position: absolute;
   left: -9px;
@@ -2436,21 +2425,21 @@
 .v17-scope .side-brand { margin-top: 22px; }
 
 /* 紧凑：logo 再下 3px 与标题中心齐平；first icon 顶对齐预览框顶 */
-.v17-scope .is-compact .side-brand { margin-top: 9px; }
-.v17-scope .is-compact .ws-list {
+.v17-scope .is-compact.is-nav-collapsed .side-brand { margin-top: 9px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-list {
   margin-top: 21px;
   gap: 12px;
 }
-.v17-scope .is-compact .ws-tag { height: 44px; }
-.v17-scope .is-compact .ws-tag.is-on {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag { height: 44px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on {
   background: rgba(15, 122, 117, 0.1);
   border-color: rgba(15, 122, 117, 0.22);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
-.v17-scope .is-compact .ws-tag.is-on:hover { background: rgba(15, 122, 117, 0.14); }
-.v17-scope .is-compact .ws-tag.is-on .ws-ico, .v17-scope .is-compact .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
-.v17-scope .is-compact .ws-tag:not(.is-on) .ws-ico { color: var(--muted); opacity: 0.78; }
-.v17-scope .is-compact .ws-tag.is-on::before {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on:hover { background: rgba(15, 122, 117, 0.14); }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico, .v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag:not(.is-on) .ws-ico { color: var(--muted); opacity: 0.78; }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on::before {
   content: "";
   position: absolute;
   left: -9px;
@@ -2464,20 +2453,20 @@
 
 /* v14：修正 v13 把 logo 推得过低的问题，精确对齐。 */
 .v17-scope .side-brand { margin-top: 6px; }
-.v17-scope .is-compact .side-brand { margin-top: 6px; }
-.v17-scope .is-compact .ws-list {
+.v17-scope .is-compact.is-nav-collapsed .side-brand { margin-top: 6px; }
+.v17-scope .is-compact.is-nav-collapsed .ws-list {
   margin-top: 24px;
   gap: 12px;
 }
-.v17-scope .is-compact .ws-tag.is-on {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on {
   background: rgba(15, 122, 117, 0.1);
   border-color: rgba(15, 122, 117, 0.22);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
-.v17-scope .is-compact .ws-tag.is-on:hover { background: rgba(15, 122, 117, 0.14); }
-.v17-scope .is-compact .ws-tag.is-on .ws-ico, .v17-scope .is-compact .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
-.v17-scope .is-compact .ws-tag:not(.is-on) .ws-ico { color: var(--muted); opacity: 0.78; }
-.v17-scope .is-compact .ws-tag.is-on::before {
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on:hover { background: rgba(15, 122, 117, 0.14); }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico, .v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag:not(.is-on) .ws-ico { color: var(--muted); opacity: 0.78; }
+.v17-scope .is-compact.is-nav-collapsed .ws-tag.is-on::before {
   content: "";
   position: absolute;
   left: -9px;
@@ -2506,7 +2495,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.v17-scope .is-compact .sidebar .ic { width: 21px; height: 21px; }
+.v17-scope .is-compact.is-nav-collapsed .sidebar .ic { width: 21px; height: 21px; }
 .v17-scope .round-btn .ic { width: 16px; height: 16px; }
 
 /* 主题切换：单图标，框与右侧铃铛完全一致 */
@@ -3032,24 +3021,24 @@
 .v17-scope[data-theme] .app:not(.is-compact) .ws-tag.is-on .ws-text b { color: var(--tag-active-ink); }
 .v17-scope[data-theme] .app:not(.is-compact) .ws-tag.is-on .ws-text em { color: var(--tag-active-ink-2); }
 .v17-scope[data-theme] .app:not(.is-compact) .ws-tag.is-on .ws-ico { color: var(--tag-active-icon); }
-.v17-scope[data-theme] .app.is-compact .ws-tag.is-on {
+.v17-scope[data-theme] .app.is-compact.is-nav-collapsed .ws-tag.is-on {
   background: var(--tag-soft-bg);
   border-color: var(--tag-soft-border);
   box-shadow: inset 0 1px 0 var(--surface-highlight);
 }
-.v17-scope[data-theme] .app.is-compact .ws-tag.is-on:hover { background: var(--tag-soft-bg); }
-.v17-scope[data-theme] .app.is-compact .ws-tag.is-on .ws-ico, .v17-scope[data-theme] .app.is-compact .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
-.v17-scope[data-theme] .app.is-compact .ws-tag.is-on::before { background: var(--teal); }
+.v17-scope[data-theme] .app.is-compact.is-nav-collapsed .ws-tag.is-on:hover { background: var(--tag-soft-bg); }
+.v17-scope[data-theme] .app.is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico, .v17-scope[data-theme] .app.is-compact.is-nav-collapsed .ws-tag.is-on .ws-ico .ic { color: var(--teal-deep); }
+.v17-scope[data-theme] .app.is-compact.is-nav-collapsed .ws-tag.is-on::before { background: var(--teal); }
 /* 黑金紧凑 rail：未选中图标需要更亮，否则在深色上几乎看不见 */
-.v17-scope [data-theme="black-gold"] .is-compact .ws-tag:not(.is-on) .ws-ico {
+.v17-scope [data-theme="black-gold"] .is-compact.is-nav-collapsed .ws-tag:not(.is-on) .ws-ico {
   color: var(--muted);
   opacity: 1;
 }
-.v17-scope [data-theme="black-gold"] .is-compact .tool-link .ic, .v17-scope [data-theme="black-gold"] .is-compact .help-link .ic {
+.v17-scope [data-theme="black-gold"] .is-compact.is-nav-collapsed .tool-link .ic, .v17-scope [data-theme="black-gold"] .is-compact.is-nav-collapsed .help-link .ic {
   color: var(--muted);
   opacity: 0.92;
 }
-.v17-scope [data-theme="black-gold"] .is-compact .store-ico .ic { color: var(--teal); }
+.v17-scope [data-theme="black-gold"] .is-compact.is-nav-collapsed .store-ico .ic { color: var(--teal); }
 /* ==========================================================================
    v16 黑金修正：
    之前偏棕/偏琥珀；改为中性石墨黑 + 香槟金 + 铂金白。
@@ -3331,6 +3320,7 @@
 .v17-scope .file-pane.is-grid-view .filelist { display: none; }
 .v17-scope .file-pane.is-grid-view .file-grid { display: grid; }
 .v17-scope .grid-card {
+  position: relative;
   display: block;
   width: 100%;
   padding: 6px;
@@ -3351,6 +3341,35 @@
   border-radius: 8px;
 }
 .v17-scope .grid-card.is-on .thumb { border-color: var(--teal); }
+/* 批量选择：列表行内圆点与网格左上角勾选圈，只用既有的 teal / 玻璃边框 token。 */
+.v17-scope .file-pick,
+.v17-scope .grid-pick {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: transparent;
+}
+.v17-scope .file-pick.is-on,
+.v17-scope .grid-pick.is-on {
+  border-color: var(--teal);
+  background: var(--teal);
+  color: #fff;
+}
+.v17-scope .file-pick .ic,
+.v17-scope .grid-pick .ic { width: 10px; height: 10px; }
+.v17-scope .grid-pick {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  box-shadow: 0 1px 4px var(--control-shadow);
+}
 .v17-scope .grid-card .grid-name {
   display: block;
   margin-top: 6px;
@@ -3723,6 +3742,7 @@
 .v17-scope .btn-secondary:hover { background: var(--surface-control-hover, rgba(255, 255, 255, 0.6)); color: var(--ink); }
 .v17-scope .privacy-note { flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; margin: 8px 16px 0; font-size: 8.5px; color: var(--faint); }
 .v17-scope .privacy-note .ic { width: 10px; height: 10px; }
+.v17-scope .print-hint { margin: 2px 0 6px; padding: 0 2px; font-size: 8.5px; line-height: 1.5; color: var(--muted); }
 /* toast */
 .v17-scope .toast {
   position: fixed;
@@ -3900,3 +3920,7 @@
   border-top: 0;
 }
 }
+
+/* 文件仓入口在本批数量变化时保持单行，不要把“本批”拆成两行 */
+.v17-scope .file-toggle { flex: none; white-space: nowrap; }
+.v17-scope .file-toggle-label { white-space: nowrap; }

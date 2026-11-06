@@ -270,6 +270,34 @@ def _norm_contrast(c: float) -> float:
     return float(np.clip(c / CONTRAST_FULL, 0.0, 1.0))
 
 
+def score_quad(rgb, quad, *, work_long_side: int = WORK_LONG_SIDE) -> dict:
+    """给**任意外来四角**（模型初值 / 手拖）算同一套像素证据置信度。
+
+    与 `detect_quad` 的区别只有一条：不跑跨尺度稳定性（那项是「同一候选换个尺度还在不在」，
+    外来的框只算一次，没有第二份可比）。所以权重按 W_SUPPORT + W_CONTRAST 归一，
+    口径写死在这里，**不冒充**完整置信度：
+
+        confidence = (0.45*support + 0.35*contrast) / 0.80
+
+    返回 {"confidence", "support", "contrast", "evidence"}；四角在原图像素坐标。
+    """
+    arr = np.asarray(rgb)
+    small, scale = _to_work(arr, work_long_side)
+    g = _gray(small)
+    h, w = g.shape
+    diag = float(np.hypot(w, h))
+    blur = cv2.GaussianBlur(g, (3, 3), 0)
+    edges = cv2.Canny(blur, CANNY_LOW, CANNY_HIGH)
+    edges_d = cv2.dilate(edges, np.ones((3, 3), np.uint8))
+    dist = cv2.distanceTransform(255 - edges_d, cv2.DIST_L2, 3)
+    q = np.asarray(quad, np.float32).reshape(-1, 2) * np.float32(scale)
+    ev = _side_evidence(g, dist, q, diag)
+    conf = (W_SUPPORT * _norm_support(ev["support"])
+            + W_CONTRAST * _norm_contrast(ev["contrast"])) / (W_SUPPORT + W_CONTRAST)
+    return {"confidence": round(float(np.clip(conf, 0.0, 1.0)), 4),
+            "support": ev["support"], "contrast": ev["contrast"], "evidence": ev}
+
+
 def _line_general(pts: np.ndarray) -> np.ndarray:
     """点集 → 直线一般式 A x + B y + C = 0（总最小二乘，DIST_L2 对竖直/水平一样稳）。"""
     vx, vy, x0, y0 = cv2.fitLine(np.ascontiguousarray(pts, np.float32),

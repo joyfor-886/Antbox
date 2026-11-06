@@ -37,3 +37,25 @@ kernel/tests/baselines/inputs/
 # 内核绑不上端口时写的人话排障说明（server.py:305 paths.write_note）。
 # 打包态落在用户可写目录，开发态会落到源码目录 —— 它是诊断产物，不进版本库。
 kernel/*内核-起不来.txt
+
+# 用户安装的模型：只在本机，不进版本库
+kernel/models/user/
+
+# 桌面壳：Electron 依赖、PyInstaller 输出与打包产物不进库（交付包放 Downloads）
+desktop/node_modules/
+desktop/release/
+desktop/release-win/
+desktop/build/kernel/
+desktop/build/web/
+desktop/build-win/
+desktop/build/icon.iconset/
+desktop/build/icon.svg.png
+desktop/build/icon-1024.png
+/dist/
+/build/
+
+# 本地实验、第三方素材与 IDE 记录，不进产品仓库
+.trae/
+.vendor/
+hivision-eval/hiv/.venv-hiv/
+web/prototype-v17/shots/

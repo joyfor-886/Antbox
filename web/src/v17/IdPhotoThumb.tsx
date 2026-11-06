@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 
-import { cropFrame, drawComposition, loadMaster, type AutoCrop, type PhotoAdjust } from "@/lib/idphoto/compose"
+import { cropFrame, drawComposition, loadMaster, type AutoCrop, type PhotoAdjust, type PhotoBg } from "@/lib/idphoto/compose"
 import { smoothCanvasSkin } from "@/lib/idphoto/style"
 
 /** 文件仓缩略图：画的是当前取景、底色与美颜，不是原图。拖动当前照片时只重绘这一张。 */
@@ -9,7 +9,7 @@ export function IdPhotoThumb({
   base,
   adjust,
   size,
-  color,
+  bg,
   beauty = 0,
   fallbackUrl,
 }: {
@@ -17,10 +17,11 @@ export function IdPhotoThumb({
   base: AutoCrop
   adjust: PhotoAdjust
   size: { width: number; height: number }
-  color: string
+  bg: PhotoBg
   beauty?: number
   fallbackUrl?: string
 }) {
+  const bgKey = bg.mode === "solid" ? bg.color : `${bg.from}:${bg.to}:${bg.dir}`
   const ref = useRef<HTMLCanvasElement>(null)
   const [failed, setFailed] = useState(false)
 
@@ -37,13 +38,14 @@ export function IdPhotoThumb({
         const height = Math.max(1, Math.round(width / aspect))
         if (canvas.width !== width) canvas.width = width
         if (canvas.height !== height) canvas.height = height
-        drawComposition(canvas, master, cropFrame(base, adjust, size), color)
+        drawComposition(canvas, master, cropFrame(base, adjust, size, master), bg)
         if (beauty > 0) smoothCanvasSkin(canvas, beauty)
       },
       () => { if (alive) setFailed(true) },
     )
     return () => { alive = false }
-  }, [masterUrl, base.cx, base.cy, base.fh, adjust.zoom, adjust.dx, adjust.dy, adjust.rotation, size.width, size.height, color, beauty])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [masterUrl, base.cx, base.cy, base.fh, adjust.zoom, adjust.dx, adjust.dy, adjust.rotation, size.width, size.height, bgKey, beauty])
 
   if (failed && fallbackUrl) return <img src={fallbackUrl} alt="" draggable={false} />
   if (failed) return <span className="v17-id-thumb-failed" aria-hidden="true" />

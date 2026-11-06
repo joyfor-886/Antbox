@@ -194,16 +194,55 @@ def test_find_edges_swallows_detector_error(monkeypatch):
 # ================= 3. rectify：自带 ≥2mm 安全边 =================
 
 
+def test_rectify_rotates_tilted_text_lines_and_reports_reason():
+    """正文整体歪 4° 时按相反方向转回；量不出（空白页）就如实不动。"""
+    h, w = 700, 900
+    img = np.full((h, w, 3), 245, np.uint8)
+    for k in range(12):
+        y = 70 + k * 45
+        cv2.line(img, (120, y), (w - 120, y), (25, 25, 25), 4)
+    rot = cv2.getRotationMatrix2D((w / 2, h / 2), -4.0, 1.0)
+    img = np.ascontiguousarray(cv2.warpAffine(img, rot, (w, h),
+                                              borderMode=cv2.BORDER_REPLICATE))
+    q = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32)
+    res = G.rectify(img, q, paper="auto")
+    assert res["skew_applied"] is True
+    assert abs(res["skew_deg"] - 4.0) <= 0.4, res["skew_deg"]
+    after = G.textdewarp.estimate(res["image"])
+    assert abs(after["skew_deg"]) < G.SKEW_MIN_DEG, after["skew_deg"]
+
+    blank = np.full((h, w, 3), 245, np.uint8)
+    miss = G.rectify(blank, q, paper="auto")
+    assert miss["skew_applied"] is False and miss["skew_deg"] is None
+    assert "文本行" in miss["skew_reason"]
+
+
 def test_rectify_carries_two_mm_safety_margin():
     rgb, q = make_page()
-    res = G.rectify(rgb, q)
+    res = G.rectify(rgb, q, paper="a4")
     assert G.SAFETY_PX == 24                            # 2mm@300dpi ≈ 23.6 → 24px
     assert res["margin_px"] >= G.SAFETY_PX, res["margin_px"]
     assert res["margin_ok"] is True and res["content_cut"] is False
     h, w = res["image"].shape[:2]
-    assert sorted((w, h)) == sorted(G.A4_PORTRAIT)       # 输出必是 A4 两档之一
+    assert sorted((w, h)) == sorted(G.A4_PORTRAIT)       # 显式 A4 档仍是 2480×3508
+    assert res["dpi"] == G.TARGET_DPI
     dq = np.asarray(res["quad_used"], np.float32)
     assert dq.shape == (4, 2) and np.isfinite(dq).all()
+
+
+def test_rectify_auto_keeps_the_quad_aspect_and_reports_estimated_dpi():
+    """默认 auto：长宽比 = 纸的真实比例，dpi 按成品长边 / A4 长边如实估算。"""
+    rgb, q = make_page()
+    res = G.rectify(rgb, q)
+    assert res["paper"] == "auto"
+    lens = [float(np.hypot(*(q[(i + 1) % 4] - q[i]))) for i in range(4)]
+    horiz, vert = (lens[0] + lens[2]) / 2.0, (lens[1] + lens[3]) / 2.0
+    h, w = res["image"].shape[:2]
+    assert abs(w / h - horiz / vert) < 0.03
+    assert res["dpi"] == G.estimate_dpi(w, h, "auto")
+    assert res["dpi"] > 0
+    if max(w, h) < G.A4_PORTRAIT[1]:
+        assert res["dpi"] < G.TARGET_DPI                     # 小图不谎报 300
 
 
 def test_rectify_wider_margin_than_the_quad_itself():
@@ -233,11 +272,14 @@ def test_rectify_without_quad_is_passthrough():
 # ================= 4. dewarp：gate + 平纸跳过 + 缺依赖降级 =================
 
 
-def test_dewarp_refuses_without_edge():
-    """边没检出绝不能对整帧跑 UVDoc —— 实测会把背景一起拉歪（REPORT §5）。"""
+def test_dewarp_refuses_without_edge_uvdoc():
+    """边没检出绝不能对整帧跑 UVDoc —— 实测会把背景一起拉歪（REPORT §5）。
+
+    文本行档不受这条限制：它自己会因为「没文字」拒绝，不需要拐角。
+    """
     rgb, _ = make_page()
-    res = G.dewarp(rgb, None)
-    assert res["applied"] is False
+    res = G.dewarp(rgb, None, method="uvdoc")
+    assert res["applied"] is False and res["method"] == "uvdoc"
     assert np.array_equal(res["image"], rgb)
     assert "边未检出" in res["reason"]
 
@@ -249,12 +291,13 @@ def _flat_grid(gw=31, gh=45):
 
 
 def test_dewarp_skips_flat_page(monkeypatch):
-    """平纸跳过：网格位移 ≈ 0 时原样返回，免得把直的东西拉弯。"""
+    """平纸跳过：网格位移 ≈ 0 时不动，免得把直的东西拉弯。"""
     rgb, q = make_page()
+    monkeypatch.setattr(G, "_uvdoc_available", lambda: True)
     monkeypatch.setattr(G, "uvdoc_grid", lambda img: _flat_grid())
-    res = G.dewarp(rgb, q)
+    res = G.dewarp(rgb, q, method="uvdoc")
     assert res["applied"] is False and "平坦" in res["reason"]
-    assert np.array_equal(res["image"], rgb)
+    assert res["image"].shape[:2] == G.rectify(rgb, q)["image"].shape[:2]
 
 
 def test_dewarp_applies_when_page_is_curved(monkeypatch):
@@ -262,19 +305,34 @@ def test_dewarp_applies_when_page_is_curved(monkeypatch):
     base = _flat_grid()
     bent = np.stack([base[0] + 0.06 * np.sin(np.pi * base[1]),
                      base[1] + 0.05 * np.sin(np.pi * base[0])]).astype(np.float32)
+    monkeypatch.setattr(G, "_uvdoc_available", lambda: True)
     monkeypatch.setattr(G, "uvdoc_grid", lambda img: bent)
-    res = G.dewarp(rgb, q)
+    res = G.dewarp(rgb, q, method="uvdoc")
     assert res["applied"] is True
     h, w = res["image"].shape[:2]
-    assert sorted((w, h)) == sorted(G.A4_PORTRAIT)       # 拉直在 A4 输出尺寸上做
+    assert (w, h) == G.rectify(rgb, q)["image"].shape[:2][::-1]   # 拉直在裁剪输出尺寸上做
+    a4 = G.dewarp(rgb, q, method="uvdoc", paper="a4")
+    h, w = a4["image"].shape[:2]
+    assert sorted((w, h)) == sorted(G.A4_PORTRAIT)
 
 
-def test_dewarp_degrades_without_torch(monkeypatch):
+def test_dewarp_accepts_already_cropped_page_without_quad(monkeypatch):
+    """v17 传的是已裁切页：`cropped=True` 时没有四角也能放行 UVDoc（画框里只剩纸）。"""
+    rgb, _ = make_page()
+    monkeypatch.setattr(G, "_uvdoc_available", lambda: True)
+    monkeypatch.setattr(G, "uvdoc_grid", lambda img: _flat_grid())
+    res = G.dewarp(rgb, None, method="uvdoc", cropped=True)
+    assert res["method"] == "uvdoc" and "边未检出" not in res["reason"]
+    assert res["image"].shape[:2] == rgb.shape[:2]
+
+
+def test_dewarp_degrades_without_the_model(monkeypatch):
     rgb, q = make_page()
-    monkeypatch.setattr(G, "uvdoc_grid", lambda img: None)
-    res = G.dewarp(rgb, q)
-    assert res["applied"] is False and np.array_equal(res["image"], rgb)
-    assert "torch" in res["reason"] or "不在位" in res["reason"]
+    monkeypatch.setattr(G, "_uvdoc_available", lambda: False)
+    res = G.dewarp(rgb, q, method="uvdoc")
+    assert res["applied"] is False
+    assert res["image"].shape[:2] == G.rectify(rgb, q)["image"].shape[:2]
+    assert "不在位" in res["reason"]
 
 
 def test_grid_displacement_is_zero_for_flat_and_positive_for_curved():
@@ -318,8 +376,12 @@ def test_remap_matches_torch_unwarp():
     ref = F.grid_sample(t, up.transpose(1, 2).transpose(2, 3), align_corners=True)
     ref = (ref[0].numpy().transpose(1, 2, 0)[:, :, ::-1] * 255).round().astype(np.uint8)
     assert ours.shape == ref.shape
-    diff = int(np.abs(ours.astype(np.int16) - ref.astype(np.int16)).max())
-    assert diff <= 8, f"remap 与 torch unwarp 不等价（maxdiff={diff}）：查格点约定"
+    # 12px 边框不比较：本仓 remap 用 BORDER_REPLICATE（拉直后不留黑边），
+    # torch 默认 BORDER_ZERO；±0.05 的位移在画框边缘会被插值放大到 >1，
+    # 那些采样点两家必然不同（内区 maxdiff 实测 0），这不是格点约定错。
+    inner = (slice(12, -12), slice(12, -12))
+    diff = int(np.abs(ours.astype(np.int16) - ref.astype(np.int16))[inner].max())
+    assert diff <= 8, f"remap 与 torch unwarp 不等价（内区 maxdiff={diff}）：查格点约定"
 
 
 def test_naive_resize_upsample_is_the_wrong_convention():
@@ -354,8 +416,12 @@ def test_register_expected_weights_is_idempotent():
     after = paths.EXPECTED_WEIGHTS["docscan"]
     assert len(after) == len(set(after)) >= len(before)
     assert sum(1 for w in after if w[0] == G.UVDOC_WEIGHT) == 1
-    assert not [w for w in after if w[0].endswith(".onnx")], \
-        "找边不许再登记任何 ONNX 权重（DocAligner 已出局）"
+    # 2026-11-06：运行态改成 ONNX（onnxruntime 随包，不再带 torch）；pkl 仅开发态回退。
+    assert any(w[0] == G.UVDOC_WEIGHT for w in after)
+    assert any(w[0] == G.UVDOC_TORCH_WEIGHT for w in after)
+    # DocAligner 找边权重仍然不许回来（§6 C-4，2026-10-17 出局）。
+    banned = ("fastvit", "lcnet050", "lcnet100")
+    assert not [w for w in after if any(b in w[0] for b in banned)]
 
 
 def test_kernel_engine_imports_no_ui_framework():

@@ -287,6 +287,62 @@ def test_yunet_chin_matches_independent_ground_truth():
     assert chin > mouth_y + 0.15 * face["face_h"]
 
 
+def test_fragmented_face_merged_by_overlap_and_chin_taken_from_chin_box():
+    """真实客片形态：YuNet 把同一张脸拆成上下堆叠、眼关键点又被框位带偏的碎片。
+
+    2026-10-20 用 21 张门店真照实测：按眼距去重会漏并（眼中心可差 200px，一张脸
+    报成两张），按面积选会选中「额→嘴」残片让下巴截短 93~274px。这里钉两条：
+    ① 空间重叠的碎片必须并成一张脸；② 下巴取「嘴离底边 10%~50% 框高」那个碎片的
+    底边，不取半脸残片的嘴线。"""
+    def make(box, lm, score):
+        return {"box": box, "lm": np.asarray(lm, np.float32), "score": score,
+                "face_w": box[2] - box[0], "face_h": box[3] - box[1]}
+
+    # 吴逸豪 1274×1726 实测：上半框面积更大（旧逻辑会选中它），但底边在嘴线；
+    # 下半框（眼→下巴）底边 1044 才是真下巴。
+    upper = make((342.0, 229.0, 889.0, 764.6), [[506, 548], [777, 551], [652, 709],
+                                                [518, 758], [764, 760]], 0.763)
+    lower = make((451.0, 522.0, 985.0, 1044.0), [[506, 548], [777, 551], [652, 709],
+                                                 [577, 819], [782, 819]], 0.656)
+    groups = head_geom._group_boxes([upper, lower])
+    assert len(groups) == 1                        # 碎片并成一张脸
+    ok = [d["box"][3] for d in groups[0]["dets"] if head_geom._mouth_to_bottom_ok(d)]
+    assert max(ok) == pytest.approx(1044.0)        # 下巴 = 含下巴碎片底边
+    assert not head_geom._mouth_to_bottom_ok(upper)  # 嘴贴底边的残片不算下巴候选
+
+
+def test_chin_from_group_union_and_face_chin_uses_stored_value():
+    """并组后的脸：box 底边 = 下巴；face_chin 直接回存下来的下巴，不再外推。"""
+    def make(box, lm, score):
+        return {"box": box, "lm": np.asarray(lm, np.float32), "score": score,
+                "face_w": box[2] - box[0], "face_h": box[3] - box[1]}
+    # 王丽 1760×2103 实测：上半框（额→鼻）与下半框（眼→下巴）并组后，
+    # 联合框的左右/上边界取自两框，底边取自带下巴的框。
+    upper = make((720.0, 522.0, 1204.0, 1098.0), [[873, 819], [1114, 822], [995, 960],
+                                                  [905, 1078], [1100, 1080]], 0.652)
+    lower = make((467.0, 839.0, 1042.0, 1549.0), [[673, 912], [973, 894], [823, 1001],
+                                                  [710, 1420], [952, 1418]], 0.609)
+    groups = head_geom._group_boxes([upper, lower])
+    assert len(groups) == 1
+    g = groups[0]
+    x1, y1, x2, y2 = g["box"]
+    assert (x1, y1, x2) == (467.0, 522.0, 1204.0)   # 联合边界
+    ok = [d["box"][3] for d in g["dets"] if head_geom._mouth_to_bottom_ok(d)]
+    assert max(ok) == pytest.approx(1549.0)
+    face = {"box": (x1, y1, x2, y2), "chin": float(max(ok)),
+            "lm": upper["lm"], "score": 0.652}
+    assert head_geom.face_chin(face) == pytest.approx(1549.0)
+    assert head_geom.face_center(face) == pytest.approx(993.5, abs=1.0)
+
+
+def test_normal_face_box_chin_is_kept():
+    face = {"box": (100, 100, 400, 500),
+            "lm": np.asarray([[180, 200], [320, 200], [250, 300],
+                              [190, 420], [310, 420]], np.float32),
+            "score": 0.9, "face_w": 300, "face_h": 400}
+    assert head_geom.face_chin(face) == pytest.approx(500.0)
+
+
 @needs_modnet
 def test_preflight_reads_framing_without_retinaface(ctx, monkeypatch):
     """产品路径的取证景不能再碰 retinaface：把 face.measure 打成必炸，
@@ -531,7 +587,7 @@ def test_status_lists_all_four_weight_domains(tmp_path):
     # 找边已经没有权重了（DocAligner 三枚 ONNX 2026-10-17 出局）
     assert "fastvit_sa24_h_e_bifpn_256_fp32.onnx" not in report["weight_dirs"]["docscan"]["expected"]
     assert report["problems"] == [], report["problems"]
-    assert {c["module"] for c in report["capabilities"]} >= {"idphoto", "docscan", "print", "kernel"}
+    assert {c["module"] for c in report["capabilities"]} >= {"idphoto", "docscan", "kernel"}
 
 
 def test_http_round_trip_with_real_weights(live):

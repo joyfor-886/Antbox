@@ -1,0 +1,488 @@
+'use strict';
+
+const { app, BrowserWindow, Menu, dialog, shell, ipcMain } = require('electron');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { spawn, execFile } = require('child_process');
+
+const APP_NAME = '蚂蚁工具箱';
+const KERNEL_ORIGIN = 'http://127.0.0.1:26791';
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+const SMOKE = process.env.ANTBOX_SMOKE === '1' || process.argv.includes('--smoke');
+const PACKAGED = fs.existsSync(path.join(process.resourcesPath, 'web')) && fs.existsSync(path.join(process.resourcesPath, 'kernel'));
+const RESOURCES = PACKAGED ? process.resourcesPath : path.join(__dirname, 'build');
+
+let kernelProc = null;
+let kernelSpawned = false;
+let staticServer = null;
+let mainWindow = null;
+
+app.setName(APP_NAME);
+
+ipcMain.on('window-control', (event, action) => {
+  const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (action === 'minimize') win.minimize();
+  else if (action === 'toggle-maximize') {
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  } else if (action === 'close') win.close();
+});
+
+ipcMain.handle('window-state', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  return { maximized: !!win && !win.isDestroyed() && win.isMaximized() };
+});
+
+/** 系统默认打印机的名字：Windows 取 Win32_Printer 的默认项，macOS/Linux 取 lpstat。 */
+function detectDefaultPrinter() {
+  return new Promise((resolve) => {
+    if (IS_WIN) {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', "(Get-CimInstance Win32_Printer -Filter 'Default=True').Name"],
+        { timeout: 4000, windowsHide: true },
+        (error, stdout) => resolve(!error && stdout ? stdout.trim() : ''),
+      );
+      return;
+    }
+    execFile('lpstat', ['-d'], { timeout: 2000 }, (error, stdout) => {
+      if (error || !stdout) return resolve('');
+      const match = stdout.match(/destination:\s*(.+)$/m);
+      resolve(match ? match[1].trim() : '');
+    });
+  });
+}
+
+/**
+ * 真实打印机列表：交给 Chromium 的 `getPrintersAsync()`，不再写死型号。
+ * 默认项优先按系统默认打印机匹配，匹配不到时由界面落到「系统默认」。
+ */
+ipcMain.handle('list-printers', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return { printers: [], defaultName: '' };
+  try {
+    const [raw, systemDefault] = await Promise.all([
+      mainWindow.webContents.getPrintersAsync(),
+      detectDefaultPrinter(),
+    ]);
+    const printers = (raw || []).map((printer) => ({
+      name: printer.name,
+      displayName: printer.displayName || printer.name,
+      description: printer.description || '',
+    }));
+    const hit = printers.find((printer) => printer.name === systemDefault || printer.displayName === systemDefault);
+    return { printers, defaultName: hit ? hit.name : '' };
+  } catch (error) {
+    console.warn('[print] list printers failed:', error.message);
+    return { printers: [], defaultName: '' };
+  }
+});
+
+/** 等打印文档里的每一张成品图真正解码完成，再提交打印；有图挂掉就拒绝打印。 */
+function waitForPrintRender(contents) {
+  return contents.executeJavaScript(`(async () => {
+    const images = Array.from(document.images);
+    const failed = [];
+    await Promise.all(images.map((img) => img.decode().then(() => undefined,
+      () => { failed.push(img.currentSrc || img.src || 'unknown'); })));
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { images: images.length, failed };
+  })()`);
+}
+
+/**
+ * 桌面打印：渲染层给的是与 PDF 导出同版面的完整 HTML（每页一张校正成品图）。
+ * 这里只负责把 Chromium 的打印参数如实传下去，并把失败原因回给界面。
+ */
+ipcMain.handle('print-document', async (event, payload) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) {
+    return { ok: false, error: '打印请求来源无效' };
+  }
+  const html = payload && typeof payload.html === 'string' ? payload.html : '';
+  if (!html) return { ok: false, error: '打印文档为空' };
+  const options = payload && typeof payload.options === 'object' && payload.options ? payload.options : {};
+  const silent = !!options.silent;
+
+  let printWindow = null;
+  try {
+    printWindow = new BrowserWindow({
+      width: 820,
+      height: 1080,
+      show: !silent,
+      center: true,
+      title: '打印预览',
+      backgroundColor: '#ffffff',
+      autoHideMenuBar: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
+    });
+    await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    const rendered = await waitForPrintRender(printWindow.webContents);
+    if (!rendered || rendered.images === 0) return { ok: false, error: '打印文档里没有可打印的页面' };
+    if (rendered.failed.length > 0) {
+      return { ok: false, error: `有 ${rendered.failed.length} 页图片没有加载成功，已停止打印` };
+    }
+
+    const copies = Number.isFinite(options.copies) ? Math.max(1, Math.min(99, Math.floor(options.copies))) : 1;
+    const printOptions = {
+      silent,
+      printBackground: true,
+      color: options.color !== false,
+      margins: { marginType: 'none' },
+      landscape: !!options.landscape,
+      pageSize: options.paper === 'letter' ? 'Letter' : 'A4',
+      copies,
+      collate: copies > 1,
+      duplexMode: ['simplex', 'shortEdge', 'longEdge'].includes(options.duplexMode) ? options.duplexMode : 'simplex',
+      ...(typeof options.deviceName === 'string' && options.deviceName ? { deviceName: options.deviceName } : {}),
+    };
+
+    const outcome = await new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      // 用户手动关掉打印预览窗口时，Chromium 的回调可能不回来，别让 IPC 永久挂起。
+      printWindow.once('closed', () => finish({ success: false, reason: '打印窗口已关闭' }));
+      printWindow.webContents.print(printOptions, (success, failureReason) => {
+        finish({ success: !!success, reason: String(failureReason || '') });
+      });
+    });
+
+    if (!outcome.success) {
+      if (/cancel|取消|abort/i.test(outcome.reason)) return { ok: false, canceled: true, error: '已取消打印' };
+      return { ok: false, error: outcome.reason || '打印任务提交失败（请检查打印机是否在线）' };
+    }
+    return { ok: true, pages: rendered.images };
+  } catch (error) {
+    return { ok: false, error: `打印失败：${error && error.message ? error.message : error}` };
+  } finally {
+    if (printWindow && !printWindow.isDestroyed()) printWindow.destroy();
+  }
+});
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function probeKernel() {
+  return new Promise((resolve) => {
+    const req = http.get(`${KERNEL_ORIGIN}/api/status`, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on('error', () => resolve(false));
+    req.setTimeout(900, () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+function mimeOf(ext) {
+  return {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.ico': 'image/x-icon',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
+    '.map': 'application/json; charset=utf-8',
+  }[ext] || 'application/octet-stream';
+}
+
+function startStaticServer(root) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      console.log('[web]', req.method, req.url);
+      try {
+        const pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+        const relative = path.normalize(pathname).replace(/^([/\\]|\.\.([/\\]|$))+/, '');
+        const file = path.join(root, relative);
+        if (!file.startsWith(root)) {
+          res.writeHead(403);
+          res.end('forbidden');
+          return;
+        }
+        const send = (target) => {
+          const ext = path.extname(target).toLowerCase();
+          res.writeHead(200, {
+            'Content-Type': mimeOf(ext),
+            'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+          });
+          const stream = fs.createReadStream(target);
+          stream.on('error', (error) => {
+            console.error('[web] read error', target, error);
+            if (!res.headersSent) res.writeHead(500);
+            res.end('read error');
+          });
+          stream.pipe(res);
+        };
+        fs.stat(file, (err, stat) => {
+          if (!err && stat.isFile()) {
+            send(file);
+            return;
+          }
+          if (path.extname(pathname)) {
+            res.writeHead(404);
+            res.end('not found');
+            return;
+          }
+          send(path.join(root, 'index.html'));
+        });
+      } catch (error) {
+        res.writeHead(500);
+        res.end(String(error));
+      }
+    });
+    console.log('[web] root', root);
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
+
+function kernelPaths() {
+  const dir = path.join(RESOURCES, 'kernel');
+  const name = IS_WIN ? 'anttoolbox-kernel.exe' : 'anttoolbox-kernel';
+  const candidates = [
+    path.join(dir, name),
+    path.join(dir, 'anttoolbox-kernel', name),
+    path.join(dir, 'anttoolbox-kernel.app', 'Contents', 'MacOS', name),
+  ];
+  return { dir, bin: candidates.find((candidate) => fs.existsSync(candidate)) || null };
+}
+
+async function ensureKernel() {
+  if (await probeKernel()) return { reused: true };
+  const { dir, bin } = kernelPaths();
+  if (!bin) throw new Error(`安装包里找不到内核：${path.join(dir, IS_WIN ? 'anttoolbox-kernel.exe' : 'anttoolbox-kernel')}`);
+  try {
+    fs.chmodSync(bin, 0o755);
+  } catch (error) {
+    console.warn('[kernel] chmod failed:', error.message);
+  }
+  let stderr = '';
+  kernelProc = spawn(bin, [], {
+    cwd: dir,
+    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  kernelSpawned = true;
+  kernelProc.stdout.on('data', (data) => process.stdout.write(`[kernel] ${data}`));
+  kernelProc.stderr.on('data', (data) => {
+    const text = data.toString();
+    stderr += text;
+    process.stderr.write(`[kernel] ${text}`);
+  });
+  kernelProc.on('error', (error) => {
+    stderr += `\nspawn error: ${error.message}`;
+  });
+  kernelProc.on('exit', (code, signal) => {
+    console.log(`[kernel] exited code=${code} signal=${signal}`);
+    kernelProc = null;
+  });
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (await probeKernel()) return { reused: false };
+    if (!kernelProc) break;
+    await sleep(300);
+  }
+  throw new Error(`内核没有起来。${stderr.slice(-1200) || '没有更多错误信息'}`);
+}
+
+function createWindow(url) {
+  // Windows 也沿用 Mac 的左上角三色圆点：无边框窗口 + Web 自绘按钮，
+  // 绿色按钮是最大化/还原（不做全屏），系统边缘缩放由 thickFrame 保留。
+  const chrome = IS_MAC
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 } }
+    : { frame: false, thickFrame: true };
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 900,
+    minHeight: 640,
+    title: APP_NAME,
+    backgroundColor: '#eaf5f2',
+    show: false,
+    ...chrome,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.on('maximize', () => mainWindow?.webContents.send('window-state', { maximized: true }));
+  mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window-state', { maximized: false }));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (target === 'about:blank' || target.startsWith('blob:') || target.startsWith('data:')) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 760,
+          height: 920,
+          title: '打印排版',
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+        },
+      };
+    }
+    shell.openExternal(target);
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, code, description, failedUrl) => {
+    console.error('[window] did-fail-load', code, description, failedUrl);
+  });
+
+  if (SMOKE) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        try {
+          const smokeDir = IS_WIN ? app.getPath('temp') : '/tmp';
+          const image = await mainWindow.webContents.capturePage();
+          fs.writeFileSync(path.join(smokeDir, 'antbox-smoke.png'), image.toPNG());
+          const details = await mainWindow.webContents.executeJavaScript(
+            '({ title: document.title, text: document.body.innerText.slice(0, 500), url: location.href })',
+          );
+          fs.writeFileSync(path.join(smokeDir, 'antbox-smoke.json'), JSON.stringify(details, null, 2));
+          console.log('[smoke]', smokeDir, details);
+          if (IS_WIN) {
+            await mainWindow.webContents.executeJavaScript("document.querySelector('.win-light.is-max')?.click()");
+            await sleep(700);
+            const maximized = mainWindow.isMaximized();
+            const maxLabel = await mainWindow.webContents.executeJavaScript(
+              "document.querySelector('.win-light.is-max')?.getAttribute('aria-label')",
+            );
+            await mainWindow.webContents.executeJavaScript("document.querySelector('.win-light.is-max')?.click()");
+            await sleep(700);
+            const restored = !mainWindow.isMaximized();
+            console.log('[smoke] window-controls', { maximized, maxLabel, restored });
+          }
+        } catch (error) {
+          console.error('[smoke] capture failed', error);
+        } finally {
+          app.quit();
+        }
+      }, 6000);
+    });
+  }
+
+  mainWindow.loadURL(url);
+}
+
+function installMenu() {
+  const template = [
+    {
+      label: APP_NAME,
+      submenu: [
+        { role: 'about', label: `关于${APP_NAME}` },
+        { type: 'separator' },
+        { role: 'hide', label: `隐藏${APP_NAME}` },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '显示全部' },
+        { type: 'separator' },
+        { role: 'quit', label: `退出${APP_NAME}` },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新载入' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'zoom', label: '缩放' },
+        { role: 'close', label: '关闭' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+app.setAboutPanelOptions({
+  applicationName: APP_NAME,
+  applicationVersion: app.getVersion(),
+  version: app.getVersion(),
+  credits: '本地证件照与试卷处理工具 · 图片只在本机处理',
+});
+
+if (IS_WIN) app.setAppUserModelId('com.antbox.toolbox');
+
+app.whenReady().then(async () => {
+  try {
+    if (IS_MAC) installMenu();
+    else Menu.setApplicationMenu(null);
+    const { server, port } = await startStaticServer(path.join(RESOURCES, 'web'));
+    staticServer = server;
+    const kernel = await ensureKernel();
+    console.log(`[app] kernel ${kernel.reused ? 'reused' : 'spawned'}, web on ${port}`);
+    createWindow(`http://127.0.0.1:${port}/toolbox/idphoto`);
+  } catch (error) {
+    console.error(error);
+    dialog.showErrorBox(`${APP_NAME} 启动失败`, String(error && error.stack ? error.stack : error));
+    app.quit();
+  }
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});
+
+app.on('before-quit', () => {
+  if (staticServer) {
+    staticServer.close();
+    staticServer = null;
+  }
+  if (kernelSpawned && kernelProc) {
+    try {
+      kernelProc.kill('SIGTERM');
+    } catch (error) {
+      console.warn('[kernel] kill failed:', error.message);
+    }
+    kernelProc = null;
+  }
+});

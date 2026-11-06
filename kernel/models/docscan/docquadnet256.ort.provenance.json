@@ -1,0 +1,14 @@
+{
+  "name": "DocQuadNet-256 四角检测（MakeACopy 训练权重，本仓命名为 docquadnet256.ort）",
+  "source": "https://github.com/egdels/OSS-DocumentScanner/blob/main/docquad-integration/model/docquadnet256_trained_opset17.ort",
+  "sourceRevision": "237f413fc73fcd9e580e3d1f280ff56908bb076c",
+  "sourceModelSha256": "aaef348eb81709d26f7e8974401795b141d70ba88bc69792c779fbae102eadaa",
+  "conversion": {
+    "tool": "无转换：直接取上游 .ort（ONNX Runtime Mobile 格式）",
+    "version": "onnxruntime 实测 CPU 加载；输入 1×3×256×256 RGB 0..1，输出 corner_heatmaps 1×4×64×64 + mask_logits",
+    "opset": 17
+  },
+  "onnxSha256": "aaef348eb81709d26f7e8974401795b141d70ba88bc69792c779fbae102eadaa",
+  "license": "Apache-2.0",
+  "licenseFile": "https://github.com/egdels/OSS-DocumentScanner/blob/main/LICENSE（MakeACopy 应用与集成包均为 Apache-2.0；F-Droid 元数据亦标注 Apache-2.0）"
+}

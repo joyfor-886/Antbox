@@ -1,0 +1,52 @@
+appId: com.antbox.toolbox
+productName: 蚂蚁工具箱
+copyright: 本地证件照与试卷处理工具
+directories:
+  output: release-win
+# NSIS 默认 normal 压缩；maximum 用 LZMA，安装包能再小一截（构建时间换体积）。
+compression: maximum
+# Electron 自带 55 份 locale，全量 49MB；产品只有简中/繁中，保留 en-US 作为兜底。
+electronLanguages:
+  - zh-CN
+  - zh-TW
+  - en-US
+files:
+  - main.js
+  - preload.js
+  - package.json
+extraResources:
+  - from: build-win/web
+    to: web
+    filter:
+      - "**/*"
+      - "!**/*.map"
+      # web/public/hg.png 3.5MB，仓库内无任何引用，是遗留样图；不删源码，只在打包时排除。
+      - "!hg.png"
+      - "!**/hg.png"
+  - from: build-win/kernel
+    to: kernel
+    filter:
+      - "**/*"
+      # 构建机自检时 runtime_hook 写在 dist 旁的运行日志，不能跟着出货。
+      - "!*.log"
+      - "!**/*.log"
+win:
+  icon: build/icon.ico
+  executableName: AntBox
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-Windows-x64-${version}-Setup.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: 蚂蚁工具箱
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  runAfterFinish: false
+  deleteAppDataOnUninstall: false

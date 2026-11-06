@@ -1,4 +1,4 @@
-"""能力名 `name@version` 的解析与分发（合同 §4.1），docscan 的桩，和 C-1 打印门禁。
+"""能力名 `name@version` 的解析与分发（合同 §4.1）与 docscan 的桩。
 
 这一层是 M4 的接线面：宿主按 `name@version` 广播（`CapabilityRegistry.cs:23-25`），
 门禁只放行广播过的引用（`DesktopCapabilityGate.cs:92-120`）。所以**今天就得把形态钉住**，
@@ -15,7 +15,6 @@ from kernel.api.staging import Staging
 from kernel.capabilities import REGISTRY
 from kernel.capabilities.context import Context
 from kernel.capabilities.docscan import edge_not_found, needs_review
-from kernel.capabilities.print import blocking_pages
 from kernel.capabilities.registry import Registry
 
 
@@ -34,9 +33,9 @@ def test_every_registered_name_carries_a_version():
         assert cap.name.startswith("toolbox."), cap.ref
 
 
-def test_all_four_contract_namespaces_are_present():
+def test_all_three_contract_namespaces_are_present():
     modules = {c.module for c in REGISTRY.list()}
-    assert {"idphoto", "docscan", "print", "kernel"} <= modules
+    assert {"idphoto", "docscan", "kernel"} <= modules
     assert {"toolbox.idphoto.detect_face@1", "toolbox.idphoto.matting@1",
             "toolbox.idphoto.blur_check@1", "toolbox.idphoto.swap_bg@1"} <= {
                 c.ref for c in REGISTRY.by_module("idphoto")}
@@ -94,19 +93,18 @@ def test_duplicate_registration_is_internal_error():
 
 def test_input_must_be_an_object(ctx):
     with pytest.raises(KernelError) as ex:
-        REGISTRY.invoke("toolbox.print.submit@1", ["not", "an", "object"], ctx)
+        REGISTRY.invoke("toolbox.kernel.status@1", ["not", "an", "object"], ctx)
     assert ex.value.code == "BAD_REQUEST"
 
 
 # ── docscan 桩：注册了，但明说没实现 ────────────────────────────────────────
-DOCSCAN_STUBS = ("toolbox.docscan.classify_enhance@1", "toolbox.docscan.erase_handwriting@1",
-                 "toolbox.docscan.scan@1")
+DOCSCAN_STUBS = ("toolbox.docscan.erase_handwriting@1", "toolbox.docscan.scan@1")
 
 
 def test_docscan_stubs_are_registered_and_say_not_implemented(ctx):
-    """M0 接完几何段之后，仍是桩的三条：增强/擦除/整页流水线（擦除归 M2，C-2）。"""
+    """几何段与增强段接线之后，仍是桩的两条：擦除/整页流水线（擦除归 M2，C-2）。"""
     stubs = [c for c in REGISTRY.by_module("docscan") if c.state == "not_implemented"]
-    assert {c.ref for c in stubs} <= set(DOCSCAN_STUBS) | {"toolbox.docscan.dewarp@1.0"}
+    assert {c.ref for c in stubs} <= set(DOCSCAN_STUBS)
     for cap in stubs:
         with pytest.raises(KernelError) as ex:
             REGISTRY.invoke(cap.ref, {"image": "sha256:" + "1" * 64}, ctx)
@@ -121,10 +119,14 @@ def test_docscan_stubs_are_registered_and_say_not_implemented(ctx):
 def test_wired_docscan_capabilities_have_handlers():
     ready = [c for c in REGISTRY.by_module("docscan") if c.state == "ready"]
     assert {"toolbox.docscan.detect@1.0", "toolbox.docscan.rectify@1.0",
-            "toolbox.docscan.export_pdf@1.0"} <= {c.ref for c in ready}
+            "toolbox.docscan.export_pdf@1.0",
+            "toolbox.docscan.classify_enhance@1.0",
+            "toolbox.docscan.dewarp@1.0",
+            "toolbox.docscan.detect_curves@1.0",
+            "toolbox.docscan.dewarp_curves@1.0"} <= {c.ref for c in ready}
     for cap in ready:
         assert callable(cap.handler), f"{cap.ref} 标了 ready 却没接线"
-        assert "geometry" in cap.note or "shared/pdf" in cap.note
+        assert "geometry" in cap.note or "shared/pdf" in cap.note or "color" in cap.note
 
 
 def test_docscan_weight_table_is_registered_at_wiring_time():
@@ -136,9 +138,11 @@ def test_docscan_weight_table_is_registered_at_wiring_time():
     from kernel.engine.docscan import geometry
     from kernel.shared import paths
     rows = {r["weight"]: r for r in paths.weights_status("docscan")}
-    assert set(rows) >= {geometry.UVDOC_WEIGHT}
-    assert not [w for w in rows if w.endswith(".onnx")], \
-        "找边不许再登记权重（DocAligner 三枚 ONNX 2026-10-17 因许可出局，见 §6 C-4）"
+    assert set(rows) >= {geometry.UVDOC_WEIGHT, geometry.UVDOC_TORCH_WEIGHT}
+    # 2026-11-06：运行态 UVDoc 改发 ONNX（onnxruntime 随包）；DocAligner 找边
+    # 权重（fastvit / lcnet050 / lcnet100）仍然不许回来（§6 C-4，2026-10-17 出局）。
+    banned = ("fastvit", "lcnet050", "lcnet100")
+    assert not [w for w in rows if any(b in w for b in banned)]
     for row in rows.values():
         assert row["put_it_at"] and row["why"]
     assert len(paths.EXPECTED_WEIGHTS["docscan"]) == len(set(paths.EXPECTED_WEIGHTS["docscan"]))
@@ -172,46 +176,6 @@ def test_setup_code_tells_where_to_put_the_weight():
 def test_domain_table(code, domain):
     from kernel.api import errors
     assert errors.domain_of(code) == domain
-
-
-# ── C-1 打印提示（2026-10-18 改判：不阻断） ─────────────────────────────────
-def test_print_advisory_when_any_page_needs_review(ctx):
-    pages = [{"page": 1, "status": "done"}, {"page": 2, "status": "needs_review"}]
-    with pytest.raises(KernelError) as ex:
-        REGISTRY.invoke("toolbox.print.submit@1", {"pages": pages}, ctx)
-    err = ex.value
-    assert err.code == "CAPABILITY_NOT_IMPLEMENTED"   # 缺输出端，不是被 C-1 拦
-    assert err.details["gate"] == "advisory"
-    assert err.details["warnings"][0]["index"] == 1
-    assert err.details["total_pages"] == 2
-
-
-def test_print_advisory_when_erase_quality_failed(ctx):
-    pages = [{"page": 1, "status": "done", "erase_quality": {"passed": False}}]
-    with pytest.raises(KernelError) as ex:
-        REGISTRY.invoke("toolbox.print.submit@1", {"pages": pages}, ctx)
-    assert ex.value.code == "CAPABILITY_NOT_IMPLEMENTED"
-    assert "擦除质检不合格" in ex.value.details["warnings"][0]["why"]
-
-
-def test_print_admits_not_wired_with_no_warnings(ctx):
-    """全绿 → 没有 C-1 警告；mac 上真送印未验证（§11），这里不许假成功。"""
-    pages = [{"page": 1, "status": "done"}, {"page": 2, "status": "done"}]
-    with pytest.raises(KernelError) as ex:
-        REGISTRY.invoke("toolbox.print.submit@1", {"pages": pages}, ctx)
-    assert ex.value.code == "CAPABILITY_NOT_IMPLEMENTED"
-    assert ex.value.details["gate"] == "advisory"
-    assert ex.value.details["warnings"] == []
-
-
-def test_missing_pages_is_warned_not_blocked(ctx):
-    """没带 pages 只提示；入口仍然可用（用户自治）。"""
-    assert blocking_pages({})[0]["status"] == "unknown"
-    with pytest.raises(KernelError) as ex:
-        REGISTRY.invoke("toolbox.print.submit@1", {}, ctx)
-    assert ex.value.code == "CAPABILITY_NOT_IMPLEMENTED"
-    assert ex.value.details["gate"] == "advisory"
-    assert ex.value.details["warnings"][0]["status"] == "unknown"
 
 
 # ── 序列化形状：页面读得到才算数 ────────────────────────────────────────────

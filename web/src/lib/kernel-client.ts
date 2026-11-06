@@ -111,6 +111,56 @@ export type KernelStatusReport = {
   missing?: KernelWeightRow[];
 };
 
+// ── 本地模型库（BYOM）───────────────────────────────────────────────────────
+// 内核只回元数据/安装态；权重由用户从模型页下载后在本机安装。
+export type ModelFileInfo = {
+  name: string;
+  bytes?: number | null;
+  actualBytes?: number | null;
+  sha256?: string | null;
+  present?: boolean;
+};
+
+export type ModelEntry = {
+  id: string;
+  name: string;
+  task: 'upscale' | 'face-restore' | string;
+  runtime: 'onnx' | 'custom' | string;
+  scale?: number;
+  license?: string;
+  licenseNote?: string;
+  commercialUse?: 'allowed' | 'unknown' | 'forbidden' | string;
+  sourceUrl?: string;
+  mirrorUrl?: string;
+  notes?: string;
+  warning?: string;
+  files: ModelFileInfo[];
+  installable?: boolean;
+  recommended?: boolean;
+  installed?: boolean;
+  installedState?: 'ready' | 'broken' | 'missing' | string;
+  installedAt?: number | null;
+  installedFiles?: ModelFileInfo[];
+  custom?: boolean;
+};
+
+export type InstalledModel = ModelEntry & {
+  status: 'ready' | 'broken';
+  bytes?: number;
+  dir?: string;
+  licenseNote?: string;
+};
+
+export type ModelsReport = {
+  catalog: ModelEntry[];
+  installedAll: InstalledModel[];
+  installed: InstalledModel[];
+  root: string;
+  maxUploadMb: number;
+  catalogError?: string | null;
+  policy?: { hostWeights?: boolean; userInstalled?: boolean; hashChecked?: boolean };
+};
+
 // ────────────────────────────────────────────────────────────────────────────
 // 4. 传输层接口：这是 M4 唯一会被替换的东西。页面永远看不到它。
 // ────────────────────────────────────────────────────────────────────────────
@@ -126,6 +176,9 @@ export interface KernelTransport {
     signal?: AbortSignal,
   ): Promise<KernelResult<TResponse>>;
   uploadImage(source: Blob, opts?: UploadImageOptions): Promise<KernelResult<ImageHandle>>;
+  listModels(signal?: AbortSignal): Promise<KernelResult<ModelsReport>>;
+  installModel(form: FormData, signal?: AbortSignal): Promise<KernelResult<InstalledModel>>;
+  removeModel(id: string, signal?: AbortSignal): Promise<KernelResult<{ removed: string }>>;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -169,6 +222,26 @@ export function kernelStagedUrl(handleId: string): string {
 }
 
 /**
+ * 句柄存活探测（最近批次恢复用）。两个内核特性决定了不能简单用 HEAD 或 res.ok：
+ *   - 未实现 HEAD，会回 501；
+ *   - 句柄失效这类错误也回 HTTP 200，只是带 `X-Anttoolbox-Error` 头和 JSON 信封。
+ * 所以用 GET 拿到响应头后立即中止 body，按错误头/JSON 信封判死。
+ */
+export async function probeStagedHandle(handleId: string): Promise<boolean> {
+  const controller = new AbortController();
+  try {
+    const res = await fetch(kernelStagedUrl(handleId), { method: 'GET', signal: controller.signal });
+    return res.ok
+      && !res.headers.get('X-Anttoolbox-Error')
+      && !(res.headers.get('Content-Type') ?? '').includes('application/json');
+  } catch {
+    return false;
+  } finally {
+    controller.abort();
+  }
+}
+
+/**
  * 开发态端点约定。**内核 `kernel/api/` 目前是空壳**（见 kernel/api/__init__.py），
  * 这两个端点 + 上传端点等内核在 M-1/M0 补齐。路径与 M4 宿主转发口径对齐
  * （Antot 宿主 `invoke` 打 `POST /api/v1/tasks`），换传输端时内核无需改路由。
@@ -179,8 +252,12 @@ export function kernelStagedUrl(handleId: string): string {
 const DEV_STATUS_PATH = '/api/status';
 const DEV_TASK_PATH = '/api/v1/tasks';
 const DEV_UPLOAD_PATH = '/api/images';
+const DEV_MODELS_PATH = '/api/models';
+const DEV_MODEL_INSTALL_PATH = '/api/models/install';
+const DEV_MODEL_REMOVE_PATH = '/api/models/remove';
 
-const DEV_TIMEOUT_MS = 15000;
+// 本地模型推理/上传可能比普通能力慢；超时只用于「内核卡死」，不用于网络不可达。
+const DEV_TIMEOUT_MS = 120000;
 
 function isAbortError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { name?: string }).name === 'AbortError';
@@ -201,8 +278,8 @@ function classifyError(err: unknown, httpStatus?: number): KernelFailure {
   // fetch 抛 TypeError = DNS/拒连/CORS —— 一律视为「内核没起来 / 不可达」
   return {
     code: 'kernel_unreachable',
-    message: `连不上内核（${KERNEL_ORIGIN}）：${err instanceof Error ? err.message : String(err)}。` +
-      ' 请在内核仓库根跑 `python -m kernel.cli status` 看状态。',
+    message: `连不上本机内核（${KERNEL_ORIGIN}）：${err instanceof Error ? err.message : String(err)}。` +
+      ' 请重启工具箱；如果仍连不上，请查看应用日志。',
     retryable: true,
   };
 }
@@ -214,9 +291,10 @@ class DevHttpTransport implements KernelTransport {
     path: string,
     init: RequestInit,
     signal?: AbortSignal,
+    timeoutMs = DEV_TIMEOUT_MS,
   ): Promise<KernelResult<T>> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), DEV_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onOuterAbort = () => controller.abort();
     signal?.addEventListener('abort', onOuterAbort);
     try {
@@ -281,6 +359,26 @@ class DevHttpTransport implements KernelTransport {
     if (opts?.module) form.append('module', opts.module);
     return this.requestJson<ImageHandle>(DEV_UPLOAD_PATH, { method: 'POST', body: form }, opts?.signal);
   }
+
+  listModels(signal?: AbortSignal): Promise<KernelResult<ModelsReport>> {
+    return this.requestJson<ModelsReport>(
+      DEV_MODELS_PATH,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      signal,
+    );
+  }
+
+  installModel(form: FormData, signal?: AbortSignal): Promise<KernelResult<InstalledModel>> {
+    return this.requestJson<InstalledModel>(DEV_MODEL_INSTALL_PATH, { method: 'POST', body: form }, signal);
+  }
+
+  removeModel(id: string, signal?: AbortSignal): Promise<KernelResult<{ removed: string }>> {
+    return this.requestJson<{ removed: string }>(
+      DEV_MODEL_REMOVE_PATH,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ id }) },
+      signal,
+    );
+  }
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -323,6 +421,25 @@ class AntMateHostTransport implements KernelTransport {
       { module: opts?.module, size: source.size },
       opts?.signal,
     );
+  }
+
+  private unsupported<T>(message: string): Promise<KernelResult<T>> {
+    return Promise.resolve({
+      ok: false,
+      error: { code: 'capability_not_registered', message, retryable: false },
+    });
+  }
+
+  listModels(): Promise<KernelResult<ModelsReport>> {
+    return this.unsupported('宿主模式暂未接入本地模型库；开发态请直连内核。');
+  }
+
+  installModel(): Promise<KernelResult<InstalledModel>> {
+    return this.unsupported('宿主模式暂未接入模型安装；开发态请直连内核。');
+  }
+
+  removeModel(): Promise<KernelResult<{ removed: string }>> {
+    return this.unsupported('宿主模式暂未接入模型库；开发态请直连内核。');
   }
 }
 
@@ -382,6 +499,19 @@ export const kernelClient = {
    */
   uploadImage(source: Blob, opts?: UploadImageOptions): Promise<KernelResult<ImageHandle>> {
     return selectTransport().uploadImage(source, opts);
+  },
+
+  /** 本地模型库：只回元数据/安装态，权重由用户自己安装。 */
+  listModels(signal?: AbortSignal): Promise<KernelResult<ModelsReport>> {
+    return selectTransport().listModels(signal);
+  },
+
+  installModel(form: FormData, signal?: AbortSignal): Promise<KernelResult<InstalledModel>> {
+    return selectTransport().installModel(form, signal);
+  },
+
+  removeModel(id: string, signal?: AbortSignal): Promise<KernelResult<{ removed: string }>> {
+    return selectTransport().removeModel(id, signal);
   },
 
   /** 上传并调能力的便捷两步式封装：先拿 handle，再把 handle.id 放进 input.image。 */

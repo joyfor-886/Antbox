@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'path';
 
 // 最小 Web 壳：开发态页面**直连**内核 http://127.0.0.1:26791（跨域由内核侧发 CORS，
@@ -8,7 +7,7 @@ import { resolve } from 'path';
 // 泄漏进构建配置，M4 换成宿主签名转发时又要返工。传输细节只允许活在
 // src/lib/kernel-client.ts 的开发态实现里。
 export default defineConfig({
-  plugins: [tailwindcss(), react()],
+  plugins: [react()],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),

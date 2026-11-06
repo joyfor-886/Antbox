@@ -1,0 +1,16 @@
+{
+  "name": "antbox-desktop",
+  "version": "0.0.1-alpha",
+  "private": true,
+  "description": "蚂蚁工具箱本地桌面版",
+  "author": "AntBox",
+  "main": "main.js",
+  "scripts": {
+    "dist:win": "electron-builder --win nsis --x64 --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.4.0",
+    "electron": "44.9.1",
+    "electron-builder": "^26.15.3"
+  }
+}

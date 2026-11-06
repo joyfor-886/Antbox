@@ -55,7 +55,7 @@ def test_braille_white_page_manual_quad_rectifies_to_a4():
     check = G.check_quad(rgb, quad)
     assert check["quad"] is not None
 
-    out = G.rectify(rgb, quad)
+    out = G.rectify(rgb, quad, paper="a4")
     height, width = out["image"].shape[:2]
     assert height > width, "A4 白纸页应输出竖版"
     assert width >= 2000 and height >= 3000, "应至少保持 300dpi A4 量级"

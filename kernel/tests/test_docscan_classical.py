@@ -63,7 +63,12 @@ def test_rotated_page_is_not_replaced_by_its_axis_aligned_box(tilt):
     """歪得越狠越容易退化成轴对齐包围盒 —— 那条框面积会比纸大一大截，必须看出区别。"""
     rgb, q = flat_page(tilt=tilt, margin=80)
     res = G.find_edges(rgb)
-    assert res["flags"] == [], res["flags"]
+    # 这张合成图旋转后四角本来就落在画外，现在会被判成「纸张超出照片范围」。
+    # 本测试只关心四角没有退化成轴对齐包围盒，允许出现这一条提示性 flag。
+    assert set(res["flags"]) <= {"page_out_of_frame"}, res["flags"]
+    if res["flags"]:
+        assert res["needs_review"] is True
+        assert "超出照片范围" in (res["reason"] or "")
     assert err_px(res["quad"], q) < 15.0, err_px(res["quad"], q)
     box = np.array([[0, 0], [rgb.shape[1] - 1, 0], [rgb.shape[1] - 1, rgb.shape[0] - 1],
                     [0, rgb.shape[0] - 1]], np.float32)

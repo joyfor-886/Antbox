@@ -19,7 +19,7 @@ from kernel.shared import KERNEL_VERSION, imageio, inference, paths
 
 def status_report(prefer: str | None = None, *, serving: dict | None = None,
                   staging: "staging_mod.Staging | None" = None) -> dict:
-    """合同 §4.3：内核版本、四个能力域的权重就绪（**缺哪个、该放哪儿**）、
+    """合同 §4.3：内核版本、各能力域的权重就绪（**缺哪个、该放哪儿**）、
     provider 探测结果与是否发生降级。**这条函数不许抛异常** —— 状态端点挂了，
     页面就只剩「连不上内核」，把「装机没配全」这种可修的状变成不可修的谜。
     """
@@ -268,6 +268,56 @@ def upload(store: "staging_mod.Staging", body: bytes, content_type: str) -> dict
             "后续能力调用可能读不出来；支持 JPEG/PNG/BMP/TIFF/WEBP"
             f"（HEIC 需要 pillow-heif：{'已装' if formats_heif() else '未装'}）")]
     return out
+
+
+# ── 本地模型库（BYOM：只登记元数据，用户自己安装权重）────────────────────────
+
+def models_report() -> dict:
+    from kernel.shared import model_registry
+    return model_registry.report()
+
+
+def install_model(body: bytes, content_type: str) -> dict:
+    from kernel.api import multipart
+    from kernel.shared import model_registry
+
+    parts, problems = multipart.parse(body, content_type)
+    file_parts = [p for p in parts if p.is_file and p.name == "file"]
+    if not file_parts:
+        raise KernelError(
+            "BAD_REQUEST",
+            "没收到模型文件。请用 multipart/form-data，文件字段名 `file`；"
+            f"解析到的片段：{[p.name for p in parts] or '（无）'}"
+            + (f"；问题：{'; '.join(problems)}" if problems else ""),
+            retryable=False, details={"problems": problems})
+    part = file_parts[0]
+    fields = {p.name: p.data.decode("utf-8", "replace")
+              for p in parts if not p.is_file and p.name}
+    model_id = (fields.get("modelId") or "").strip()
+    if model_id and model_id != "custom":
+        return model_registry.install_catalog(model_id, part.filename or "model.onnx", part.data)
+    scale = fields.get("scale") or "2"
+    try:
+        scale_i = int(scale)
+    except ValueError:
+        scale_i = 2
+    return model_registry.install_custom(
+        fields.get("name") or "自定义模型",
+        part.filename or "model.onnx",
+        part.data,
+        scale=scale_i,
+        task=fields.get("task") or "upscale",
+    )
+
+
+def remove_model(payload: dict) -> dict:
+    from kernel.shared import model_registry
+    if not isinstance(payload, dict):
+        raise KernelError("BAD_REQUEST", "删除模型要发 JSON 对象 {id}", retryable=False)
+    model_id = payload.get("id")
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise KernelError("BAD_REQUEST", "删除模型缺少 id", retryable=False)
+    return model_registry.remove(model_id.strip())
 
 
 def _describe_safely(path):

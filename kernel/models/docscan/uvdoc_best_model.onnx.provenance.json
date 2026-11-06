@@ -1,0 +1,14 @@
+{
+  "name": "UVDoc best_model（弯曲拉直，本仓 ONNX 化后命名为 uvdoc_best_model.onnx）",
+  "source": "https://github.com/tanguymagne/UVDoc/blob/main/model/best_model.pkl",
+  "sourceRevision": "4c9b82b537057aff2526e6dd118a847cdd072e82",
+  "sourceModelSha256": "7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23",
+  "conversion": {
+    "tool": "torch.onnx.export（legacy exporter，dynamo=False）",
+    "version": "torch 2.15.0 导出，onnxruntime 实测 CPU 推理；与 torch 输出 maxdiff 1.4e-6（随机输入）",
+    "opset": 17
+  },
+  "onnxSha256": "eba5e1d46df05f25f8be7738159ab2808ac756d0e878e2cf325f976446ec55d4",
+  "license": "MIT",
+  "licenseFile": "https://github.com/tanguymagne/UVDoc/blob/main/LICENSE（\"MIT License, Copyright (c) 2023 Tanguy MAGNE\"；权重与仓库同许可）"
+}

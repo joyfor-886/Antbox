@@ -124,5 +124,26 @@
     "sourceTitle": "常用标准寸照尺寸（店内口径）",
     "checkedAt": "2026-10-19",
     "standard": true
+  },
+  {
+    "id": "standard-5in",
+    "label": "五寸",
+    "category": "标准寸照",
+    "widthMm": 88.9,
+    "heightMm": 127,
+    "widthPx": 1050,
+    "heightPx": 1500,
+    "dpi": 300,
+    "fileLimitKb": null,
+    "bg": [
+      "白",
+      "蓝",
+      "红"
+    ],
+    "note": "五寸照片；3.5×5 英寸（88.9×127mm），按 300dpi 换算 1050×1500px。",
+    "source": "",
+    "sourceTitle": "常用照片尺寸（店内口径）",
+    "checkedAt": "2026-10-20",
+    "standard": true
   }
 ]

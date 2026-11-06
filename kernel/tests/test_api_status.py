@@ -53,35 +53,35 @@ def test_provider_degradation_is_visible(report):
 
 
 def test_capability_domains_are_all_reported(report):
-    """四个能力域都要在报告里出现：idphoto 就绪、docscan 几何段已接线（M0）、
-    print 只有门禁、kernel 自述。"""
+    """三个能力域都要在报告里出现：idphoto 就绪、docscan 几何段已接线（M0）、
+    kernel 自述；送印由桌面壳接管，不再出现在内核能力清单里。"""
     by_module = {}
     for cap in report["capabilities"]:
         by_module.setdefault(cap["module"], []).append(cap["state"])
-    assert set(by_module) >= {"idphoto", "docscan", "print", "kernel"}
+    assert set(by_module) >= {"idphoto", "docscan", "kernel"}
+    assert "print" not in by_module
     assert set(by_module["idphoto"]) == {"ready"}
-    # M0 接线后：detect/rectify/export_pdf 是 ready，拉直按 D-4 视本机 torch 而定，
-    # 增强/擦除/整页流水线三条仍是桩 —— 「注册了但没实现」必须继续如实显示。
+    # detect/rectify/export_pdf/classify_enhance/dewarp/dewarp_curves 都是 ready
+    #（拉直新增无模型文本行档，不再随 torch 缺席降级）；擦除/整页流水线仍是桩。
     docscan = {c["ref"]: c["state"] for c in report["capabilities"] if c["module"] == "docscan"}
     assert docscan["toolbox.docscan.detect@1.0"] == "ready"
     assert docscan["toolbox.docscan.rectify@1.0"] == "ready"
     assert docscan["toolbox.docscan.export_pdf@1.0"] == "ready"
+    assert docscan["toolbox.docscan.classify_enhance@1.0"] == "ready"
+    assert docscan["toolbox.docscan.dewarp@1.0"] == "ready"
+    assert docscan["toolbox.docscan.detect_curves@1.0"] == "ready"
+    assert docscan["toolbox.docscan.dewarp_curves@1.0"] == "ready"
     assert docscan["toolbox.docscan.erase_handwriting@1"] == "not_implemented"
     assert "not_implemented" in set(docscan.values()) and "ready" in set(docscan.values())
 
 
-def test_dewarp_state_matches_whether_torch_ships(report):
-    """§D-4：不带 torch 时，拉直在**能力清单**里显示为「未随包提供」，
-    不许显示成「已尝试且无需拉直」，也不许整条从清单里消失。"""
-    import importlib.util
-
+def test_dewarp_is_ready_even_without_torch(report):
+    """拉直不能再依赖 torch：文本行档无模型随包可用，能力清单必须一直是 ready。"""
     dewarp = [c for c in report["capabilities"] if c["ref"] == "toolbox.docscan.dewarp@1.0"]
     assert len(dewarp) == 1, "拉直这条必须在册 —— 消失就等于装看不见"
-    shipped = importlib.util.find_spec("torch") is not None
-    assert dewarp[0]["state"] == ("ready" if shipped else "not_implemented")
-    if not shipped:
-        assert "未随包提供" in dewarp[0]["note"]
-        assert "ANTTOOLBOX_PACK_TORCH" in dewarp[0]["note"]
+    assert dewarp[0]["state"] == "ready"
+    assert "text" in dewarp[0]["note"] or "文本行" in dewarp[0]["note"]
+    assert "UVDoc" in dewarp[0]["note"]               # 模型档仍在，只是可选
 
 
 def test_serving_block_says_loopback_only(report):
@@ -114,7 +114,7 @@ def test_algo_const_check_catches_a_stale_constant(monkeypatch):
     result = handlers.algo_const_check()
     hit = [m for m in result["mismatches"] if m["name"] == "EYE_SHARP_MIN"]
     assert hit, "阈值被改动却没抓到 = 守卫是假的"
-    assert hit[0]["in_source"] == 160.0
+    assert hit[0]["in_source"] == 100.0
     assert hit[0]["in_process"] == 150.0
     assert hit[0]["pyc"].endswith(".pyc")
     assert result["ok"] is False

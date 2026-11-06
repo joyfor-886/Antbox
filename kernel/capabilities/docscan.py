@@ -117,24 +117,26 @@ def _detect_reason(res: dict):
 
 # ── 1. 找边 ────────────────────────────────────────────────────────────────
 def detect(ctx, input: dict) -> dict:
-    """`toolbox.docscan.detect@1.0`：**无模型**检角 + 与置信度无关的几何自检。
+    """`toolbox.docscan.detect@1.0`：找边 + 与置信度无关的几何自检。
 
     判不出来**不是错误**：返回 `quad:null` + `needs_review:true` + `reason`，
     让页面把「重拍 / 拖四角」这条产品动作做出来（§4.4 algorithm 域）。
 
-    2026-10-17 起找边不再有权重可缺：DocAligner 三枚 ONNX 因许可未闭环出局，
-    这一条改跑 `engine/docscan/classical.py`，所以 `WEIGHT_MISSING` 在这条能力上
-    已经不可能出现（`weight` 恒为 null，字段留着是给界面不改形状用的）。
+    `model` 三档：`auto`（默认）先跑 DocQuadNet-256 四角模型，四角过自检且没有结构硬伤
+    就采用，否则落回经典档；`classical` 只跑无模型几何档；`docquadnet256` 显式指定模型档，
+    不可用/被否决时同样落回经典档（`quad_model` 会写明原因）。响应里的 `model`/`weight`
+    如实写**实际给四角的那一档**，`quad_source` 说明来源（字段只加不减）。
     """
     from kernel.engine.docscan import geometry
 
     ref = ctx.image_from(input)
-    model = str(input.get("model") or geometry.EDGE_MODEL)
-    if model != geometry.EDGE_MODEL:
+    model = str(input.get("model") or "auto").strip().lower()
+    if model not in geometry.EDGE_MODELS:
         raise KernelError("BAD_REQUEST",
-                          f"model 只有 {geometry.EDGE_MODEL!r} 一档（无模型几何档）："
-                          "heatmap / point 是 DocAligner 的两档，权重已因许可出局、不再提供",
-                          retryable=False, details={"allowed": [geometry.EDGE_MODEL],
+                          f"model 只有 {geometry.EDGE_MODELS} 三档：auto 优先四角模型、"
+                          "classical 只跑经典档、docquadnet256 只跑模型；heatmap / point 是 "
+                          "DocAligner 的两档，权重已因许可出局、不再提供",
+                          retryable=False, details={"allowed": list(geometry.EDGE_MODELS),
                                                     "got": model})
 
     res = geometry.find_edges(ref.rgb, model=model)
@@ -150,7 +152,10 @@ def detect(ctx, input: dict) -> dict:
                     "check_ms": _ms(res["timings"]["check"])},
         "reason_detail": res.get("reason"),
         "confidence_threshold": geometry.CONF_THRESHOLD,
-        "model": model, "weight": res["weight"],
+        "model": res.get("model"),
+        "weight": res["weight"],
+        "quad_source": res.get("quad_source"),
+        "quad_model": res.get("quad_model"),
         "metrics": res.get("metrics") or {},
     }
     if reason == REASON_EDGE_NOT_FOUND:
@@ -165,38 +170,28 @@ def detect(ctx, input: dict) -> dict:
 
 
 # ── 2. 透视校正 ────────────────────────────────────────────────────────────
-def _content_rect(cv2, ordered_quad, quad_used, size):
-    """把**原始四角**（不含外扩）映射进输出，得到内容矩形。
-
-    算法与 `geometry.rectify` 内部算 `margin_px` 时用的是同一个变换：
-    外扩后的 `quad_used` 恰好铺满输出画框，所以这里按同一组对应点重建 M 即可，
-    不必回头改 engine 的返回值。`content_cut` 就是这个矩形 —— 界面用它显示
-    「安全边在这儿、再往外就是切内容」。
-    """
-    w, h = size
-    dst = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32)
-    M = cv2.getPerspectiveTransform(np.asarray(quad_used, np.float32), dst)
-    inner = cv2.perspectiveTransform(
-        np.asarray(ordered_quad, np.float32).reshape(-1, 1, 2), M).reshape(-1, 2)
-    x0 = int(max(0.0, np.floor(inner[:, 0].min())))
-    y0 = int(max(0.0, np.floor(inner[:, 1].min())))
-    x1 = int(min(w - 1.0, np.ceil(inner[:, 0].max())))
-    y1 = int(min(h - 1.0, np.ceil(inner[:, 1].max())))
-    return {"x": x0, "y": y0, "w": max(0, x1 - x0 + 1), "h": max(0, y1 - y0 + 1)}
-
-
 def rectify(ctx, input: dict) -> dict:
-    """`toolbox.docscan.rectify@1.0`：透视校正到 A4，自带 ≥2mm 安全边（实测现成件 0 张自带）。
+    """`toolbox.docscan.rectify@1.0`：透视校正，自带 ≥2mm 安全边（实测现成件 0 张自带）。
+
+    `paper="auto"`（默认）保持纸的真实比例，**不再强制拉伸成 A4**；`paper="a4"` 才出
+    2480×3508。`dpi` 按成品长边如实估算（auto 档可能是 137dpi，不再一律写 300）。
 
     `quad` 由 detect 自动给出或页面手动拖出，**两条都过同一个几何自检**（C-4 裁定 3）。
     自检判疑时这一条**不硬拦**：成品照样出（页面得让人看到裁完是什么样），
-    但 `needs_review` 与 NEEDS_REVIEW 警告必须带上，C-1 打印门禁据此拦送印。
-    """
-    import cv2
+    但 `needs_review` 与 NEEDS_REVIEW 警告必须带上；打印/导出前由界面提示人工确认。
 
+    直线修正（正文倾斜）在校正之后做：文本行 ≥3 行、|角| 在 0.3°~5°、行间 MAD ≤0.7° 才转，
+    否则 `skew_applied=false` 并把原因写进 `skew_reason`（量不出就不动，绝不猜）。
+    """
     from kernel.engine.docscan import geometry
 
     ref = ctx.image_from(input)
+    paper = str(input.get("paper") or "auto").strip().lower()
+    if paper not in geometry.PAPERS:
+        raise KernelError("BAD_REQUEST",
+                          f"`paper` 只能是 {geometry.PAPERS}，收到 {input.get('paper')!r}",
+                          retryable=False,
+                          details={"allowed": list(geometry.PAPERS)})
     quad = _quad_input(input)
     ordered = geometry.order_points(quad)                  # TL/TR/BR/BL，与 detect 同口径
     chk = geometry.check_quad(ref.rgb, ordered)
@@ -204,36 +199,43 @@ def rectify(ctx, input: dict) -> dict:
         raise edge_not_found(chk.get("reason") or "四角不可用", flags=chk["flags"])
 
     t0 = time.perf_counter()
-    res = geometry.rectify(ref.rgb, ordered)
+    res = geometry.rectify(ref.rgb, ordered, paper=paper)
     rectify_ms = _ms(time.perf_counter() - t0)
     arr = res["image"]
     h, w = int(arr.shape[0]), int(arr.shape[1])
 
     dst_file = _tmp_path(".jpg")
     try:
-        imageio.save_image(arr, dst_file, dpi=geometry.TARGET_DPI)
+        imageio.save_image(arr, dst_file, dpi=int(res["dpi"]))
         handle = ctx.put_artifact(dst_file, filename=f"docscan-page-{w}x{h}.jpg",
                                   mime="image/jpeg", module=MODULE)
     except Exception:
         dst_file.unlink(missing_ok=True)
         raise
 
+    content_cut = res["content_rect"]
     out = {
         "result": handle,
         "width": w, "height": h,
         "margin_px": int(res["margin_px"]),
-        "content_cut": _content_rect(cv2, ordered, res["quad_used"], (w, h)),
+        "content_cut": content_cut,
         "timings": {"rectify_ms": rectify_ms},
         # 契约之外只加不减：安全边够不够、切没切内容，界面都要显示
         "required_margin_px": int(res["required_margin_px"]),
         "margin_ok": bool(res["margin_ok"]),
         "safety_mm": geometry.SAFETY_MM,
+        # 正文倾斜修正：量不出/太小/太大都如实写原因，applied=false 时成品就是没转的
+        "skew_deg": res.get("skew_deg"),
+        "skew_applied": bool(res.get("skew_applied")),
+        "skew_mad_deg": res.get("skew_mad_deg"),
+        "skew_reason": res.get("skew_reason"),
         "flags": list(res["flags"]),
         "content_cut_risk": bool(res["content_cut"]),
         "needs_review": bool(chk["flags"]),
         "quad": [[round(float(x), 2), round(float(y), 2)] for x, y in ordered],
         "quad_used": [[round(float(x), 2), round(float(y), 2)] for x, y in res["quad_used"]],
-        "paper": "a4", "dpi": geometry.TARGET_DPI,
+        "paper": paper, "dpi": int(res["dpi"]),
+        "dpi_note": "按 A4 长边估算，不是相机 EXIF 的 300",
         "source": _image_block(ref),
     }
     if out["needs_review"]:
@@ -255,41 +257,290 @@ def rectify(ctx, input: dict) -> dict:
 
 # ── 3. 拉直（D-4：不随包提供时要在能力清单里如实显示）───────────────────────
 def dewarp(ctx, input: dict) -> dict:
-    """`toolbox.docscan.dewarp@1.0`：UVDoc 弯曲拉直。**必须 gate 在裁边成功之后**。
+    """`toolbox.docscan.dewarp@1.0`：弯曲拉直，两档实现。
 
-    只有在默认包真带了 torch 时这条才是 `ready`；不带时它登记成 `not_implemented`
-    并把「未随包提供」写进 note（D-4：不许在界面上装看不见，也不许显示成
-    「已尝试且无需拉直」）。
+    * `method="text"`：无模型文本行拉直，随包可用；
+    * `method="uvdoc"`：UVDoc ONNX 权重在位时的模型档，缺权重只做裁切。
+
+    **必须 gate 在裁边成功之后**：`quad` 缺省且 `cropped=false` 表示整帧原图，UVDoc
+    会把背景一起拉歪（REPORT §5）。网页 v17 传的是已裁切页，用 `cropped=true` 放行。
     """
     from kernel.engine.docscan import geometry
 
     ref = ctx.image_from(input)
+    method = str(input.get("method") or "auto").strip().lower()
+    if method not in geometry.DEWARP_METHODS:
+        raise KernelError("BAD_REQUEST",
+                          f"`method` 只能是 {geometry.DEWARP_METHODS}，收到 "
+                          f"{input.get('method')!r}", retryable=False,
+                          details={"allowed": list(geometry.DEWARP_METHODS)})
+    paper = str(input.get("paper") or "auto").strip().lower()
+    if paper not in geometry.PAPERS:
+        raise KernelError("BAD_REQUEST",
+                          f"`paper` 只能是 {geometry.PAPERS}，收到 {input.get('paper')!r}",
+                          retryable=False, details={"allowed": list(geometry.PAPERS)})
+    cropped = bool(input.get("cropped"))
     quad = input.get("quad")
     ordered = geometry.order_points(_quad_input(input, key="quad")) if quad is not None else None
     t0 = time.perf_counter()
-    res = geometry.dewarp(ref.rgb, ordered)
+    res = geometry.dewarp(ref.rgb, ordered, method=method, cropped=cropped, paper=paper)
     arr = res["image"]
     h, w = int(arr.shape[0]), int(arr.shape[1])
     dst_file = _tmp_path(".jpg")
     try:
-        imageio.save_image(arr, dst_file, dpi=geometry.TARGET_DPI)
+        imageio.save_image(arr, dst_file, dpi=int(res["dpi"]))
         handle = ctx.put_artifact(dst_file, filename=f"docscan-dewarp-{w}x{h}.jpg",
                                   mime="image/jpeg", module=MODULE)
     except Exception:
         dst_file.unlink(missing_ok=True)
         raise
     out = {"result": handle, "applied": bool(res["applied"]), "reason": res["reason"],
-           "width": w, "height": h,
+           "width": w, "height": h, "method": res.get("method"),
+           "paper": paper, "dpi": int(res["dpi"]),
+           "skew_deg": res.get("skew_deg"),
+           "skew_applied": bool(res.get("skew_applied")),
+           "skew_reason": res.get("skew_reason"),
+           "metrics": res.get("metrics") or {},
            "timings": {"dewarp_ms": _ms(time.perf_counter() - t0)},
-           "uvdoc_available": geometry.describe()["dewarp"]["ready"]}
-    if not out["uvdoc_available"]:
+           "text_available": True, "cropped": cropped,
+           "uvdoc_available": bool(geometry.describe()["dewarp"]["ready"])}
+    if method == "uvdoc" and not out["uvdoc_available"]:
         ctx.warn("DEPENDENCY_MISSING",
-                 f"拉直档未随包提供（torch 依赖或权重 {geometry.UVDOC_WEIGHT} 不在位）："
-                 "本条只做了裁切，不是「已尝试且无需拉直」（D-4）")
+                 f"模型档未随包提供（权重 {geometry.UVDOC_WEIGHT} 不在位或 onnxruntime 缺席）："
+                 "本条只做了裁切；文本行档（method=text）不受影响（D-4）")
     return out
 
 
-# ── 4. 版面归一 + PDF 导出 ─────────────────────────────────────────────────
+# ── 3a. 曲边自动识别（只读）────────────────────────────────────────────────
+def detect_curves(ctx, input: dict) -> dict:
+    """`toolbox.docscan.detect_curves@1.0`：在**原始照片**上自动贴合四条纸边。
+
+    只读：不落产物，只回四条三次贝塞尔的 8 个控制手柄初值 + 每条边能不能信的判据。
+    `usable=false` 的边会回退成直边种子（C1/C2 落在弦的 1/3、2/3），界面据此
+    提示用户手动拖 —— 找不准就说找不准，不拿「看起来平滑」硬套一条假边界。
+    这也是 D 档「自动识别 + 人工微调」的自动那一步：先预置，再让人拖。
+
+    初值来源：页面给了 `quad` 就用它；没给就用 `classical.detect_quad` 在原图上
+    检一次（量的是同一坐标系），仍然没有才退到整幅内缩 2%。
+    """
+    from kernel.engine.docscan import classical, edgesnap, edgefit, geometry, quadmodel
+
+    ref = ctx.image_from(input)
+    if input.get("quad") is not None:
+        quad = geometry.order_points(_quad_input(input))
+        quad_source = "input"
+        model = {"available": False, "reason": "NOT_NEEDED", "detail": None, "model": None}
+    else:
+        model = quadmodel.detect(ref.rgb) if input.get("use_model", True) is not False \
+            else {"available": False, "reason": "DISABLED", "detail": None, "model": None}
+        if model.get("applied"):
+            quad = geometry.order_points(model["quad"])
+            quad_source = "model"
+        else:
+            det = classical.detect_quad(ref.rgb)
+            quad = geometry.order_points(det["quad"]) if det["quad"] is not None else None
+            quad_source = "detected" if quad is not None else "default"
+    res = edgefit.detect(ref.rgb, quad)
+
+    # P2-A：edgefit 给的是「角点连线上的边」，卷边/角点贴画幅时会整体偏在纸边外侧。
+    # 再以**它给的曲线**为基线做一次法线方向吸附；失败的边原样保留。
+    snap = edgesnap.snap_curves(ref.rgb, res["curves"], quad=res["quad"])
+
+    edges = {}
+    effective = 0
+    for key in edgefit.EDGES:
+        row = dict(res["edges"][key])
+        row["snapped"] = bool(snap["edges"][key]["applied"])
+        row["snap_reason"] = snap["edges"][key]["reason"]
+        row["snap_shift_px"] = snap["edges"][key]["shift_px"]
+        if row["usable"] or row["snapped"]:
+            effective += 1
+        edges[key] = row
+    usable = effective == 4
+    return {
+        "curves": snap["curves"] if snap["applied"] else res["curves"],
+        "edges": edges,
+        "usable": usable,
+        "detected_edges": effective,
+        "snapped_edges": int(snap["snapped_edges"]),
+        "confidence": float(res["confidence"]),
+        "reason": None if usable else res["reason"],
+        "reasons": list(res["reasons"]),
+        "quad": snap["corners"] if snap["applied"] else res["quad"],
+        "quad_source": quad_source,
+        "quad_changed": bool(snap["applied"] and snap["quad_changed"]),
+        "quad_model": {"available": bool(model.get("available")),
+                       "reason": model.get("reason"),
+                       "detail": model.get("detail"),
+                       "model": model.get("model")},
+        "snap": {"applied": bool(snap["applied"]),
+                 "snapped_edges": int(snap["snapped_edges"]),
+                 "edges": snap["edges"]},
+        "metrics": {**res["metrics"], "snap": snap["metrics"]},
+        "timings": {"detect_ms": float(res["elapsed_ms"]),
+                    "snap_ms": float(snap["elapsed_ms"])},
+        "source": _image_block(ref),
+        "note": "curves 坐标 = 本图（原始照片）像素，每条 4 点 = 起点/C1/C2/终点；"
+                "先沿边找纸边再做一次吸附（snap），仍不可信的边是直边种子，请让用户手动拖",
+    }
+
+
+# ── 3b. 手动曲边拉直 ────────────────────────────────────────────────────────
+CURVE_EDGES = ("top", "right", "bottom", "left")
+
+
+def _curves_input(input: dict, width: int, height: int) -> dict:
+    """校验四条边界。**只认形状与有限值/在画内**；曲不曲、弯多少是用户的事。"""
+    raw = input.get("curves")
+    if not isinstance(raw, dict):
+        raise KernelError(
+            "BAD_REQUEST",
+            "input 里必须带 `curves`：{top, right, bottom, left}，每条 2~64 个 [x,y]。"
+            "顺序 top 左上→右上、right 右上→右下、bottom 右下→左下、left 左下→左上",
+            retryable=False, details={"required": ["curves"]})
+    out = {}
+    for key in CURVE_EDGES:
+        pts = raw.get(key)
+        try:
+            arr = np.asarray(pts, dtype=np.float64)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST", f"`curves.{key}` 不是数字点列",
+                              retryable=False) from None
+        if arr.ndim != 2 or arr.shape[1] != 2 or not (2 <= arr.shape[0] <= 64):
+            raise KernelError("BAD_REQUEST",
+                              f"`curves.{key}` 要 2~64 个 [x,y]，收到 shape={arr.shape}",
+                              retryable=False)
+        if not np.isfinite(arr).all():
+            raise KernelError("BAD_REQUEST", f"`curves.{key}` 含 NaN/Inf", retryable=False)
+        if (arr[:, 0].min() < -1 or arr[:, 0].max() > width + 1
+                or arr[:, 1].min() < -1 or arr[:, 1].max() > height + 1):
+            raise KernelError("BAD_REQUEST",
+                              f"`curves.{key}` 有点落在画面外（画幅 {width}x{height}）",
+                              retryable=False,
+                              details={"width": width, "height": height})
+        out[key] = arr.astype(np.float32)
+    return out
+
+
+def dewarp_curves(ctx, input: dict) -> dict:
+    """`toolbox.docscan.dewarp_curves@1.0`：人工曲边 → Coons 映射 → 摊平成品。
+
+    与 `rectify` 的差别：边界是用户贴出来的，**不做安全边外扩**（再外扩会带进
+    画面外的东西），输出直接铺满成品。`paper`：`auto`（默认）按四边摊平后的
+    真实长度出图、保持纸的比例；`a4` 是旧行为（2480×3508）。
+    """
+    from kernel.engine.docscan import curves, geometry
+
+    ref = ctx.image_from(input)
+    paper = str(input.get("paper") or "auto").strip().lower()
+    if paper not in curves.PAPERS:
+        raise KernelError("BAD_REQUEST",
+                          f"`paper` 只能是 {curves.PAPERS}（auto=保持纸的真实比例，"
+                          f"a4=旧行为），收到 {input.get('paper')!r}", retryable=False,
+                          details={"allowed": list(curves.PAPERS)})
+    payload = _curves_input(input, ref.result.width, ref.result.height)
+    t0 = time.perf_counter()
+    res = curves.warp(ref.rgb, payload, paper)
+    arr = res["image"]
+    h, w = int(arr.shape[0]), int(arr.shape[1])
+    dpi = geometry.estimate_dpi(w, h, paper)
+    dst_file = _tmp_path(".jpg")
+    try:
+        imageio.save_image(arr, dst_file, dpi=dpi)
+        handle = ctx.put_artifact(dst_file, filename=f"docscan-curves-{w}x{h}.jpg",
+                                  mime="image/jpeg", module=MODULE)
+    except Exception:
+        dst_file.unlink(missing_ok=True)
+        raise
+    return {"result": handle, "width": w, "height": h, "paper": paper, "dpi": dpi,
+            "applied": bool(res["applied"]), "reason": res["reason"],
+            "margin_px": 0, "safety_mm": 0,
+            "metrics": res.get("metrics") or {},
+            "timings": {"curves_ms": _ms(time.perf_counter() - t0)},
+            "reversible": "重新拖四角或曲边手柄即可覆盖（本产物不做安全边外扩）"}
+
+
+def snap_curves(ctx, input: dict) -> dict:
+    """`toolbox.docscan.snap_curves@1.0`：把「差一点」的曲边吸到真纸边上（只读）。
+
+    交互配套：用户粗拖四角 / 边中段松手后调这个，只修控制点、不动角点（贴画幅的
+    角点会自动放开并回报重算后的 `corners`）。认不出的边如实 `applied=false` 且
+    原样回显输入曲线 —— 不拿假边界硬套。
+    """
+    from kernel.engine.docscan import edgesnap
+
+    ref = ctx.image_from(input)
+    payload = _curves_input(input, ref.result.width, ref.result.height)
+    quad = None
+    if input.get("quad") is not None:
+        from kernel.engine.docscan import geometry
+        quad = geometry.order_points(_quad_input(input))
+    t0 = time.perf_counter()
+    res = edgesnap.snap_curves(ref.rgb, payload, quad=quad)
+    return {
+        "curves": res["curves"],
+        "edges": res["edges"],
+        "corners": res["corners"],
+        "quad": res["quad"],
+        "quad_changed": res["quad_changed"],
+        "applied": res["applied"],
+        "snapped_edges": res["snapped_edges"],
+        "band_frac": res["band_frac"],
+        "metrics": res["metrics"],
+        "source": _image_block(ref),
+        "timings": {"snap_ms": _ms(time.perf_counter() - t0), "engine_ms": res["elapsed_ms"]},
+        "note": "只读：不产出图。角点是用户确认的锚点（贴画幅的会自动放开并重算）；"
+                "applied=false 的边原样回显，请用户手动微调或重拍",
+    }
+
+
+# ── 4. 彩色/黑白判定 + 分路增强 ─────────────────────────────────────────────
+def classify_enhance(ctx, input: dict) -> dict:
+    """`toolbox.docscan.classify_enhance@1.0`：去阴影 → 分路增强，输出扫描件观感。
+
+    `mode`：`auto`（默认，只分彩色/灰度）/ `color` / `gray` / `bw`。
+    **黑白档只能显式选择**：自动档绝不输出二值图（C-3：淡色底纹与铅笔字是真实内容）。
+    """
+    from kernel.engine.docscan import color, geometry
+
+    ref = ctx.image_from(input)
+    mode = str(input.get("mode") or "auto").strip().lower()
+    if mode not in color.MODES:
+        raise KernelError("BAD_REQUEST",
+                          f"`mode` 只能是 {color.MODES}（auto=只分彩色/灰度，"
+                          f"white=白平衡，shadow=强去阴影，contrast=高对比，"
+                          f"bw=显式黑白），收到 {input.get('mode')!r}", retryable=False,
+                          details={"allowed": list(color.MODES)})
+
+    t0 = time.perf_counter()
+    res = color.enhance(ref.rgb, mode)
+    arr = res["image"]
+    h, w = int(arr.shape[0]), int(arr.shape[1])
+
+    dpi = geometry.estimate_dpi(w, h, "auto")
+    dst_file = _tmp_path(".jpg")
+    try:
+        imageio.save_image(arr, dst_file, dpi=dpi)
+        handle = ctx.put_artifact(dst_file, filename=f"docscan-scan-{w}x{h}.jpg",
+                                  mime="image/jpeg", module=MODULE)
+    except Exception:
+        dst_file.unlink(missing_ok=True)
+        raise
+
+    return {
+        "result": handle, "width": w, "height": h,
+        "mode": res["mode"], "source_mode": res["source_mode"],
+        "color_ratio": res["color_ratio"], "confidence": res["confidence"],
+        "applied": bool(res["applied"]), "reason": res["reason"],
+        "metrics": res["metrics"], "dpi": dpi,
+        "timings": {"enhance_ms": _ms(res["ms"])},
+        # 契约之外只加不减：页面要能解释「为什么这一页变灰了」
+        "note": ("自动档只在彩色/灰度之间分路；要纯黑白请显式选 bw"
+                 if mode == "auto" else "按用户选择分路"),
+    }
+
+
+# ── 5. 版面归一 + PDF 导出 ─────────────────────────────────────────────────
 def _handles(input: dict) -> list:
     raw = input.get("images")
     if isinstance(raw, str):
@@ -446,25 +697,13 @@ def export_pdf(ctx, input: dict) -> dict:
 
 
 # ── 注册 ───────────────────────────────────────────────────────────────────
-def _torch_present() -> bool:
-    """D-4：默认包不带 torch，所以拉直档默认不可用 —— 但**要在能力清单里显示出来**。
-
-    探测放在这里而不是 import 期去 try/except 拉 engine：UVDoc 那条路的可用性
-    是进程级状态（torch 装没装不会中途变），而 `/api/status` 的能力表要能如实回答。
-    """
-    import importlib.util
-    try:
-        return importlib.util.find_spec("torch") is not None
-    except (ImportError, ValueError):
-        return False
-
-
 def register(reg: Registry) -> None:
-    from kernel.engine.docscan import geometry
+    from kernel.engine.docscan import geometry, quadmodel
 
     # 权重清单登记给底座（§4.3「缺哪个、放哪儿」）；engine 自己的注释就说了
     # 「副作用留给主线在装配 capability 时显式调用」，接线这一刻正是那个时刻。
     geometry.register_expected_weights()
+    quadmodel.register_expected_weights()
 
     reg.add(name="toolbox.docscan.detect", version="1.0", module=MODULE,
             title="找边 + 四角检出（含几何自检）", handler=detect, weights=(),
@@ -474,10 +713,11 @@ def register(reg: Registry) -> None:
                  "几何自检（C-4）；判不出四角回 EDGE_NOT_FOUND、自检判疑回 GEOMETRY_CHECK，"
                  "都是数据不是异常。找边**不加载任何权重**（DocAligner 档 2026-10-17 出局）")
     reg.add(name="toolbox.docscan.rectify", version="1.0", module=MODULE,
-            title="透视校正到 A4（自带 2mm 安全边）", handler=rectify, weights=(),
-            input={"image": "句柄", "quad": "[[x,y]×4] 顺序 左上/右上/右下/左下，像素坐标"},
+            title="透视校正（自带 2mm 安全边，默认保持纸真实比例）", handler=rectify, weights=(),
+            input={"image": "句柄", "quad": "[[x,y]×4] 顺序 左上/右上/右下/左下，像素坐标",
+                   "paper": "auto（默认，保持纸的真实比例）| a4（2480×3508）"},
             note="已接线 geometry.rectify：自动角与手动角共用同一个几何自检（C-4 裁定 3），"
-                 "判疑照出成品但带 NEEDS_REVIEW，由 C-1 拦送印")
+                 "判疑照出成品但带 NEEDS_REVIEW，由 C-1 拦送印；dpi 按成品长边估算，不谎报 300")
     reg.add(name="toolbox.docscan.export_pdf", version="1.0", module=MODULE,
             title="版面归一 + A4/Letter PDF 导出", handler=export_pdf, weights=(),
             input={"images": "[句柄, …]（顺序即页序）",
@@ -486,20 +726,57 @@ def register(reg: Registry) -> None:
             note="已接线 shared/pdf.export（/Contents 裸流 bug 已修）；D-1：主数字报 "
                  "conservative_dpi，printable_dpi 一并回显，按最差那页算")
 
-    dewarp_available = _torch_present()
     reg.add(name="toolbox.docscan.dewarp", version="1.0", module=MODULE,
-            title="弯曲拉直（UVDoc）", handler=(dewarp if dewarp_available else None),
-            weights=(), state=("ready" if dewarp_available else "not_implemented"),
-            input={"image": "句柄", "quad": "[[x,y]×4]（可选：不给四角就不拉）"},
-            note=("已接线 geometry.dewarp，仍必须 gate 在裁边成功之后"
-                  "（实测边失败时连背景一起拉歪）" if dewarp_available else
-                  "未随包提供：默认包不带 torch（D-4 的体积裁定），所以拉直不可用，"
-                  "只有裁切。要开这一档：构建机装 torch 后用 ANTTOOLBOX_PACK_TORCH=1 重打，"
-                  "不改代码。界面必须显示成「未随包提供」，不许显示成「已尝试且无需拉直」"))
+            title="弯曲拉直（文本行 / UVDoc）", handler=dewarp, weights=(),
+            input={"image": "句柄",
+                   "quad": "[[x,y]×4]（可选：不给表示入参已是校正后的页面）",
+                   "method": "auto|text|uvdoc（默认 auto）",
+                   "cropped": "bool（可选：入参已是裁切页时传 true，UVDoc 才会在无 quad 时启用）",
+                   "paper": "auto（默认）| a4"},
+            note="已接线 geometry.dewarp：text 档走 kernel/engine/docscan/textdewarp.py"
+                 "（无模型、随包可用，文本行残差下降不足 30% 时如实不拉）；"
+                 "UVDoc 档走 ONNX（onnxruntime，不再依赖 torch），缺权重只做裁切（D-4）。"
+                 "仍必须 gate 在裁边成功之后（实测整帧边失败时连背景一起拉歪）")
+    reg.add(name="toolbox.docscan.detect_curves", version="1.0", module=MODULE,
+            title="曲边自动识别（四边 8 个贝塞尔手柄初值）", handler=detect_curves,
+            weights=(),
+            input={"image": "句柄（**原始照片**）",
+                   "quad": "[[x,y]×4]（可选：预期四角，原图像素；缺省先试四角模型，"
+                            "没有模型才用 classical 自动检一次）",
+                   "use_model": "bool（可选，默认 true；false = 不用四角模型，直接走 classical）"},
+            note="已接线 geometry 段：kernel/engine/docscan/edgefit.py；"
+                 "沿四边法线找纸边并拟合三次贝塞尔，覆盖/对比/残差/拱高任一不过关、"
+                 "或端点/控制点贴画幅（≤2px）的边如实标 usable=false（回退直边种子），"
+                 "用于 D 档「自动预置 + 人工微调」；初值来源写进 quad_source"
+                 "（input / model / detected / default），quad_model 里给出模型是否可用与原因")
+    reg.add(name="toolbox.docscan.snap_curves", version="1.0", module=MODULE,
+            title="曲边吸附到真纸边（只读）", handler=snap_curves, weights=(),
+            input={"image": "句柄（**原始照片**）",
+                   "curves": "{top,right,bottom,left}，每条 2~64 个 [x,y]（当前曲线）",
+                   "quad": "[[x,y]×4]（可选：纸四角，用于估纸色；缺省由 curves 推）"},
+            note="已接线 kernel/engine/docscan/edgesnap.py（geometry 段）：纸色 ΔE 场 + 内外上下文对比 + "
+                 "一维动态规划 + 鲁棒三次贝塞尔；正文横线两侧都是纸、响应≈0，不会被当纸边；"
+                 "认不出的边 applied=false 并原样回显；可选模型初值走 quadmodel"
+                 "（缺 onnxruntime/权重时如实报未启用）")
+    reg.add(name="toolbox.docscan.dewarp_curves", version="1.0", module=MODULE,
+            title="手动曲边拉直（Coons）", handler=dewarp_curves, weights=(),
+            input={"image": "句柄（与 curves 同一坐标系：原始照片）",
+                   "curves": "{top,right,bottom,left}，每条 2~64 个 [x,y]；"
+                             "3 点 = 过中点的二次曲线，4 点 = 三次贝塞尔",
+                   "paper": "auto（默认，保持纸的真实比例）| a4"},
+            note="已接线 geometry 段：kernel/engine/docscan/curves.py；"
+                 "四条曲边直接映射成成品，不做安全边外扩（边界由人贴出）；"
+                 "默认按四边摊平后的真实长度出图（长边夹 1000–4000），A4 只作导出排版；无模型")
+
+    reg.add(name="toolbox.docscan.classify_enhance", version="1.0", module=MODULE,
+            title="彩色/黑白判定 + 分路增强", handler=classify_enhance, weights=(),
+            input={"image": "句柄",
+                   "mode": "auto|color|gray|bw|white|shadow|contrast（默认 auto）"},
+            note="已接线 kernel/engine/docscan/color.py：背景估计去阴影 + 黑/白点拉伸；"
+                 "auto 只在彩色/灰度分路，bw 必须显式选择（C-3）；white=灰世界白平衡、"
+                 "shadow=强去阴影、contrast=高对比，三档都是显式预设；无模型（§6.8）")
 
     for name, title, note in (
-        ("toolbox.docscan.classify_enhance", "彩色/黑白判定 + 分路增强",
-         "这一环不需要模型（§6.8）；置信度低默认按彩色处理（C-3），淡色底纹禁当灰底抹"),
         ("toolbox.docscan.erase_handwriting", "手写擦除（半自动档）",
          "笔刷掩码 + SAM2 吸附 + LaMa 修补；v1 不做自动检测（C-2），"
          "质检不合格必须停下来等人工，不许整批静默通过"),

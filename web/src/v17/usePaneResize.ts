@@ -48,6 +48,10 @@ export function usePaneResize<K extends string>(config: PaneResizeConfig<K>, dep
     const { keys, min, max } = cfg
     const nav = cfg.nav
     const navKey = "nav" as K
+    const navIcon = nav?.icon ?? 68
+    const isCompact = () => app.classList.contains("is-compact")
+    let compactNav = navIcon
+    let wasCompact = isCompact()
 
     const read = (): KeyOf<K> => {
       const base = cfg.fallback()
@@ -69,6 +73,9 @@ export function usePaneResize<K extends string>(config: PaneResizeConfig<K>, dep
       try { localStorage.setItem(cfg.storageKey, JSON.stringify(widths)) } catch (_) {}
     }
     const maxFor = (key: K) => {
+      if (nav && key === navKey && isCompact()) {
+        return Math.min(max[key], app.clientWidth - 280 - cfg.previewMin - 40)
+      }
       const other = keys.reduce((sum, k) => sum + (k === key ? 0 : widths[k]), 0)
       return Math.min(max[key], app.clientWidth - cfg.laneChrome - other - cfg.previewMin)
     }
@@ -84,19 +91,30 @@ export function usePaneResize<K extends string>(config: PaneResizeConfig<K>, dep
       if (over() > 0 && nav) widths[navKey] = Math.max(min[navKey], widths[navKey] - over())
     }
     const apply = () => {
-      clamp()
-      keys.forEach((k) => app.style.setProperty(cfg.cssVars[k], `${Math.round(widths[k])}px`))
-      if (nav) app.classList.toggle("is-nav-collapsed", widths[navKey] <= nav.icon + 2)
+      if (nav && isCompact()) {
+        compactNav = Math.max(min[navKey], Math.min(max[navKey], compactNav))
+        if (compactNav > navIcon && compactNav < nav.openMin) {
+          compactNav = compactNav < nav.snap ? navIcon : nav.openMin
+        }
+        app.style.setProperty(cfg.cssVars[navKey], `${Math.round(compactNav)}px`)
+        app.style.setProperty("--compact-nav", `${Math.round(compactNav)}px`)
+        app.classList.toggle("is-nav-collapsed", compactNav <= navIcon + 2)
+      } else {
+        clamp()
+        keys.forEach((k) => app.style.setProperty(cfg.cssVars[k], `${Math.round(widths[k])}px`))
+        if (nav) app.classList.toggle("is-nav-collapsed", widths[navKey] <= navIcon + 2)
+      }
       handles.forEach((el) => {
         const key = cfg.keyOf(el)
         if (!keys.includes(key)) return
+        const current = nav && key === navKey && isCompact() ? compactNav : widths[key]
         el.setAttribute("aria-valuemin", String(min[key]))
         el.setAttribute("aria-valuemax", String(Math.round(maxFor(key))))
-        el.setAttribute("aria-valuenow", String(Math.round(widths[key])))
+        el.setAttribute("aria-valuenow", String(Math.round(current)))
       })
     }
 
-    let drag: { key: K; startX: number; start: KeyOf<K> } | null = null
+    let drag: { key: K; startX: number; start: KeyOf<K>; compactStart: number } | null = null
     const cleanup: Array<() => void> = []
 
     handles.forEach((el) => {
@@ -104,20 +122,25 @@ export function usePaneResize<K extends string>(config: PaneResizeConfig<K>, dep
       if (!keys.includes(key)) return
       const down = (e: PointerEvent) => {
         e.preventDefault()
+        track(e)
         el.setPointerCapture(e.pointerId)
-        drag = { key, startX: e.clientX, start: { ...widths } }
+        drag = { key, startX: e.clientX, start: { ...widths }, compactStart: compactNav }
         root.classList.add("is-resizing")
       }
       const move = (e: PointerEvent) => {
         if (!drag || drag.key !== key) return
         const dx = e.clientX - drag.startX
+        const compactNavDrag = Boolean(nav) && key === navKey && isCompact()
+        const base = compactNavDrag ? drag.compactStart : drag.start[key]
         if (key === cfg.reverse) {
-          widths[key] = Math.max(min[key], Math.min(maxFor(key), drag.start[key] - dx))
+          widths[key] = Math.max(min[key], Math.min(maxFor(key), base - dx))
         } else if (nav && key === navKey) {
-          const raw = drag.start[key] + dx
-          widths[key] = raw < nav.snap ? nav.icon : Math.min(maxFor(key), Math.max(nav.openMin, raw))
+          const raw = base + dx
+          const next = raw < nav.snap ? nav.icon : Math.min(maxFor(key), Math.max(nav.openMin, raw))
+          if (compactNavDrag) compactNav = next
+          else widths[key] = next
         } else {
-          widths[key] = Math.max(min[key], Math.min(maxFor(key), drag.start[key] + dx))
+          widths[key] = Math.max(min[key], Math.min(maxFor(key), base + dx))
         }
         apply()
       }
@@ -128,37 +151,56 @@ export function usePaneResize<K extends string>(config: PaneResizeConfig<K>, dep
         save()
         try { el.releasePointerCapture(e.pointerId) } catch (_) {}
       }
+      const track = (e: PointerEvent) => {
+        const rect = el.getBoundingClientRect()
+        const pct = Math.min(100, Math.max(0, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100))
+        el.style.setProperty("--splitter-y", `${pct.toFixed(2)}%`)
+      }
+      const resetTrack = () => el.style.removeProperty("--splitter-y")
+      const focusTrack = () => {
+        if (el.matches(":focus-visible")) el.style.setProperty("--splitter-y", "50%")
+      }
       const dbl = () => {
-        widths = cfg.fallback()
+        if (nav && key === navKey && isCompact()) compactNav = navIcon
+        else widths = cfg.fallback()
         apply()
         save()
       }
       const keydown = (e: KeyboardEvent) => {
         const step = e.shiftKey ? 24 : 8
+        const compactNavKey = Boolean(nav) && key === navKey && isCompact()
+        let value = compactNavKey ? compactNav : widths[key]
         let handled = true
         if (key === cfg.reverse) {
-          if (e.key === "ArrowLeft") widths[key] = Math.min(maxFor(key), widths[key] + step)
-          else if (e.key === "ArrowRight") widths[key] = Math.max(min[key], widths[key] - step)
+          if (e.key === "ArrowLeft") value = Math.min(maxFor(key), value + step)
+          else if (e.key === "ArrowRight") value = Math.max(min[key], value - step)
           else handled = false
         } else if (nav && key === navKey) {
-          if (e.key === "ArrowLeft") widths[key] = widths[key] <= nav.openMin ? nav.icon : Math.max(nav.icon, widths[key] - step)
-          else if (e.key === "ArrowRight") widths[key] = widths[key] <= nav.icon ? nav.openMin : Math.min(maxFor(key), widths[key] + step)
+          if (e.key === "ArrowLeft") value = value <= nav.openMin ? nav.icon : Math.max(nav.icon, value - step)
+          else if (e.key === "ArrowRight") value = value <= nav.icon ? nav.openMin : Math.min(maxFor(key), value + step)
           else handled = false
-          if (widths[key] > nav.icon && widths[key] < nav.openMin) widths[key] = widths[key] < nav.snap ? nav.icon : nav.openMin
+          if (value > nav.icon && value < nav.openMin) value = value < nav.snap ? nav.icon : nav.openMin
         } else {
-          if (e.key === "ArrowLeft") widths[key] = Math.max(min[key], widths[key] - step)
-          else if (e.key === "ArrowRight") widths[key] = Math.min(maxFor(key), widths[key] + step)
+          if (e.key === "ArrowLeft") value = Math.max(min[key], value - step)
+          else if (e.key === "ArrowRight") value = Math.min(maxFor(key), value + step)
           else handled = false
         }
-        if (e.key === "Home") { widths[key] = min[key]; handled = true }
-        if (e.key === "End") { widths[key] = maxFor(key); handled = true }
+        if (e.key === "Home") { value = min[key]; handled = true }
+        if (e.key === "End") { value = maxFor(key); handled = true }
         if (!handled) return
         e.preventDefault()
+        if (compactNavKey) compactNav = value
+        else widths[key] = value
         apply()
         save()
       }
       el.addEventListener("pointerdown", down)
       el.addEventListener("pointermove", move)
+      el.addEventListener("pointermove", track)
+      el.addEventListener("pointerenter", track)
+      el.addEventListener("pointerleave", resetTrack)
+      el.addEventListener("focus", focusTrack)
+      el.addEventListener("blur", resetTrack)
       el.addEventListener("pointerup", end)
       el.addEventListener("pointercancel", end)
       el.addEventListener("dblclick", dbl)
@@ -166,12 +208,28 @@ export function usePaneResize<K extends string>(config: PaneResizeConfig<K>, dep
       cleanup.push(() => {
         el.removeEventListener("pointerdown", down)
         el.removeEventListener("pointermove", move)
+        el.removeEventListener("pointermove", track)
+        el.removeEventListener("pointerenter", track)
+        el.removeEventListener("pointerleave", resetTrack)
+        el.removeEventListener("focus", focusTrack)
+        el.removeEventListener("blur", resetTrack)
         el.removeEventListener("pointerup", end)
         el.removeEventListener("pointercancel", end)
         el.removeEventListener("dblclick", dbl)
         el.removeEventListener("keydown", keydown)
+        el.style.removeProperty("--splitter-y")
       })
     })
+
+    const compactObserver = new MutationObserver(() => {
+      const now = isCompact()
+      if (nav && now && !wasCompact) compactNav = navIcon
+      wasCompact = now
+      apply()
+    })
+    compactObserver.observe(app, { attributes: true, attributeFilter: ["class"] })
+    cleanup.push(() => compactObserver.disconnect())
+
     apply()
     return () => {
       cleanup.forEach((fn) => fn())

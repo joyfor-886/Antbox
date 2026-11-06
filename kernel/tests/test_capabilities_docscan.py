@@ -86,6 +86,26 @@ def use_fake(monkeypatch, quad, conf):
     monkeypatch.setattr(G.classical, "detect_quad", fake_detect(quad, conf))
 
 
+@pytest.fixture(autouse=True)
+def _quad_model_off(monkeypatch):
+    """detect 默认 auto 会加载 13MB 真权重；本文件钉的是判决路径，统一让模型报不可用。
+
+    单条用例要测模型路径时，在用例里再 `setattr` 覆盖这一层即可（后设置者生效）。
+    """
+    monkeypatch.setattr(G.quadmodel, "detect", lambda rgb, path=None: {
+        "available": False, "reason": "WEIGHT_MISSING", "detail": "测试替身：模型不可用",
+        "model": None, "applied": False, "quad": None, "confidence": 0.0})
+
+
+def stub_model(monkeypatch, quad, *, applied=True, available=True,
+               model="/tmp/docquadnet256.ort"):
+    monkeypatch.setattr(G.quadmodel, "detect", lambda rgb, path=None: {
+        "available": available, "reason": None if available else "WEIGHT_MISSING",
+        "detail": None, "model": model if available else None, "applied": applied,
+        "quad": None if quad is None else np.asarray(quad, np.float32),
+        "confidence": 0.99})
+
+
 # ═══════════════════════════ detect ═══════════════════════════════════════
 DETECT = "toolbox.docscan.detect@1.0"
 CONTRACT_DETECT_KEYS = {"quad", "confidence", "flags", "needs_review", "reason",
@@ -175,6 +195,8 @@ def test_detect_has_no_weight_to_miss(ctx, monkeypatch):
     monkeypatch.setattr(paths, "weight_path", lambda name, module=None: None)
     out = call(ctx, DETECT, {"image": stored.id})
     assert out["weight"] is None and out["model"] == "classical"
+    assert out["quad_source"] == "classical"
+    assert out["quad_model"]["reason"] == "WEIGHT_MISSING"
     assert out["needs_review"] is False and "weight_missing" not in out["flags"]
     err = expect_error(ctx, DETECT, {"image": stored.id, "model": "heatmap"})
     assert err.code == "BAD_REQUEST" and "DocAligner" in err.message
@@ -185,6 +207,48 @@ def test_detect_unknown_model_param_is_bad_request(ctx):
     stored = upload(ctx, data)
     err = expect_error(ctx, DETECT, {"image": stored.id, "model": "vit-gpt"})
     assert err.code == "BAD_REQUEST" and err.domain == "transport"
+
+
+def test_detect_defaults_to_model_quad_and_reports_source(ctx, monkeypatch):
+    """默认 auto：模型四角过自检就采用，`model`/`weight`/`quad_source` 如实写模型档。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    stub_model(monkeypatch, quad)
+    out = call(ctx, DETECT, {"image": stored.id})
+    assert out["quad_source"] == "model"
+    assert out["model"] == "docquadnet256" and out["weight"] == "docquadnet256.ort"
+    assert out["quad_model"]["available"] is True and out["quad_model"]["reason"] is None
+    assert out["quad"] is not None and len(out["quad"]) == 4
+    assert float(np.abs(np.asarray(out["quad"], np.float32) - quad).max()) < 60.0
+
+
+def test_detect_falls_back_when_model_quad_has_a_structural_flag(ctx, monkeypatch):
+    """模型四角撞上 `degenerate_quad` 这类硬伤时必须落经典档，并把否决原因写清。
+
+    像素证据类 flags（crop_line_inside_page 等）不触发回退 —— 那是人工确认信号。
+    """
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    bad = np.array([[140, 120], [520, 130], [500, 430], [141, 124]], np.float32)
+    stub_model(monkeypatch, bad)
+    use_fake(monkeypatch, quad, 0.92)
+    out = call(ctx, DETECT, {"image": stored.id})
+    assert out["quad_source"] == "classical" and out["model"] == "classical"
+    assert out["weight"] is None
+    assert out["quad_model"]["reason"] == "REJECTED_BY_CHECK"
+    assert "degenerate_quad" in out["quad_model"]["detail"]
+    assert out["quad"] is not None and out["needs_review"] is False
+
+
+def test_detect_classical_param_never_touches_the_model(ctx, monkeypatch):
+    """显式 classical 时不许跑模型（排障用：把两档的差异钉死）。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    stub_model(monkeypatch, quad)
+    use_fake(monkeypatch, quad, 0.92)
+    out = call(ctx, DETECT, {"image": stored.id, "model": "classical"})
+    assert out["quad_source"] == "classical" and out["model"] == "classical"
+    assert out["quad_model"]["reason"] == "DISABLED"
 
 
 def test_detect_unknown_handle_is_transport_error_saying_reupload(ctx):
@@ -221,6 +285,7 @@ def test_detect_runs_on_the_real_detector_without_weights(ctx):
     assert CONTRACT_DETECT_KEYS <= set(out)
     assert out["timings"]["model_ms"] > 0
     assert out["weight"] is None and out["model"] == "classical"
+    assert out["quad_source"] == "classical"
     assert out["quad"] is not None and not out["needs_review"], out["flags"]
     assert out["provider"]["tier"] == "cpu"                       # D-2 默认 cpu
 
@@ -230,20 +295,47 @@ RECTIFY = "toolbox.docscan.rectify@1.0"
 CONTRACT_RECTIFY_KEYS = {"result", "width", "height", "margin_px", "content_cut", "timings"}
 
 
-def test_rectify_contract_shape_and_a4_output(ctx):
+def test_rectify_reports_the_skew_decision(ctx):
+    """倾斜修正的四个字段必须回给界面；没转也要写清原因（量不出就不动，不猜）。"""
     data, quad = page_png()
     stored = upload(ctx, data)
     out = call(ctx, RECTIFY, {"image": stored.id, "quad": quad.tolist()})
+    assert {"skew_deg", "skew_applied", "skew_mad_deg", "skew_reason"} <= set(out)
+    assert isinstance(out["skew_applied"], bool) and out["skew_reason"]
+    if out["skew_applied"]:
+        assert out["skew_deg"] is not None
+    assert out["width"] > 0 and out["height"] > 0
+
+
+def test_rectify_contract_shape_and_a4_output(ctx):
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    out = call(ctx, RECTIFY, {"image": stored.id, "quad": quad.tolist(), "paper": "a4"})
     assert CONTRACT_RECTIFY_KEYS <= set(out), sorted(CONTRACT_RECTIFY_KEYS - set(out))
     assert out["result"]["id"].startswith("sha256:") and out["result"]["kind"] == "artifact"
     assert sorted((out["width"], out["height"])) == sorted(G.A4_PORTRAIT)
     assert out["margin_px"] >= G.SAFETY_PX == 24                  # 自带 ≥2mm 安全边
     assert set(out["content_cut"]) == {"x", "y", "w", "h"}
     assert set(out["timings"]) == {"rectify_ms"}
+    assert out["paper"] == "a4" and out["dpi"] == G.TARGET_DPI
     cc = out["content_cut"]
     assert 0 < cc["x"] and 0 < cc["y"]
     assert cc["x"] + cc["w"] <= out["width"] and cc["y"] + cc["h"] <= out["height"]
     assert out["needs_review"] is False
+
+
+def test_rectify_defaults_to_the_papers_true_aspect_and_honest_dpi(ctx):
+    """默认不再硬拉成 A4：比例跟随四角围出的纸，dpi 按成品长边 / A4 长边估算。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    out = call(ctx, RECTIFY, {"image": stored.id, "quad": quad.tolist()})
+    assert out["paper"] == "auto"
+    src_w = (float(np.linalg.norm(quad[1] - quad[0])) + float(np.linalg.norm(quad[2] - quad[3]))) / 2.0
+    src_h = (float(np.linalg.norm(quad[3] - quad[0])) + float(np.linalg.norm(quad[2] - quad[1]))) / 2.0
+    assert abs(out["width"] / out["height"] - src_w / src_h) < 0.03, (out["width"], out["height"])
+    assert out["dpi"] == max(1, int(round(max(out["width"], out["height"]) / G.A4_LONG_IN)))
+    assert out["dpi"] != G.TARGET_DPI                            # 小图不许谎报 300
+    assert out["margin_px"] >= int(round(2.0 * out["dpi"] / 25.4))
 
 
 def test_rectify_result_is_a_real_jpeg_at_the_reported_size(ctx):
@@ -255,7 +347,7 @@ def test_rectify_result_is_a_real_jpeg_at_the_reported_size(ctx):
     with Image.open(got.path) as im:
         assert im.format == "JPEG"
         assert im.size == (out["width"], out["height"])
-        assert round(im.info.get("dpi", (0, 0))[0]) == G.TARGET_DPI
+        assert round(im.info.get("dpi", (0, 0))[0]) == out["dpi"]
 
 
 def test_rectify_content_cut_rect_matches_the_margin_it_claimed(ctx):
@@ -340,10 +432,11 @@ CONTRACT_EXPORT_KEYS = {"result", "filename", "pages", "bytes",
                         "conservative_dpi", "printable_dpi"}
 
 
-def _rectified_handle(ctx, **kw):
+def _rectified_handle(ctx, paper="auto", **kw):
     data, quad = page_png(**kw)
     stored = upload(ctx, data)
-    return call(ctx, RECTIFY, {"image": stored.id, "quad": quad.tolist()})["result"]["id"]
+    return call(ctx, RECTIFY,
+                {"image": stored.id, "quad": quad.tolist(), "paper": paper})["result"]["id"]
 
 
 def test_export_pdf_contract_shape_and_dpi_both_reported(ctx):
@@ -375,7 +468,7 @@ def test_export_pdf_bytes_are_a_real_pdf_with_length_bearing_streams(ctx):
 
 
 def test_export_pdf_default_layout_is_a4_contain_and_keeps_aspect(ctx):
-    h = _rectified_handle(ctx)
+    h = _rectified_handle(ctx, paper="a4")
     out = call(ctx, EXPORT, {"images": [h]})
     pl = out["placements"][0][0]
     assert pl["canvas"] == list(G.A4_PORTRAIT)
@@ -463,33 +556,145 @@ def test_export_pdf_letter_paper_changes_the_page_size(ctx):
     assert out["placements"][0][0]["canvas"] == list(pdf.page_px("letter", imageio.TARGET_DPI))
 
 
-# ═══════════════════════════ D-4：拉直档不随包提供 ═════════════════════════
-def test_dewarp_is_listed_even_when_it_does_not_ship():
-    """D-4：torch 缺席时这条**必须还在能力清单里**，显示为「未随包提供」，
-    不许从清单消失（消失=装看不见），也不许显示成「已尝试且无需拉直」。"""
+# ═══════════════════════════ 拉直：文本行档常驻，模型档可选 ═══════════════
+def test_dewarp_is_always_ready_with_text_method():
+    """拉直不再随 torch 缺席降级：文本行档无模型随包可用，模型档只是可选。"""
     cap = [c for c in handlers.status_report()["capabilities"]
            if c["ref"] == "toolbox.docscan.dewarp@1.0"]
     assert len(cap) == 1
-    if _have_torch():
-        assert cap[0]["state"] == "ready"
-    else:
-        assert cap[0]["state"] == "not_implemented"
-        assert "未随包提供" in cap[0]["note"] and "torch" in cap[0]["note"]
+    assert cap[0]["state"] == "ready"
+    assert "文本行" in cap[0]["note"] and "UVDoc" in cap[0]["note"]
 
 
-def test_dewarp_call_without_torch_says_not_shipped(ctx):
-    """调它也要拿到人话，而不是 CAPABILITY_NOT_REGISTERED 那种「内核没这能力」。"""
+def test_dewarp_text_method_runs_without_torch(ctx):
+    """调文本行档拿到真实产物；平纸/无字页会如实 applied=false，不抛错。"""
     data, quad = page_png()
     stored = upload(ctx, data)
-    if _have_torch():
-        out = call(ctx, "toolbox.docscan.dewarp@1.0",
-                   {"image": stored.id, "quad": quad.tolist()})
-        assert {"result", "applied", "reason"} <= set(out)
-    else:
-        err = expect_error(ctx, "toolbox.docscan.dewarp@1.0",
-                           {"image": stored.id, "quad": quad.tolist()})
-        assert err.code == "CAPABILITY_NOT_IMPLEMENTED"
-        assert "未随包提供" in err.message and "ANTTOOLBOX_PACK_TORCH" in err.message
+    out = call(ctx, "toolbox.docscan.dewarp@1.0",
+               {"image": stored.id, "quad": quad.tolist(), "method": "text"})
+    assert {"result", "applied", "reason", "method", "metrics"} <= set(out)
+    assert out["method"] == "text" and isinstance(out["applied"], bool)
+    assert out["reason"]                      # 要么拉了，要么如实说为什么不拉
+    assert out["width"] > 0 and out["height"] > 0
+
+
+def test_dewarp_curves_manual_bounds_map_to_a4(ctx):
+    """人工曲边：直边（角点 + 边中点）摊平后保持纸的真实比例；a4 仍需显式指定。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    tl, tr, br, bl = (np.asarray(p, dtype=np.float64) for p in quad)
+    curves = {"top": [tl.tolist(), ((tl + tr) / 2).tolist(), tr.tolist()],
+              "right": [tr.tolist(), ((tr + br) / 2).tolist(), br.tolist()],
+              "bottom": [br.tolist(), ((br + bl) / 2).tolist(), bl.tolist()],
+              "left": [bl.tolist(), ((bl + tl) / 2).tolist(), tl.tolist()]}
+    out = call(ctx, "toolbox.docscan.dewarp_curves@1.0",
+               {"image": stored.id, "curves": curves})
+    assert out["applied"] is True and out["margin_px"] == 0
+    assert out["paper"] == "auto"
+    # 不再被强行拉成 A4：长边夹在 1000–4000，比例跟随四边围出的纸
+    w_src = (float(np.linalg.norm(tr - tl)) + float(np.linalg.norm(br - bl))) / 2.0
+    h_src = (float(np.linalg.norm(bl - tl)) + float(np.linalg.norm(br - tr))) / 2.0
+    assert 1000 <= max(out["width"], out["height"]) <= 4000
+    assert abs(out["width"] / out["height"] - w_src / h_src) < 0.03
+    a4 = call(ctx, "toolbox.docscan.dewarp_curves@1.0",
+              {"image": stored.id, "curves": curves, "paper": "a4"})
+    assert (a4["width"], a4["height"]) in ((2480, 3508), (3508, 2480))
+
+
+def test_dewarp_curves_accepts_four_points_per_edge(ctx):
+    """8 手柄方案：4 点 = 三次贝塞尔（起点/C1/C2/终点）也要能落到 A4。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    tl, tr, br, bl = (np.asarray(p, dtype=np.float64) for p in quad)
+
+    def line(a, b):
+        return [a.tolist(), (a + (b - a) / 3.0).tolist(),
+                (a + (b - a) * 2.0 / 3.0).tolist(), b.tolist()]
+
+    curves = {"top": line(tl, tr), "right": line(tr, br),
+              "bottom": line(br, bl), "left": line(bl, tl)}
+    out = call(ctx, "toolbox.docscan.dewarp_curves@1.0",
+               {"image": stored.id, "curves": curves})
+    assert out["applied"] is True and out["width"] > 0 and out["height"] > 0
+
+
+def test_detect_curves_returns_eight_handles_and_is_read_only(ctx, monkeypatch, tmp_path):
+    """自动识别只回初值 + 可信度，不落产物：认不出的边如实标 usable=false。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    out = call(ctx, "toolbox.docscan.detect_curves@1.0",
+               {"image": stored.id, "quad": quad.tolist()})
+    assert {"curves", "edges", "usable", "detected_edges", "confidence",
+            "reason", "metrics", "timings"} <= set(out)
+    assert set(out["curves"]) == {"top", "right", "bottom", "left"}
+    for pts in out["curves"].values():
+        assert len(pts) == 4 and np.asarray(pts, dtype=float).shape == (4, 2)
+    for row in out["edges"].values():
+        assert {"usable", "source", "confidence", "reason"} <= set(row)
+        assert row["source"] in ("detected", "seed")
+    assert "result" not in out                    # 只读能力不产出句柄
+    assert out["quad_source"] == "input"
+    # 不给 quad 时先试四角模型（有可用权重就用），没有模型才回退 classical 原图检测，
+    # 仍然检不到才退整幅内缩 —— 三种来源都必须如实写进 quad_source。
+    # 这里把权重指到不存在的路径，让断言与本机是否装了 13MB 权重无关。
+    monkeypatch.setenv("ANTTOOLBOX_DOCQUAD_MODEL", str(tmp_path / "missing.onnx"))
+    auto = call(ctx, "toolbox.docscan.detect_curves@1.0", {"image": stored.id})
+    assert auto["quad_source"] in ("detected", "default")
+    assert auto["quad_model"]["available"] is False
+    assert auto["quad_model"]["reason"] in ("WEIGHT_MISSING", "DEPENDENCY_MISSING")
+    assert np.asarray(auto["quad"], dtype=float).shape == (4, 2)
+    # 明确关掉模型：必须走回退链路，并说明原因
+    off = call(ctx, "toolbox.docscan.detect_curves@1.0",
+               {"image": stored.id, "use_model": False})
+    assert off["quad_source"] in ("detected", "default")
+    assert off["quad_model"]["reason"] == "DISABLED"
+
+
+def test_snap_curves_pulls_edges_onto_the_page_and_is_read_only(ctx):
+    """吸附只回修正后的曲线 + 每边判决，不落产物；角点确认过就别乱跑。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    tl, tr, br, bl = (np.asarray(p, dtype=np.float64) for p in quad)
+
+    def line(a, b):
+        return [a.tolist(), (a + (b - a) / 3.0).tolist(),
+                (a + (b - a) * 2.0 / 3.0).tolist(), b.tolist()]
+
+    curves = {"top": line(tl, tr), "right": line(tr, br),
+              "bottom": line(br, bl), "left": line(bl, tl)}
+    out = call(ctx, "toolbox.docscan.snap_curves@1.0",
+               {"image": stored.id, "curves": curves, "quad": quad.tolist()})
+    assert {"curves", "edges", "corners", "applied", "snapped_edges",
+            "quad_changed", "metrics", "timings"} <= set(out)
+    assert out["applied"] is True and out["snapped_edges"] >= 3
+    assert "result" not in out
+    assert set(out["curves"]) == {"top", "right", "bottom", "left"}
+    for key in ("top", "right", "bottom", "left"):
+        row = out["edges"][key]
+        assert {"applied", "reason", "coverage", "shift_px", "confidence"} <= set(row)
+    # 四角离画幅足够远 → 是用户锚点，吸附不许把它们拖走
+    assert np.allclose(np.asarray(out["corners"], dtype=float), quad, atol=2.0)
+    assert out["quad_changed"] is False
+
+
+def test_snap_curves_is_honest_on_a_featureless_image(ctx):
+    """没有纸、没有边界：四条边都必须 applied=false，并原样回显曲线。"""
+    w, h = 400, 500
+    rgb = np.full((h, w, 3), 128, np.uint8)
+    buf = BytesIO()
+    Image.fromarray(rgb).save(buf, format="PNG")
+    stored = upload(ctx, buf.getvalue(), name="blank.png")
+    rect = [[[20, 30], [380, 30]], [[380, 30], [380, 470]],
+            [[380, 470], [20, 470]], [[20, 470], [20, 30]]]
+    curves = {"top": rect[0], "right": rect[1], "bottom": rect[2], "left": rect[3]}
+    out = call(ctx, "toolbox.docscan.snap_curves@1.0",
+               {"image": stored.id, "curves": curves})
+    assert out["applied"] is False and out["snapped_edges"] == 0
+    for key in ("top", "right", "bottom", "left"):
+        assert out["edges"][key]["applied"] is False
+        assert out["edges"][key]["reason"]
+        assert np.allclose(np.asarray(out["curves"][key], dtype=float),
+                           np.asarray(curves[key], dtype=float), atol=0.05)
 
 
 # ═══════════════════════════ 端点级：整条链路 ═════════════════════════════

@@ -101,7 +101,23 @@ UI_EXCLUDES = [
 # M0 要带拉直档时：构建机上装 torch 并 `set ANTTOOLBOX_PACK_TORCH=1` 再跑，别改代码。
 PACK_TORCH = os.environ.get("ANTTOOLBOX_PACK_TORCH", "").strip() in ("1", "true", "yes")
 HEAVY_EXCLUDES = [] if PACK_TORCH else ["torch", "torchvision", "tensorflow", "keras", "jax"]
-EXCLUDES = UI_EXCLUDES + HEAVY_EXCLUDES
+
+# rembg 只为 birefnet-general-lite 一档服务（用户自带 224MB 权重才会用到），但它的
+# 依赖链在 _internal 里是 200MB 量级：pymatting → numba → llvmlite（117MB）、
+# scipy（49MB + 20MB OpenBLAS）、scikit-image（11MB）。而 birefnet 权重按
+# pack/assemble.py 的 MANIFEST 默认不出货（可选档、224MB），默认流程只走 modnet。
+# 所以默认不打这条链：matting.py 对 rembg 是函数内延迟 import，只有 birefnet 被
+# 真正选中且权重在位时才会碰它；缺权重时 capabilities 的 _require_weight 先拒，
+# 不会走到 import。要恢复「用户自己放 birefnet 权重」这一档：构建机照旧装 rembg
+# 依赖，并 set ANTTOOLBOX_PACK_REMBG=1 再跑本 spec。
+PACK_REMBG = os.environ.get("ANTTOOLBOX_PACK_REMBG", "").strip() in ("1", "true", "yes")
+REMBG_EXCLUDES = [] if PACK_REMBG else [
+    "rembg", "pymatting", "scipy", "skimage", "numba", "llvmlite",
+    "pooch", "tqdm", "requests", "certifi", "charset_normalizer",
+    "jsonschema", "jsonschema_specifications", "referencing", "rpds", "attrs",
+    "urllib3", "idna", "imageio", "tifffile", "lazy_loader", "networkx",
+]
+EXCLUDES = UI_EXCLUDES + HEAVY_EXCLUDES + REMBG_EXCLUDES
 
 # 纯构建/测试残留：`collect_submodules("kernel")` 会把 kernel/tests 一并列出，
 # 而 tests 里 import pytest，excludes 又排掉了 pytest —— 两边一撞就是冻结环境里的
@@ -131,7 +147,9 @@ def _kernel_modules():
 
 KERNEL_MODULES = _kernel_modules()
 hiddenimports = ["kernel", "numpy", "PIL.Image", "cv2", "piexif",
-                 "onnxruntime", "rembg"] + KERNEL_MODULES
+                 "onnxruntime"] + KERNEL_MODULES
+if PACK_REMBG:
+    hiddenimports += ["rembg", "rembg.sessions", "pymatting"]
 
 # 装了才声明：没装依赖的机器上别在 warn 文件里堆一串假告警（HEIC/PDF 是 D-3 的可选依赖）。
 for _opt in ("pillow_heif", "pypdfium2", "fitz"):
@@ -153,6 +171,24 @@ a = Analysis(
     noarchive=False,
     runtime_hooks=[str(Path(SPECPATH) / "runtime_hook.py")],
 )
+
+# ---------- 体积裁剪（只动 DLL，不动模块）----------
+# cv2 的视频解码后端是独立插件 dll（30MB），由 videoio 在真正调 VideoCapture 时
+# LoadLibrary 加载，不参与 `import cv2`；两条产品线只处理静态图，代码里没有
+# VideoCapture/VideoWriter（grep 为空）。默认裁掉。
+# libx265 不裁：libheif.dll 里能查到 x265 的码流/编码路径引用，HEIC 读取是 D-3 的
+# 产品能力，宁可留 22MB 也不冒「读 HEIC 直接缺 dll」的险。
+TRIM_CV2_VIDEO = os.environ.get("ANTTOOLBOX_TRIM_CV2_VIDEO", "1").strip().lower() not in (
+    "0", "false", "no")
+if TRIM_CV2_VIDEO:
+    _CV2_VIDEO_PREFIXES = ("opencv_videoio_ffmpeg",)
+    def _is_cv2_video(item):
+        base = os.path.basename(str(item[1]).replace("\\", "/")).lower()
+        return base.startswith(_CV2_VIDEO_PREFIXES)
+    _dropped = [e for e in a.binaries if _is_cv2_video(e)]
+    a.binaries = [e for e in a.binaries if not _is_cv2_video(e)]
+    print(f"[{NAME}] 裁掉 {len(_dropped)} 个 cv2 视频后端 dll："
+          + "  ".join(os.path.basename(str(e[1])) for e in _dropped))
 
 
 # ---------- 构建期硬闸 ----------
@@ -238,7 +274,9 @@ def _assert_engine_present(analysis):
             "kernel.engine.idphoto.blur_check", "kernel.engine.idphoto.swap_bg",
             "kernel.capabilities", "kernel.api", "kernel.api.server", "kernel.api.handlers",
             "kernel.capabilities.registry", "kernel.cli", "kernel.engine.docscan.geometry",
-            "rembg", "rembg.sessions", "pymatting", "onnxruntime", "numpy", "PIL", "cv2"]
+            "onnxruntime", "numpy", "PIL", "cv2"]
+    if PACK_REMBG:
+        must += ["rembg", "rembg.sessions", "pymatting"]
     found = {m: _where_bundled(analysis, m) for m in must}
     missing = [m for m, w in found.items() if w is None]
     print(f"[{NAME}] 必备模块落位： " + "  ".join(f"{m}@{found[m]}" for m in must))
@@ -252,6 +290,10 @@ _assert_engine_present(a)
 print(f"[{NAME}] torch 档：" + ("开（UVDoc 拉直可用，包体积翻倍）" if PACK_TORCH else
       "关（默认）—— docscan 拉直降级为「只裁切」，geometry.dewarp 会如实给 reason；"
       "M0 要开就在构建机上装 torch 并 set ANTTOOLBOX_PACK_TORCH=1，别改代码"))
+print(f"[{NAME}] rembg 档：" + ("开（birefnet 自带权重可用，含 numba/llvmlite/scipy/scikit-image）"
+      if PACK_REMBG else
+      "关（默认）—— birefnet 档缺权重时由 capabilities 直接拒；要恢复就 set "
+      "ANTTOOLBOX_PACK_REMBG=1"))
 print(f"[{NAME}] 依赖图 {len(a.pure)} 模块 / datas {len(a.datas)} / binaries {len(a.binaries)}，"
       f"kernel 子模块 {len(KERNEL_MODULES)} 个，无 UI 框架。")
 

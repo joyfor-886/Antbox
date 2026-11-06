@@ -3,12 +3,13 @@
 为什么这么分工：
 - **发顶**只能从 alpha 的完整人像轮廓取。人脸检测框的顶在额部发际线内侧，
   比真正含头发的发顶低，直接拿来当「头顶」会把头量小。
-- **下巴**用 YuNet 的人脸框底边。旧版用「明暗结构找眉/嘴角再按比例外推」，
-  在长发、刘海、领口、胡须上整段失效：实测 5 张样张里 4 张下巴错 60–230px，
-  参考线因此落在眼睛或胸口。YuNet 的框底与 MediaPipe Face Mesh 的 chin
-  （landmark 152）逐张对比只差 0.5%–2.1% 头高，见
-  `kernel/tests/test_capabilities_idphoto.py::test_yunet_chin_matches_independent_ground_truth`。
-- **中轴**取 YuNet 人脸框中心，不再取 alpha 最宽行中心；长发/侧身不会把中轴带偏。
+- **下巴**用 YuNet 人脸框底边，且同一张脸的碎片会先被 `_group_boxes` 按空间重叠
+  并成一组、取联合框底边。真实客片上 YuNet 常把一张脸拆成「额→嘴」「眼→下巴」
+  上下堆叠的框，且碎片眼关键点会被框位带偏（眼中心可差 200px）；2026-10-20 用
+  21 张门店真照实测，0.6 阈值 + 眼距去重会让 10 张下巴截短 93~274px、3 张误报多脸。
+  联合框底边来自 YuNet 真框，不再用比例外推（0.36×眼-嘴距与真实 0.7~1.36 差 2~4 倍）。
+- **中轴**取双眼中心，不再取 YuNet 人脸框中心；长发/侧身/近景时框边界并不对称，
+  框中心会把中轴带偏。
 
 YuNet 权重是 BSD-3-Clause（ShiqiYu/libfacedetection.train，权重在仓库树内），
 与 RetinaFace 的授权断链不同；出处与哈希见
@@ -31,7 +32,10 @@ MIN_COMPONENT_PX = 200       # 最大连通域小于此就当没认出来，交�
 CROWN_EDGE_ROWS = 3          # 发顶允许这么几行毛边，不然一根飘丝就把头顶抬高
 
 YUNET_WEIGHT = "face_detection_yunet_2023mar.onnx"
-YUNET_SCORE_TH = 0.6
+# 0.6 会丢掉真实客片上分数 0.54~0.66 的完整脸框：2026-10-20 用 21 张门店真照实测，
+# 10 张的下巴被截短 93~274px（YuNet 只给「额→嘴」的上半脸残片，分数反而更高）。
+# 降到 0.45 后残片会被 _group_boxes 按空间重叠并回同一个人，不会造成多脸误报。
+YUNET_SCORE_TH = 0.45
 YUNET_NMS_TH = 0.3
 YUNET_TOP_K = 5000
 
@@ -141,10 +145,62 @@ def _yunet():
     return _YUNET
 
 
+def _vertical_overlap(a, b) -> float:
+    return max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
+def _horizontal_overlap(a, b) -> float:
+    return max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+
+
+def _group_boxes(dets):
+    """把同一张脸的多个检测框并成一组。返回 [{box: 组联合框, dets: [原框...]}]。
+
+    实测 YuNet 在真实证件照上会把同一张脸拆成「额→嘴」「眼→下巴」等上下堆叠、
+    IoU 又低于 NMS 阈值的两个框（21 张客片里 10 张下巴被截短 93~274px）。
+    碎片之间眼关键点会被各自框位带偏，眼中心可差 200px —— 按眼距去重会漏合并，
+    造成「一张脸报成两张」的误警。碎片始终在空间上重叠，所以按
+    「纵向重叠 ≥30% 且横向重叠 ≥50%（按较小框）」合组。
+    """
+    groups = []
+    for d in dets:
+        b = d["box"]
+        for g in groups:
+            gb = g["box"]
+            bh = min(b[3] - b[1], gb[3] - gb[1])
+            bw = min(b[2] - b[0], gb[2] - gb[0])
+            if bh <= 0 or bw <= 0:
+                continue
+            if (_vertical_overlap(b, gb) >= 0.30 * bh
+                    and _horizontal_overlap(b, gb) >= 0.5 * bw):
+                g["box"] = (min(b[0], gb[0]), min(b[1], gb[1]),
+                            max(b[2], gb[2]), max(b[3], gb[3]))
+                g["dets"].append(d)
+                break
+        else:
+            groups.append({"box": b, "dets": [d]})
+    return groups
+
+
+def _mouth_to_bottom_ok(d) -> bool:
+    """下巴候选判定：嘴在「框底上方 10%~50% 框高」处才算这个框带着下巴。
+
+    嘴贴着框底（≈0）是「额→嘴」上半脸残片，它的底边不是下巴；
+    嘴离框底太远（>0.5）是框延伸到了脖子/胸口。2026-10-20 用 21 张门店真照标定，
+    真实下巴的比值落在 0.22~0.45，带 0.10/0.50 两侧余量。
+    """
+    x1, y1, x2, y2 = d["box"]
+    lm = d["lm"]
+    mouth_y = float((lm[3, 1] + lm[4, 1]) / 2.0)
+    bh = max(1.0, y2 - y1)
+    ratio = (y2 - mouth_y) / bh
+    return 0.10 <= ratio <= 0.50
+
+
 def detect_faces(rgb):
     """RGB(H,W,3) → 全部人脸，按面积降序；没有（或权重/后端不可用）返回 []。
 
-    每张脸：`box=(x1, y1, x2, chin)`（框底边就是下巴）、`score`、`lm` 5×2。
+    每张脸：`box=(x1, y1, x2, chin)`（联合框，底边就是下巴）、`score`、`lm` 5×2。
     5 点顺序：右眼、左眼、鼻尖、右嘴角、左嘴角。
     """
     det = _yunet()
@@ -159,10 +215,8 @@ def detect_faces(rgb):
             _, rows = det.detect(cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2BGR))
     except Exception:                       # noqa: BLE001
         return []
-    if rows is None or not len(rows):
-        return []
-    faces = []
-    for f in rows:
+    cands = []
+    for f in (rows if rows is not None and len(rows) else []):
         x, y, fw, fh = (float(v) for v in f[:4])
         score = float(f[14])
         if fw <= 8 or fh <= 8 or score < YUNET_SCORE_TH:
@@ -170,11 +224,55 @@ def detect_faces(rgb):
         chin = y + fh
         if chin <= 0 or y >= h or x >= w or x + fw <= 0:
             continue
-        faces.append({"box": (x, y, x + fw, chin), "chin": chin, "score": score,
+        cands.append({"box": (x, y, x + fw, chin), "score": score,
                       "lm": np.asarray(f[4:14], np.float32).reshape(5, 2),
                       "face_w": fw, "face_h": fh})
-    faces.sort(key=lambda f: -(f["box"][2] - f["box"][0]) * (f["box"][3] - f["box"][1]))
+    if not cands:
+        return []
+    faces = []
+    for g in _group_boxes(cands):
+        best = max(g["dets"], key=lambda d: d["score"])
+        x1 = min(d["box"][0] for d in g["dets"])
+        y1 = min(d["box"][1] for d in g["dets"])
+        x2 = max(d["box"][2] for d in g["dets"])
+        # 下巴 = 带着下巴的碎片里的最下边；没有合格候选时退回组里最下边
+        # （宁可略低一点，也不把半脸残片的嘴线当下巴）。
+        ok = [d["box"][3] for d in g["dets"] if _mouth_to_bottom_ok(d)]
+        chin = float(max(ok)) if ok else float(max(d["box"][3] for d in g["dets"]))
+        faces.append({"box": (x1, y1, x2, chin), "chin": chin,
+                      "score": best["score"], "lm": best["lm"],
+                      "face_w": x2 - x1, "face_h": chin - y1})
+    faces.sort(key=lambda f: -(f["face_w"] * f["face_h"]))
     return faces
+
+
+def face_chin(face):
+    """脸的下巴：组联合框的底边（detect_faces 已并掉同脸碎片）。
+
+    不再用「嘴到框底比例 + 0.36×眼-嘴距」外推 —— 2026-10-20 用 21 张门店真照实测，
+    真实嘴-下巴 ≈ (0.7~1.36)×眼-嘴距，0.36 差 2~4 倍，双向都会把下巴推错：
+    框正确时把它上推（王明 1346→1215），框截短时又补不够（吴逸豪 765→834，真值 1044）。
+    联合框底边来自 YuNet 真框，比任何比例外推都可靠。
+    """
+    chin = face.get("chin")
+    if chin is not None:
+        return float(chin)
+    return float(face["box"][3])
+
+
+def face_center(face):
+    """中轴取双眼中心，不取人脸框中心。
+
+    近景/侧转时 YuNet 框的左右边界并不对称，框中心会把中轴带偏；双眼中心与
+    鼻尖/脸部中线更稳，也正好是自动构图要的「头中轴」。
+    """
+    lm = face.get("lm")
+    if lm is not None:
+        x = float((lm[0, 0] + lm[1, 0]) / 2.0)
+        if np.isfinite(x):
+            return x
+    x1, _, x2, _ = face["box"]
+    return float((x1 + x2) / 2.0)
 
 
 def detect_face(rgb):
@@ -213,12 +311,13 @@ def measure(rgb, alpha):
                 "width_ratio": None, "eye_y_ratio": None}
 
     h, w = rgb.shape[:2]
-    x1, y1, x2, chin = face["box"]
+    x1, y1, x2, _ = face["box"]
+    chin = face_chin(face)
     lm = face["lm"]
     eye_y = float((lm[0, 1] + lm[1, 1]) / 2.0)
     mouth_y = float((lm[3, 1] + lm[4, 1]) / 2.0)
     ipd = float(np.linalg.norm(lm[0] - lm[1]))
-    cx = float((x1 + x2) / 2.0)
+    cx = face_center(face)
     geom = dict(geom)
     geom["cx"] = cx
     crown = float(geom["crown"])

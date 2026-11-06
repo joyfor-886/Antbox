@@ -42,12 +42,14 @@ UI 侧拖出来的**手动四角**走同一个 `check_quad` —— 它是主路�
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import time
 
 import cv2
 import numpy as np
 
-from kernel.engine.docscan import classical
+from kernel.engine.docscan import classical, quadmodel, textdewarp
 from kernel.shared import inference, paths
 
 MODULE = "docscan"
@@ -55,10 +57,13 @@ MODULE = "docscan"
 # ---------- 权重（文件名即 key，位置交给 paths 的查找链）----------
 # 找边**不再有权重**：DocAligner 三枚 ONNX 于 2026-10-17 因许可未闭环出局，已隔离到仓库外，
 # 不许回来、也不许被任何「等价替代」下载回来。这里只剩拉直一条。
-UVDOC_WEIGHT = "uvdoc_best_model.pkl"                     # MIT，32MB
+# 运行态只认 ONNX（onnxruntime 随包已有，不再要求 torch）；`.pkl` 只给开发机回退。
+UVDOC_WEIGHT = "uvdoc_best_model.onnx"                   # MIT，32MB（由官方 pkl 等价导出）
+UVDOC_TORCH_WEIGHT = "uvdoc_best_model.pkl"              # 32MB，仅开发态回退
 
 EXPECTED = [
-    (UVDOC_WEIGHT, "弯曲拉直（UVDoc），缺失则跳过拉直、裁切不受影响"),
+    (UVDOC_WEIGHT, "可选：弯曲拉直（UVDoc ONNX，32MB），缺失则跳过拉直、裁切不受影响"),
+    (UVDOC_TORCH_WEIGHT, "可选：UVDoc 原始 torch 权重（仅开发态回退，安装包不发放）"),
 ]
 
 
@@ -75,7 +80,14 @@ def register_expected_weights() -> None:
 
 
 # ---------- 找边参数（无模型档）----------
-EDGE_MODEL = "classical"       # 只有一档了；保留常量是给 capability 的回显字段用
+EDGE_MODEL = "classical"       # 引擎默认档（测试/老调用方不用显式传参）
+MODEL_EDGE_MODEL = "docquadnet256"
+EDGE_MODELS = ("auto", "classical", MODEL_EDGE_MODEL)
+# 模型四角只在**结构硬伤**上被否决；像素证据 flags（裁切线落在纸内等）只做人工确认信号。
+# 实测 course_notes_1 的模型四角只有 crop_line_inside_page，若连它一起否决会退回经典档
+# 的 degenerate_quad + target_too_small（明显更差）。
+HARD_QUAD_FLAGS = frozenset(("degenerate_quad", "quad_is_frame", "page_out_of_frame",
+                             "target_too_small", "off_paper_aspect"))
 CONF_THRESHOLD = 0.6           # §C-4 裁定 1：阈值 0.6，人工确认约 64% 是可接受产品形态
 
 # ---------- 输出尺寸与安全边 ----------
@@ -84,6 +96,11 @@ A4_PORTRAIT = (2480, 3508)       # (w, h) @300dpi，§D-1：2480 是短边
 SAFETY_MM = 2.0                  # §C-4 / REPORT §3：实测现成件 0 张自带 2mm 外扩
 SAFETY_PX = int(round(SAFETY_MM * TARGET_DPI / 25.4))   # 2mm@300dpi = 23.6 → 24px
 SAFETY_PAD_PX = 2            # 取整余量：外扩是按边估的，宁可多 2px 也不许少 1px
+
+# ---------- 正文倾斜修正（直线修正）----------
+SKEW_MIN_DEG = 0.3              # 低于这个量级看不出来，转了只多一次重采样
+SKEW_MAX_DEG = 5.0              # 超过这个量级更像拍歪/裁错，交给人工拖角
+SKEW_MAX_MAD_DEG = 0.7          # 行与行角度要一致，否则不是「整页倾斜」
 
 # ---------- 几何自检阈值 ----------
 # 这些数字不是拍脑袋的：25 张样张逐张量出来的分离带写在 `kernel/tests/artifacts/
@@ -264,6 +281,14 @@ def _corners_on_frame(q: np.ndarray, W: int, H: int) -> int:
     return n
 
 
+def _out_of_frame_sides(q: np.ndarray, W: int, H: int) -> str:
+    """给「纸张超出照片范围」一个方向清单，界面直接显示，不用再猜是哪个角没拍全。"""
+    names = ("左上", "右上", "右下", "左下")
+    parts = [name for name, (x, y) in zip(names, np.asarray(q, np.float32))
+             if x < -1 or x > W or y < -1 or y > H]
+    return "、".join(parts) if parts else "四角"
+
+
 def check_quad(rgb, quad) -> dict:
     """与置信度无关的几何自检。模型自动四角与 UI 手动四角**共用这一条**（§C-4 裁定 3）。
 
@@ -322,6 +347,9 @@ def check_quad(rgb, quad) -> dict:
             flags.append("degenerate_quad")
         if metrics["area_ratio"] < MIN_AREA_RATIO:
             flags.append("target_too_small")
+        # 角点落在画外 = 纸页没拍全：此时四角是「外推」出来的，不能当成真实纸边自动裁切。
+        if metrics["corners_out"] > 0:
+            flags.append("page_out_of_frame")
         if metrics["corners_on_frame"] >= FULL_FRAME_CORNERS:
             flags.append("quad_is_frame")
         if not (MIN_ASPECT <= aspect <= MAX_ASPECT):
@@ -346,58 +374,115 @@ def check_quad(rgb, quad) -> dict:
     flags = list(dict.fromkeys(flags))
 
     review = bool(flags)
+    if "page_out_of_frame" in flags:
+        sides = _out_of_frame_sides(q, W, H)
+        reason = f"纸张超出照片范围（{sides}），未拍全的部分无法自动裁切；请重拍或手动调整四角"
+    else:
+        reason = ("几何自检判疑：" + "、".join(flags)) if review else None
     return {"quad": [[float(v) for v in p] for p in q], "flags": flags,
             "needs_review": review,
-            "reason": ("几何自检判疑：" + "、".join(flags)) if review else None,
+            "reason": reason,
             "metrics": metrics}
 
 
 # ================= 对外三个函数 =================
 
 def find_edges(rgb, *, model: str = EDGE_MODEL, confidence: float = CONF_THRESHOLD) -> dict:
-    """找边（**无模型**）+ 几何自检。任何失败都回 `quad=None` 且 `needs_review=True`，不抛异常。
+    """找边 + 几何自检。任何失败都回 `quad=None` 且 `needs_review=True`，不抛异常。
 
-    `confidence` 的语义在 2026-10-17 换了：它不再是模型 softmax，而是 `classical.detect_quad`
-    里三个可复算像素证据的加权和 —— 四边到最近边缘像素的命中率 0.45、跨边法线的亮度落差
-    0.35、换工作尺度后同一个框的 IoU 0.20，各自线性归一后相加。所以 0.6 这条阈值线现在
-    含义是「三条边以上真有边缘 + 真有明暗分界 + 换个尺度框还基本不动」，比原来的
-    「热图峰值过 0.6」可解释，但**它依然不是正确率**：静默出错照旧靠 `flags` 拦（§C-4）。
+    * `classical`（引擎默认）：`classical.detect_quad`，三路候选 + 像素证据打分。
+    * `docquadnet256`：先跑四角模型；四角过 `check_quad` 且**没有结构硬 flags**
+      （`HARD_QUAD_FLAGS`）就采用，置信度用 `classical.score_quad` 按同一套像素证据复算
+      （没有跨尺度稳定性项，权重按 0.45/0.35 归一，见该函数 docstring）。
+      模型不可用 / 四角被否决时**如实记 `quad_model`** 再落回经典档。
+    * `auto`：能力层把 auto 解析成上述两档之一后传入；引擎这里按 model 值执行。
+
+    返回里新增 `quad_source`（"model"|"classical"）与 `quad_model`（模型四角的可用性与
+    否决原因），给界面显示「这次是谁给的四角」，字段只加不减。
     """
+    if model not in EDGE_MODELS:
+        raise ValueError(f"model 只有 {EDGE_MODELS}，收到 {model!r}")
     arr = _as_rgb(rgb)
     timings = {"model": 0.0, "check": 0.0}
+    quad_model = {"available": False, "reason": "DISABLED", "detail": None, "model": None}
+
+    if model != "classical":
+        t0 = time.perf_counter()
+        try:
+            mdl = quadmodel.detect(arr)
+        except Exception as ex:                              # noqa: BLE001 - 模型挂了也不是「找到边」
+            mdl = {"available": True, "reason": "INFER_FAILED",
+                   "detail": f"{type(ex).__name__}: {ex}", "model": None,
+                   "applied": False, "quad": None, "confidence": 0.0}
+        timings["model"] += time.perf_counter() - t0
+        quad_model = {k: mdl.get(k) for k in ("available", "reason", "detail", "model")}
+        if mdl.get("applied") and mdl.get("quad") is not None:
+            t1 = time.perf_counter()
+            chk = check_quad(arr, mdl["quad"])
+            sc = (classical.score_quad(arr, chk["quad"]) if chk["quad"] is not None
+                  else {"confidence": 0.0, "support": 0.0, "contrast": 0.0,
+                        "evidence": {"reason": "quad_unusable"}})
+            timings["check"] += time.perf_counter() - t1
+            if chk["quad"] is not None and not (set(chk["flags"]) & HARD_QUAD_FLAGS):
+                conf = round(float(sc["confidence"]), 4)
+                flags = list(chk["flags"])
+                if conf < confidence:
+                    flags.append("low_confidence")
+                review = bool(flags)
+                if not review:
+                    reason = None
+                elif len(flags) == 1 and flags[0] == "low_confidence":
+                    reason = f"边缘证据 {conf:.2f} 低于阈值 {confidence}"
+                else:
+                    reason = chk["reason"] or ("几何自检判疑：" + "、".join(flags))
+                return {"quad": chk["quad"], "confidence": conf, "flags": flags,
+                        "needs_review": review, "reason": reason, "timings": timings,
+                        "metrics": {**chk["metrics"], "method": MODEL_EDGE_MODEL,
+                                    "evidence": sc},
+                        "model": MODEL_EDGE_MODEL,
+                        "weight": os.path.basename(quad_model["model"] or "") or None,
+                        "quad_source": "model", "quad_model": quad_model}
+            hard = sorted(set(chk["flags"]) & HARD_QUAD_FLAGS)
+            quad_model = {**quad_model, "reason": "REJECTED_BY_CHECK",
+                          "detail": "模型四角未过自检：" + ("、".join(hard) or "四角不可用")}
 
     t0 = time.perf_counter()
     try:
         det = classical.detect_quad(arr)
     except Exception as ex:                              # noqa: BLE001 - 检测挂了也是「判不出来」
-        timings["model"] = round(time.perf_counter() - t0, 4)
+        timings["model"] += time.perf_counter() - t0
         return {"quad": None, "confidence": 0.0,
                 "flags": ["detector_error", "edge_not_found"], "needs_review": True,
                 "reason": f"无模型找边失败（{type(ex).__name__}: {ex}）", "timings": timings,
-                "metrics": {}, "model": model, "weight": None}
-    timings["model"] = round(time.perf_counter() - t0, 4)
+                "metrics": {}, "model": "classical", "weight": None,
+                "quad_source": "classical", "quad_model": quad_model}
+    timings["model"] += time.perf_counter() - t0
 
     quad = det["quad"]
     conf = round(float(det["confidence"]), 4)
 
     t1 = time.perf_counter()
     chk = check_quad(arr, quad)
-    timings["check"] = round(time.perf_counter() - t1, 4)
+    timings["check"] += time.perf_counter() - t1
 
     flags = list(chk["flags"])
     if quad is not None and conf < confidence:
         flags.append("low_confidence")
     review = bool(flags)
-    reason = chk["reason"] if quad is None else (
-        f"边缘证据 {conf:.2f} 低于阈值 {confidence}" if "low_confidence" in flags and not
-        [f for f in flags if f != "low_confidence"] else
-        ("几何自检判疑：" + "、".join(f for f in flags if f != "low_confidence")
-         if len(flags) > 1 else None))
+    if not review:
+        reason = None
+    elif quad is None or "page_out_of_frame" in flags:
+        reason = chk["reason"]
+    elif len(flags) == 1 and flags[0] == "low_confidence":
+        reason = f"边缘证据 {conf:.2f} 低于阈值 {confidence}"
+    else:
+        reason = chk["reason"] or ("几何自检判疑：" + "、".join(flags))
     return {"quad": chk["quad"], "confidence": conf, "flags": flags, "needs_review": review,
-            "reason": reason if review else None, "timings": timings,
+            "reason": reason, "timings": timings,
             "metrics": {**chk["metrics"], "method": det["method"],
                         "evidence": det["evidence"]},
-            "model": model, "weight": None}
+            "model": "classical", "weight": None,
+            "quad_source": "classical", "quad_model": quad_model}
 
 
 def _dilate_quad(q: np.ndarray, delta: float, W: int, H: int) -> np.ndarray:
@@ -431,36 +516,93 @@ def _dilate_quad(q: np.ndarray, delta: float, W: int, H: int) -> np.ndarray:
     return np.array([_inter(lines[i - 1], lines[i]) for i in range(4)], np.float32)
 
 
-def _page_out_size(q: np.ndarray) -> tuple[int, int]:
-    """按四边形的实际朝向选 A4 输出尺寸（w,h）：竖长 → 2480×3508，横长 → 3508×2480。"""
+PAPERS = ("auto", "a4")
+AUTO_LONG_MAX = 4000             # auto 档长边上限：只缩不放，避免大图内存爆掉
+#: A4 长边英寸（297mm）—— 用来把「输出像素」换算成打印 dpi，不再一律写 300。
+A4_LONG_IN = 297.0 / 25.4
+
+
+def _page_out_size(q: np.ndarray, paper: str = "a4") -> tuple[int, int]:
+    """输出尺寸（w,h）。
+
+    `auto`：**保持纸的真实长宽比**，像素密度跟随原图（只对大图做降采样）；
+    `a4`：旧行为，竖长 → 2480×3508、横长 → 3508×2480（排版/送印才是 A4）。
+    """
     lens = [float(np.hypot(*(q[(i + 1) % 4] - q[i]))) for i in range(4)]
     horiz = (lens[0] + lens[2]) / 2.0
     vert = (lens[1] + lens[3]) / 2.0
-    return A4_PORTRAIT if vert >= horiz else (A4_PORTRAIT[1], A4_PORTRAIT[0])
+    if paper == "a4":
+        return A4_PORTRAIT if vert >= horiz else (A4_PORTRAIT[1], A4_PORTRAIT[0])
+    if paper != "auto":
+        raise ValueError(f"paper 只有 {PAPERS}，收到 {paper!r}")
+    scale = 1.0
+    # 透视下近端边比远端长：取 max 而不是平均，避免把近端那份最高像素密度压掉。
+    long_side = max(max(lens[0], lens[2]), max(lens[1], lens[3]))
+    if long_side > AUTO_LONG_MAX:
+        scale = AUTO_LONG_MAX / long_side
+    return max(2, int(round(max(lens[0], lens[2]) * scale))), \
+        max(2, int(round(max(lens[1], lens[3]) * scale)))
+
+
+def estimate_dpi(width: int, height: int, paper: str = "auto") -> int:
+    """这份成品按 A4 长边送印时的真实 dpi 估算。
+
+    A4 档输出就是 300dpi；auto 档按「长边铺满 A4 长边」换算，
+    1600px 的成品是 ~137dpi —— 写 300 是假标注，宁可如实报低。
+    """
+    if paper == "a4":
+        return TARGET_DPI
+    return max(1, int(round(max(int(width), int(height)) / A4_LONG_IN)))
+
+
+def _bbox(points, size) -> dict:
+    """点集在 (w, h) 画框内的轴对齐包围框（夹到画框内）。"""
+    p = np.asarray(points, np.float32).reshape(-1, 2)
+    w, h = size
+    x0 = int(max(0.0, np.floor(p[:, 0].min())))
+    y0 = int(max(0.0, np.floor(p[:, 1].min())))
+    x1 = int(min(w - 1.0, np.ceil(p[:, 0].max())))
+    y1 = int(min(h - 1.0, np.ceil(p[:, 1].max())))
+    return {"x": x0, "y": y0, "w": max(0, x1 - x0 + 1), "h": max(0, y1 - y0 + 1)}
 
 
 def rectify(rgb, quad, *, safety_mm: float = SAFETY_MM,
-            out_size: tuple[int, int] | None = None) -> dict:
-    """透视校正到 A4，并**自己外扩 ≥2mm 安全边**（实测现成件 0 张自带，REPORT §3）。
+            out_size: tuple[int, int] | None = None, paper: str = "auto") -> dict:
+    """透视校正；**自己外扩 ≥2mm 安全边**（实测现成件 0 张自带，REPORT §3）。
 
-    → {"image": HxWx3 uint8, "margin_px": int, "content_cut": bool}
+    `paper="auto"`（默认）保持纸的真实比例，不再把票券/横页硬拉成 A4；
+    `paper="a4"` 保留旧行为，只给明确要 A4 成品时用（排版/送印在导出层另行处理）。
+
+    → {"image": HxWx3 uint8, "margin_px": int, "content_cut": bool, "paper", "dpi"}
 
     `margin_px` 是原四角映射进输出后到最近画框边的距离（取四边最小值），
     够不到 `safety_mm` 折算的像素就如实报小 —— 外扩被画框夹住时（纸角本来就出画了）
     这是真实上限，不是 bug。`content_cut` 复用 `check_quad` 的「线外还是同一张纸」证据。
     """
+    if paper not in PAPERS:
+        raise ValueError(f"paper 只有 {PAPERS}，收到 {paper!r}")
     arr = _as_rgb(rgb)
     H, W = arr.shape[:2]
-    need_px = int(round(safety_mm * TARGET_DPI / 25.4))
     if quad is None:
-        full = np.array([[0, 0], [W - 1, 0], [W - 1, H - 1], [0, H - 1]], np.float32)
-        size = out_size or _page_out_size(full)
-        return {"image": cv2.resize(arr, size, interpolation=cv2.INTER_AREA),
-                "margin_px": 0, "content_cut": False, "quad_used": None,
+        if paper == "a4":
+            full = np.array([[0, 0], [W - 1, 0], [W - 1, H - 1], [0, H - 1]], np.float32)
+            size = out_size or _page_out_size(full, paper)
+            image = cv2.resize(arr, size, interpolation=cv2.INTER_AREA)
+        else:
+            size = out_size or (W, H)
+            image = cv2.resize(arr, size, interpolation=cv2.INTER_AREA)
+        dpi = estimate_dpi(size[0], size[1], paper)
+        return {"image": image, "margin_px": 0, "content_cut": False, "quad_used": None,
+                "content_rect": None,
+                "paper": paper, "dpi": dpi, "required_margin_px": 0, "margin_ok": True,
+                "skew_deg": None, "skew_applied": False, "skew_mad_deg": None,
+                "skew_reason": "无四角，不做正文倾斜修正",
                 "note": "无四角，原样归一到输出尺寸"}
 
     q = order_points(np.asarray(quad, np.float32).reshape(-1, 2))
-    size = out_size or _page_out_size(q)
+    size = out_size or _page_out_size(q, paper)
+    dpi = estimate_dpi(size[0], size[1], paper)
+    need_px = max(1, int(round(safety_mm * dpi / 25.4)))
     lens = [float(np.hypot(*(q[(i + 1) % 4] - q[i]))) for i in range(4)]
     horiz = (lens[0] + lens[2]) / 2.0
     vert = (lens[1] + lens[3]) / 2.0
@@ -468,7 +610,7 @@ def rectify(rgb, quad, *, safety_mm: float = SAFETY_MM,
     dst = np.array([[0, 0], [size[0] - 1, 0], [size[0] - 1, size[1] - 1], [0, size[1] - 1]],
                    np.float32)
 
-    # 外扩→映射→复核，最多两次：歪页映射到 A4 时横纵缩放不等，一次算不准 2mm 落到的边，
+    # 外扩→映射→复核，最多两次：横纵缩放不等时一次算不准 2mm 落到的边，
     # 用实测 margin 反推补足，免得「以为外扩了 24px，实际只有 21px」这种自欺。
     delta_src = (SAFETY_PAD_PX + need_px) / max(scale, 1e-6)
     margin = 0
@@ -483,11 +625,78 @@ def rectify(rgb, quad, *, safety_mm: float = SAFETY_MM,
         delta_src *= (need_px + SAFETY_PAD_PX) / max(margin + SAFETY_PAD_PX, 1)
     out = cv2.warpPerspective(_bgr(arr), M, size, flags=cv2.INTER_LINEAR,
                               borderMode=cv2.BORDER_REPLICATE)[:, :, ::-1].copy()
+
+    # 透视校正只把四条纸边拉直，纸里的正文仍可能整体歪着（拍摄时纸张相对框转了）。
+    # 倾斜角从成品页的文本行斜率中位求得；量不出/量得太离谱就**如实不动**（不硬转）。
+    est = textdewarp.estimate(out)
+    skew_deg = est.get("skew_deg")
+    skew_mad = est.get("skew_mad_deg")
+    n_lines = int(est.get("lines") or 0)
+    skew_applied = False
+    if skew_deg is None or n_lines < textdewarp.MIN_LINES:
+        skew_reason = f"可用文本行 {n_lines} 行，测不出可靠倾斜，未做直线修正"
+    elif abs(skew_deg) < SKEW_MIN_DEG:
+        skew_reason = f"正文倾斜 {skew_deg:.2f}° 小于 {SKEW_MIN_DEG}°，无需修正"
+    elif abs(skew_deg) > SKEW_MAX_DEG:
+        skew_reason = (f"正文倾斜 {skew_deg:.2f}° 超过 {SKEW_MAX_DEG}°"
+                       "（更像拍歪或裁错），不硬转")
+    elif skew_mad is not None and skew_mad > SKEW_MAX_MAD_DEG:
+        skew_reason = (f"文本行角度离散过大（MAD {skew_mad:.2f}° > {SKEW_MAX_MAD_DEG}°），"
+                       "不硬转")
+    else:
+        # 正文倾斜是在**成品图**上转的（转原图会连四角一起转，等于没转）。但成品是
+        # 「外扩四角铺满画框」，同尺寸旋转会把 2mm 安全边转出画框（实测 3/25 张 margin
+        # 归 0，等于切内容）—— 所以 auto 档扩画布、A4 档尺寸不许变，压到安全边就如实不转。
+        if paper == "a4":
+            tmp = cv2.getRotationMatrix2D(((size[0] - 1) / 2.0, (size[1] - 1) / 2.0),
+                                          float(skew_deg), 1.0)
+            trial = cv2.transform(inside.reshape(-1, 1, 2), tmp).reshape(-1, 2)
+            trial_margin = int(min(trial[:, 0].min(), trial[:, 1].min(),
+                                   size[0] - 1 - trial[:, 0].max(),
+                                   size[1] - 1 - trial[:, 1].max()))
+            if trial_margin < need_px:
+                skew_reason = (f"正文倾斜 {skew_deg:.2f}°，但转正会把安全边压到 "
+                               f"{max(0, trial_margin)}px（需 {need_px}px），A4 成品不硬转")
+            else:
+                out = np.ascontiguousarray(cv2.warpAffine(
+                    out, tmp, size, flags=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE))
+                inside, margin = trial, trial_margin
+                skew_applied = True
+                skew_reason = f"正文倾斜 {skew_deg:.2f}°，已转正（A4 尺寸不变）"
+        else:
+            rad = np.radians(abs(float(skew_deg)))
+            cw = int(np.ceil(size[0] * np.cos(rad) + size[1] * np.sin(rad)))
+            ch = int(np.ceil(size[1] * np.cos(rad) + size[0] * np.sin(rad)))
+            rot = cv2.getRotationMatrix2D(((size[0] - 1) / 2.0, (size[1] - 1) / 2.0),
+                                          float(skew_deg), 1.0)
+            rot[0, 2] += (cw - size[0]) / 2.0
+            rot[1, 2] += (ch - size[1]) / 2.0
+            out = cv2.warpAffine(out, rot, (cw, ch), flags=cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_REPLICATE)
+            inside = cv2.transform(inside.reshape(-1, 1, 2), rot).reshape(-1, 2)
+            size = (cw, ch)
+            dpi = estimate_dpi(size[0], size[1], paper)
+            need_px = max(1, int(round(safety_mm * dpi / 25.4)))
+            margin = int(min(inside[:, 0].min(), inside[:, 1].min(),
+                             size[0] - 1 - inside[:, 0].max(),
+                             size[1] - 1 - inside[:, 1].max()))
+            skew_applied = True
+            skew_reason = (f"正文倾斜 {skew_deg:.2f}°，已转正"
+                           f"（画布扩到 {cw}x{ch}，安全边不被切）")
+
+    content_rect = _bbox(inside, size)
     chk = check_quad(arr, q)
     return {"image": np.ascontiguousarray(out), "margin_px": int(max(0, margin)),
             "content_cut": any(f in CONTENT_CUT_FLAGS for f in chk["flags"]),
+            "content_rect": content_rect,
             "quad_used": [[float(v) for v in p] for p in dq], "flags": chk["flags"],
-            "required_margin_px": need_px, "margin_ok": margin >= need_px}
+            "required_margin_px": need_px, "margin_ok": margin >= need_px,
+            "paper": paper, "dpi": dpi,
+            "skew_deg": None if skew_deg is None else round(float(skew_deg), 2),
+            "skew_applied": skew_applied,
+            "skew_mad_deg": None if skew_mad is None else round(float(skew_mad), 2),
+            "skew_reason": skew_reason}
 
 
 # ================= 拉直：UVDoc（必须 gate 在裁边成功之后）=================
@@ -496,29 +705,54 @@ _UVDOC_CACHE: dict = {}
 FLAT_MAX_DISP_PX = 2.5         # 光栅格平均位移（输出像素）低于它 = 平纸，跳过拉直
 
 
+def _uvdoc_onnx_path():
+    """运行态权重：ONNX 优先；`.pkl` 只在开发机且装了 torch 时兜底。"""
+    p = paths.weight_path(UVDOC_WEIGHT, MODULE)
+    if p is not None:
+        return p
+    if importlib.util.find_spec("torch") is not None:
+        return paths.weight_path(UVDOC_TORCH_WEIGHT, MODULE)
+    return None
+
+
 def _uvdoc_available() -> bool:
-    return paths.weight_path(UVDOC_WEIGHT, MODULE) is not None
+    return _uvdoc_onnx_path() is not None
 
 
 def _uvdoc_model():
-    """懒加载 UVDocnet；torch 缺席 / 权重不在位 / 加载失败都只回 None（降级不抛）。"""
+    """懒加载 UVDoc：ONNX（onnxruntime）优先，pkl+torch 只作开发态回退。
+
+    依赖缺席 / 权重不在位 / 加载失败都只回 None（降级不抛）——「装没装」是状态，不是 bug。
+    """
     if "model" in _UVDOC_CACHE:
         return _UVDOC_CACHE["model"]
     model = None
     try:
-        import torch
-        from kernel.engine.docscan import uvdoc_net
-        p = paths.weight_path(UVDOC_WEIGHT, MODULE)
+        p = _uvdoc_onnx_path()
         if p is None:
             raise inference.WeightMissing(UVDOC_WEIGHT,
                                           [str(c) for c in
                                            paths.weight_candidates(UVDOC_WEIGHT, MODULE)][:2],
                                           "弯曲拉直")
-        net = uvdoc_net.UVDocnet(num_filter=32, kernel_size=5)
-        ck = torch.load(str(p), map_location="cpu", weights_only=False)
-        net.load_state_dict(ck["model_state"])
-        net.eval()
-        model = (net, torch)
+        if p.suffix.lower() in (".onnx", ".ort"):
+            import onnxruntime as ort
+
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 1
+            opts.inter_op_num_threads = 1
+            opts.log_severity_level = 3
+            sess = ort.InferenceSession(str(p), sess_options=opts,
+                                        providers=["CPUExecutionProvider"])
+            model = ("onnx", sess)
+        else:
+            import torch
+            from kernel.engine.docscan import uvdoc_net
+
+            net = uvdoc_net.UVDocnet(num_filter=32, kernel_size=5)
+            ck = torch.load(str(p), map_location="cpu", weights_only=False)
+            net.load_state_dict(ck["model_state"])
+            net.eval()
+            model = ("torch", (net, torch))
     except Exception:                              # noqa: BLE001 - 依赖缺失是状态不是 bug
         model = None
     _UVDOC_CACHE["model"] = model
@@ -530,11 +764,16 @@ def uvdoc_grid(rgb: np.ndarray):
     got = _uvdoc_model()
     if got is None:
         return None
-    net, torch = got
+    kind, sess = got
     arr = _as_rgb(rgb)
     inp = cv2.resize(arr.astype(np.float32) / 255.0, (int(net_img_size()[0]),
                                                       int(net_img_size()[1])),
                      interpolation=cv2.INTER_LINEAR)
+    if kind == "onnx":
+        feed = np.transpose(inp, (2, 0, 1))[None].astype(np.float32)
+        out = sess.run(None, {sess.get_inputs()[0].name: feed})
+        return np.asarray(out[0][0], np.float32)
+    net, torch = sess
     t = torch.from_numpy(np.transpose(inp, (2, 0, 1))[None])
     with torch.no_grad():
         pts2d, _ = net(t)
@@ -593,41 +832,74 @@ def grid_displacement_px(grid: np.ndarray, W: int, H: int) -> float:
     return float(np.mean(np.hypot(dx, dy)))
 
 
-def dewarp(rgb, quad) -> dict:
-    """弯曲拉直。**gate 在裁边成功之后**：边没检出一律原样返回。
+DEWARP_METHODS = ("auto", "text", "uvdoc")
 
-    → {"image": ndarray, "applied": bool, "reason": str}
 
-    实测（REPORT §5）：边检出的 8 张上 UVDoc 把文字行展平且不引入新扭曲；
-    边失败时（own_img4）会连背景一起拉歪 → 绝不能对整帧跑。
-    平纸不拉：位移低于 `FLAT_MAX_DISP_PX` 就原样返回，免得把直的东西拉弯。
+def dewarp(rgb, quad=None, *, method: str = "auto", cropped: bool = False,
+           paper: str = "auto") -> dict:
+    """弯曲拉直。两档实现，**都 gate 在裁边之后**：
+
+    * `text`（默认，无模型）：文本行质心 → 弯曲残差 → 竖直位移场 → remap。
+      随包可用，不依赖模型；文字太少/本来平直时如实返回 `applied=False`。
+    * `uvdoc`：ONNX 权重在位的质量上限档；缺权重时只做裁切。
+
+    `auto` 先试 UVDoc（权重在位时），不可用/判定平坦则落到 `text`。
+    `quad=None` + `cropped=False` 表示整帧原图：UVDoc 没有裁切框会把背景一起拉歪
+    （REPORT §5），跳过。网页 v17 传的是**已裁切页**，用 `cropped=True` 明确放行 ——
+    画框里只剩纸，整帧推理不再有背景误伤问题。
+
+    → {"image": ndarray, "applied": bool, "reason": str, "method": "text|uvdoc", …}
     """
-    arr = _as_rgb(rgb)
-    if quad is None:
-        return {"image": arr, "applied": False,
-                "reason": "边未检出，跳过拉直（对整帧跑 UVDoc 会把背景一起拉歪，REPORT §5）"}
-    q = np.asarray(quad, np.float32).reshape(-1, 2)
-    if q.shape != (4, 2):
-        return {"image": arr, "applied": False, "reason": "四角不完整，跳过拉直"}
-    H, W = arr.shape[:2]
-    rect = rectify(arr, q)
-    page = rect["image"]
-    ph, pw = page.shape[:2]
+    if method not in DEWARP_METHODS:
+        raise ValueError(f"method 只有 {DEWARP_METHODS} 三档，收到 {method!r}")
+    from kernel.engine.docscan import textdewarp
 
-    grid = uvdoc_grid(page)
-    if grid is None:
-        return {"image": arr, "applied": False,
-                "reason": f"拉直不可用（torch 依赖或权重 {UVDOC_WEIGHT} 不在位），已只做裁切"}
-    disp = grid_displacement_px(grid, pw, ph)
-    if disp < FLAT_MAX_DISP_PX:
-        return {"image": arr, "applied": False,
-                "reason": f"页面已平坦（网格位移 {disp:.1f}px < {FLAT_MAX_DISP_PX}px），跳过拉直"}
-    out = remap_from_grid(page, grid)
-    return {"image": out, "applied": True,
-            "reason": f"UVDoc 拉直已应用（位移 {disp:.1f}px，输出 {pw}x{ph}，"
-                      f"安全边 {rect['margin_px']}px）",
-            "margin_px": rect["margin_px"], "content_cut": rect["content_cut"],
-            "displacement_px": round(disp, 2)}
+    arr = _as_rgb(rgb)
+    q = None
+    if quad is not None:
+        q = np.asarray(quad, np.float32).reshape(-1, 2)
+        if q.shape != (4, 2):
+            raise ValueError(f"quad 必须是 4×2，收到 shape={q.shape}")
+    page, rect = arr, None
+    if q is not None:
+        rect = rectify(arr, q, paper=paper)
+        page = rect["image"]
+    ph, pw = page.shape[:2]
+    base = {"quad": q is not None, "width": pw, "height": ph, "paper": paper,
+            "dpi": estimate_dpi(pw, ph, paper) if rect is None else rect["dpi"]}
+    if rect is not None:
+        base.update(margin_px=rect["margin_px"], margin_ok=rect["margin_ok"],
+                    content_cut=rect["content_cut"], skew_deg=rect["skew_deg"],
+                    skew_applied=rect["skew_applied"], skew_reason=rect["skew_reason"])
+
+    can_uvdoc = q is not None or cropped
+    if method in ("auto", "uvdoc") and can_uvdoc and _uvdoc_available():
+        grid = uvdoc_grid(page)
+        if grid is not None:
+            disp = grid_displacement_px(grid, pw, ph)
+            if disp >= FLAT_MAX_DISP_PX:
+                out = remap_from_grid(page, grid)
+                return {**base, "image": out, "applied": True, "method": "uvdoc",
+                        "reason": f"UVDoc 拉直已应用（位移 {disp:.1f}px，输出 {pw}x{ph}）",
+                        "displacement_px": round(disp, 2),
+                        "metrics": {"displacement_px": round(disp, 2)}}
+            if method == "uvdoc":
+                return {**base, "image": page, "applied": False, "method": "uvdoc",
+                        "reason": f"页面已平坦（网格位移 {disp:.1f}px < "
+                                  f"{FLAT_MAX_DISP_PX}px），跳过拉直"}
+
+    if method == "uvdoc":
+        if not can_uvdoc:
+            return {**base, "image": page, "applied": False, "method": "uvdoc",
+                    "reason": "边未检出，跳过拉直（对整帧跑 UVDoc 会把背景一起拉歪，REPORT §5）"}
+        return {**base, "image": page, "applied": False, "method": "uvdoc",
+                "reason": f"拉直不可用（权重 {UVDOC_WEIGHT} 不在位或 onnxruntime 缺席），已只做裁切",
+                "uvdoc_available": False}
+
+    res = textdewarp.dewarp(page)
+    return {**base, "image": res["image"], "applied": bool(res["applied"]),
+            "method": "text", "reason": res["reason"], "metrics": res.get("metrics") or {},
+            "text_available": True, "uvdoc_available": _uvdoc_available()}
 
 
 def describe() -> dict:
@@ -641,7 +913,8 @@ def describe() -> dict:
         "edge": {"model": "classical", "weights": [], "path": None,
                  "note": "无模型档：不加载任何找边权重（DocAligner 权重 2026-10-17 出局）"},
         "dewarp": {"weight": UVDOC_WEIGHT, "path": _found(UVDOC_WEIGHT),
-                   "ready": _uvdoc_available()},
+                   "ready": _uvdoc_available(),
+                   "torch_fallback": _found(UVDOC_TORCH_WEIGHT)},
         "conf_threshold": CONF_THRESHOLD,
         "safety_mm": SAFETY_MM,
         "safety_px": SAFETY_PX,

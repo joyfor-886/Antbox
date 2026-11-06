@@ -25,7 +25,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from kernel.api import KERNEL_API_ROUTES, cors, errors, handlers, staging as staging_mod
 from kernel.api.errors import KernelError
-from kernel.shared import KERNEL_VERSION, paths
+from kernel.shared import KERNEL_VERSION, model_registry, paths
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 26791
@@ -163,7 +163,16 @@ class KernelHandler(BaseHTTPRequestHandler):
             self._write(200, {"ok": True, "kernel": {"version": KERNEL_VERSION},
                               "routes": list(KERNEL_API_ROUTES),
                               "hint": "GET /api/status 看权重与 provider；"
-                                      "POST /api/v1/tasks 调能力；POST /api/images 传图拿句柄"})
+                                      "POST /api/v1/tasks 调能力；POST /api/images 传图拿句柄；"
+                                      "GET /api/models 看本地模型库"})
+            return
+        if path == "/api/models":
+            try:
+                self._write(200, errors.ok(handlers.models_report()))
+            except KernelError as ex:
+                self._send_error_envelope(ex)
+            except Exception as ex:                # noqa: BLE001
+                self._fail_internal(ex)
             return
         if path.startswith(STAGED_PREFIX):
             try:
@@ -176,7 +185,8 @@ class KernelHandler(BaseHTTPRequestHandler):
         self._send_error_envelope(KernelError("NOT_FOUND",
                                              f"没有这个端点：{path}。"
                                              "内核只提供 GET /api/status、POST /api/images、"
-                                             "POST /api/v1/tasks、GET /api/staged/<sha256>",
+                                             "POST /api/v1/tasks、GET/POST /api/models…、"
+                                             "GET /api/staged/<sha256>",
                                              retryable=False))
 
     def do_POST(self) -> None:                         # noqa: N802
@@ -192,6 +202,14 @@ class KernelHandler(BaseHTTPRequestHandler):
                 self._write(200, errors.ok(handlers.run_task(self.staging, payload,
                                                              prefer=self.prefer)))
                 return
+            if path == "/api/models/install":
+                body = self._body(limit=model_registry.MAX_MODEL_BYTES, what="模型文件")
+                self._write(200, errors.ok(handlers.install_model(
+                    body, self.headers.get("Content-Type", ""))))
+                return
+            if path == "/api/models/remove":
+                self._write(200, errors.ok(handlers.remove_model(self._json_body())))
+                return
             if path == "/api/status":
                 raise KernelError("METHOD_NOT_ALLOWED", "/api/status 只接受 GET", retryable=False)
             raise KernelError("NOT_FOUND", f"没有这个端点：{path}", retryable=False)
@@ -201,7 +219,7 @@ class KernelHandler(BaseHTTPRequestHandler):
             self._fail_internal(ex)
 
     # ── 内部 ───────────────────────────────────────────────────────────────
-    def _body(self) -> bytes:
+    def _body(self, *, limit: int | None = None, what: str = "图片") -> bytes:
         length = self.headers.get("Content-Length")
         try:
             n = int(length) if length else 0
@@ -209,14 +227,14 @@ class KernelHandler(BaseHTTPRequestHandler):
             raise KernelError("BAD_REQUEST", f"Content-Length 不是数字：{length!r}",
                               retryable=False) from None
         if n <= 0:
-            raise KernelError("BAD_REQUEST", "请求体是空的；POST /api/images 要发 "
-                              "multipart/form-data（字段名 file）", retryable=False)
-        if n > self.staging.max_bytes:
+            raise KernelError("BAD_REQUEST", f"请求体是空的；{what}要以 multipart/form-data "
+                              "发送（字段名 file）", retryable=False)
+        cap = int(limit or self.staging.max_bytes)
+        if n > cap:
             raise KernelError(
                 "PAYLOAD_TOO_LARGE",
-                f"请求体 {n / 1048576:.1f}MiB 超过上限 {self.staging.max_bytes // 1048576}MiB，"
-                "内核不打算把整张 A4@300dpi 内联进请求（§4.2）", retryable=True,
-                details={"bytes": n, "limit": self.staging.max_bytes})
+                f"请求体 {n / 1048576:.1f}MiB 超过上限 {cap // 1048576}MiB", retryable=True,
+                details={"bytes": n, "limit": cap})
         return self.rfile.read(n)
 
     def _json_body(self) -> dict:

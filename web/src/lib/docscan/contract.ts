@@ -9,6 +9,44 @@ export const CAP_DETECT = "toolbox.docscan.detect@1.0"
 export const CAP_RECTIFY = "toolbox.docscan.rectify@1.0"
 export const CAP_EXPORT = "toolbox.docscan.export_pdf@1.0"
 export const CAP_DEWARP = "toolbox.docscan.dewarp@1.0"
+export const CAP_DETECT_CURVES = "toolbox.docscan.detect_curves@1.0"
+export const CAP_SNAP_CURVES = "toolbox.docscan.snap_curves@1.0"
+export const CAP_DEWARP_CURVES = "toolbox.docscan.dewarp_curves@1.0"
+export const CAP_ENHANCE = "toolbox.docscan.classify_enhance@1.0"
+
+/**
+ * 增强档位。`photo` 是纯前端档（不上送内核，保持校正后的原样）；
+ * `auto` 由内核只分彩色/灰度，**不会**输出二值图 —— 黑白必须显式选。
+ * `white` / `shadow` / `contrast` 是显式预设：白平衡、强去阴影、高对比。
+ */
+export type EnhanceMode = "auto" | "color" | "gray" | "bw" | "white" | "shadow" | "contrast"
+export type EnhancePreset = "photo" | EnhanceMode
+
+export const ENHANCE_LABEL: Record<EnhancePreset, string> = {
+  auto: "自动",
+  color: "彩色",
+  gray: "灰度",
+  bw: "黑白",
+  white: "白平衡",
+  shadow: "去阴影",
+  contrast: "高对比",
+  photo: "不增强",
+}
+
+/** 从「自动」到「最激进」，最后是不增强的原图档。 */
+export const ENHANCE_CHOICES: ReadonlyArray<EnhancePreset> =
+  ["auto", "white", "shadow", "contrast", "color", "gray", "bw", "photo"]
+
+/** 拉直档位：auto 优先 UVDoc 模型、平纸/缺权重落文本行档；text 只跑文本行；uvdoc 只跑模型。 */
+export type DewarpMethod = "auto" | "text" | "uvdoc"
+
+export const DEWARP_LABEL: Record<DewarpMethod, string> = {
+  auto: "自动",
+  text: "文本行",
+  uvdoc: "UVDoc",
+}
+
+export const DEWARP_CHOICES: ReadonlyArray<DewarpMethod> = ["auto", "text", "uvdoc"]
 
 /** 角点顺序固定 左上 / 右上 / 右下 / 左下；坐标 = **内核解码并 EXIF 归正后的像素**（不是 CSS px）。 */
 export type QuadPoint = [number, number]
@@ -42,6 +80,12 @@ export type DetectResponse = {
   image: ImageDims & { source_width?: number; source_height?: number; downscaled?: boolean }
   timings?: { model_ms?: number; check_ms?: number }
   confidence_threshold?: number
+  /** 实际给四角的那一档：classical / docquadnet256；weight 是模型文件名，经典档为 null。 */
+  model?: string | null
+  weight?: string | null
+  quad_source?: "model" | "classical"
+  /** 四角模型这次能不能用、为什么没用上（REJECTED_BY_CHECK 表示四角未过几何自检）。 */
+  quad_model?: { available: boolean; reason: string | null; detail: string | null; model: string | null }
 }
 
 export type ContentCut = { x: number; y: number; w: number; h: number }
@@ -56,6 +100,16 @@ export type RectifyResponse = {
   margin_ok?: boolean
   required_margin_px?: number
   safety_mm?: number
+  /** 成品比例：auto = 保持纸的真实比例（默认）；a4 = 2480×3508。 */
+  paper?: "auto" | "a4"
+  /** 按成品长边 / A4 长边估算的打印 dpi，不再一律谎报 300。 */
+  dpi?: number
+  dpi_note?: string
+  /** 正文倾斜修正（直线修正）：转了多少度、转没转、没转的原因。 */
+  skew_deg?: number | null
+  skew_applied?: boolean
+  skew_mad_deg?: number | null
+  skew_reason?: string | null
   needs_review?: boolean
   timings?: { rectify_ms?: number }
 }
@@ -66,7 +120,138 @@ export type DewarpResponse = {
   reason?: string | null
   width: number
   height: number
+  /** text = 无模型文本行档（随包可用）；uvdoc = UVDoc ONNX 模型档。 */
+  method?: "text" | "uvdoc"
+  paper?: "auto" | "a4"
+  dpi?: number
+  cropped?: boolean
+  skew_deg?: number | null
+  skew_applied?: boolean
+  skew_reason?: string | null
+  metrics?: {
+    line_count?: number
+    shift_px?: number
+    residual_before_px?: number
+    residual_after_px?: number
+    residual_gain?: number
+  }
   uvdoc_available?: boolean
+}
+
+/** 曲边：每条边 4 点 = 起点 / 控制点1 / 控制点2 / 终点（8 手柄方案）。 */
+export type CurveEdge = "top" | "right" | "bottom" | "left"
+export type CurvePoint = [number, number]
+/**
+ * 顺序与内核一致：top 左上→右上、right 右上→右下、bottom 右下→左下、left 左下→左上。
+ * 坐标 = **原始照片**像素（与内核 `dewarp_curves`、四角编辑器同一坐标系）。
+ */
+export type ScanCurves = Record<CurveEdge, CurvePoint[]>
+
+/** 自动识别对每条边的判决；`usable=false` 时 curves 里给的是直边种子。 */
+export type CurveEdgeReport = {
+  usable: boolean
+  source: "detected" | "seed"
+  confidence: number
+  coverage?: number
+  residual_px?: number | null
+  bow_px?: number
+  reason?: string | null
+  /** P2 吸附：这条边是否被吸到了真实纸边（`usable=false` 但 `snapped=true` 也算可用）。 */
+  snapped?: boolean
+  snap_reason?: string | null
+  snap_shift_px?: number
+}
+
+/**
+ * 单条边的吸附判决（`toolbox.docscan.snap_curves@1.0`）。
+ * `applied=false` 时 curves 里原样回显输入 —— 认不出就如实说认不出。
+ */
+export type SnapEdgeReport = {
+  applied: boolean
+  reason?: string | null
+  coverage: number
+  shift_px: number
+  residual_px?: number | null
+  confidence: number
+  free_ends?: boolean
+}
+
+export type SnapCurvesResponse = {
+  curves: Record<CurveEdge, CurvePoint[]>
+  edges: Record<CurveEdge, SnapEdgeReport>
+  /** 四条边闭合后的角点（原图像素）；贴画幅的角点会被放开并重算。 */
+  corners: number[][]
+  quad: number[][]
+  quad_changed: boolean
+  applied: boolean
+  snapped_edges: number
+  band_frac: number
+  metrics?: Record<string, unknown>
+  source?: ImageDims
+  timings?: { snap_ms?: number; engine_ms?: number }
+  note?: string
+}
+
+/** 四角初值模型（DocQuadNet 一类 ONNX）的可用性；缺席时 `available=false`，绝不伪造角点。 */
+export type QuadModelReport = {
+  available: boolean
+  reason?: string | null
+  detail?: string | null
+  model?: string | null
+}
+
+export type DetectCurvesResponse = {
+  curves: Record<CurveEdge, CurvePoint[]>
+  edges: Record<CurveEdge, CurveEdgeReport>
+  usable: boolean
+  detected_edges: number
+  /** 其中有多少条是「原本不可信、但吸附到了真实纸边」。 */
+  snapped_edges?: number
+  confidence: number
+  reason?: string | null
+  reasons?: string[]
+  quad?: number[][]
+  /**
+   * 预期四角的来源：页面传入 / ONNX 模型初值 / 内核 classical 自动检出 / 整幅内缩兜底。
+   */
+  quad_source?: "input" | "model" | "detected" | "default"
+  /** 吸附把角点从「贴画幅的假角」挪到了真纸角时为 true。 */
+  quad_changed?: boolean
+  quad_model?: QuadModelReport
+  snap?: { applied: boolean; snapped_edges: number; edges: Record<CurveEdge, SnapEdgeReport> }
+  metrics?: { work_scale?: number; edges?: Record<string, Record<string, number | null>>; snap?: Record<string, unknown> }
+  timings?: { detect_ms?: number; snap_ms?: number }
+  source?: ImageDims
+  note?: string
+}
+
+export type CurvesResponse = {
+  result: { id: string; previewUrl?: string; bytes?: number }
+  width: number
+  height: number
+  /** auto = 保持纸的真实比例（默认）；a4 = 旧行为 2480×3508。 */
+  paper?: "auto" | "a4"
+  dpi?: number
+  applied: boolean
+  reason?: string | null
+  margin_px?: number
+  metrics?: { max_bow_px?: number; source?: [number, number] }
+  timings?: { curves_ms?: number }
+}
+
+export type EnhanceResponse = {
+  result: { id: string; previewUrl?: string; bytes?: number }
+  width: number
+  height: number
+  mode: Exclude<EnhanceMode, "auto">
+  source_mode: "color" | "gray"
+  color_ratio: number
+  confidence: number
+  applied: boolean
+  reason?: string | null
+  metrics?: { black_point?: number; white_point?: number; mean_gain?: number }
+  timings?: { enhance_ms?: number }
+  note?: string
 }
 
 export type ExportResponse = {
@@ -237,4 +422,26 @@ export function describeDewarp(report: DocscanStatusReport | undefined): {
     return { state: "unknown", note: "还没问到处理程序这一档能不能用。" }
   }
   return { state: row.state === "ready" ? "ready" : "not_implemented", note: row.note ?? "" }
+}
+
+/**
+ * docscan 两个可选模型的实际启用状态（来自 /api/status 的 weights 表）。
+ * 缺席不是错误：四角回退经典找边、拉直回退文本行；但界面必须如实显示，
+ * 不能让用户以为「模型档在跑」。
+ */
+export function describeDocscanModels(report: DocscanStatusReport | undefined): string {
+  if (!report?.weights?.length) return ""
+  const ready = (names: string[]) => {
+    const row = report.weights.find((w) => w.module === "docscan" && names.includes(w.weight))
+    return row ? row.ready : null
+  }
+  const corner = ready(["docquadnet256.ort", "docquadnet256.onnx"])
+  const dewarp = ready(["uvdoc_best_model.onnx", "uvdoc_best_model.pkl"])
+  const bits: string[] = []
+  // 四角模型只服务曲边档的自动预置（detect_curves）；主流程「重新找边」仍是经典档，
+  // 文案必须点明作用域，否则用户会以为普通找边也在跑模型。
+  if (corner !== null) bits.push(corner ? "四角模型 已启用（曲边档自动预置）"
+                                       : "四角模型 未加载 · 曲边档预置走经典找边")
+  if (dewarp !== null) bits.push(dewarp ? "拉直模型 已启用" : "拉直模型 未加载 · 回退文本行拉直")
+  return bits.join(" · ")
 }

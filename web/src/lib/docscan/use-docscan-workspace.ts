@@ -15,12 +15,18 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { kernelClient, type KernelFailure, type KernelResult } from "@/lib/kernel-client"
+import { kernelClient, kernelStagedUrl, probeStagedHandle, type KernelFailure, type KernelResult } from "@/lib/kernel-client"
+import type { DocscanBatchSnapshot } from "@/lib/batch-snapshot"
+import { recordBatchNow } from "@/lib/recent-batches"
 import {
   CAP_DETECT,
+  CAP_DETECT_CURVES,
   CAP_DEWARP,
+  CAP_DEWARP_CURVES,
+  CAP_ENHANCE,
   CAP_EXPORT,
   CAP_RECTIFY,
+  CAP_SNAP_CURVES,
   asQuad,
   clampQuad,
   copyQuad,
@@ -28,15 +34,23 @@ import {
   isStaleHandleFailure,
   quadToInput,
   type ContentCut,
+  type DetectCurvesResponse,
   type DetectReason,
   type DetectResponse,
+  type DewarpMethod,
   type DewarpResponse,
+  type EnhanceMode,
+  type EnhancePreset,
+  type EnhanceResponse,
   type ExportResponse,
   type Fit,
   type ImageDims,
   type Paper,
   type Quad,
   type RectifyResponse,
+  type CurvesResponse,
+  type ScanCurves,
+  type SnapCurvesResponse,
 } from "@/lib/docscan/contract"
 
 /** 合同 §8 的五态；`uploading/detecting/rectifying` 都归「处理中」，只把子步骤显示出来。 */
@@ -52,6 +66,15 @@ export const STATUS_LABEL: Record<PageStatus, string> = {
   failed: "失败",
 }
 
+export type EnhancedArtifact = {
+  handleId: string
+  previewUrl?: string
+  mode: Exclude<EnhanceMode, "auto">
+  applied: boolean
+  reason?: string | null
+  ms?: number
+}
+
 export type RectifiedArtifact = {
   handleId: string
   previewUrl?: string
@@ -64,9 +87,30 @@ export type RectifiedArtifact = {
   contentCut: ContentCut
   contentCutRisk: boolean
   needsReview: boolean
+  /** 成品比例与真实 dpi（auto = 保持纸真实比例；dpi 按 A4 长边估算，不谎报 300）。 */
+  paper?: "auto" | "a4"
+  dpi?: number
+  /** 正文倾斜修正：转了多少度、转没转、没转的原因（未测时字段缺省）。 */
+  skewDeg?: number | null
+  skewApplied?: boolean
+  skewReason?: string | null
   ms?: number
-  /** 拉直成品（D-4：只有随包带了 torch 才可能有这一层）。 */
-  dewarped?: { handleId: string; previewUrl?: string; applied: boolean; reason?: string | null }
+  /**
+   * 拉直层（自动文本行 / 手动曲边）。
+   * `applied=false` 时也保留，用来把「为什么不拉」如实显示给用户；
+   * 但只有 `applied=true` 才参与预览/导出优先级（见 artifactHandleOf）。
+   */
+  dewarped?: {
+    handleId: string
+    previewUrl?: string
+    applied: boolean
+    reason?: string | null
+    method?: "text" | "uvdoc" | "manual"
+    /** 手动曲边输入的边界，重校正/句柄过期重建时用它原样重放。 */
+    curves?: ScanCurves
+  }
+  /** 增强成品（转扫描件观感）。导出/预览都优先用它。 */
+  enhanced?: EnhancedArtifact | null
 }
 
 export type ScanPage = {
@@ -139,8 +183,20 @@ export function filterImages(incoming: FileList | File[]): { keep: File[]; rejec
   return { keep: keep.sort(byImportOrder), rejected }
 }
 
-function artifactHandleOf(page: ScanPage): string | null {
-  return page.rectified?.dewarped?.handleId ?? page.rectified?.handleId ?? null
+export function artifactHandleOf(page: ScanPage): string | null {
+  // 增强是最后一道工序（几何之后），所以它最贴近导出成品。
+  // 拉直层 `applied=false` 时只证明「检测过、判定不用拉」，绝不能当作成品句柄。
+  const dewarp = page.rectified?.dewarped?.applied ? page.rectified.dewarped.handleId : null
+  return page.rectified?.enhanced?.handleId ?? dewarp ?? page.rectified?.handleId ?? null
+}
+
+/** 界面缩略图/结果预览用的回显图；成品大图另走 `artifactDownloadUrl`。 */
+export function resultPreviewOf(page: ScanPage): string | null {
+  const dewarp = page.rectified?.dewarped?.applied ? page.rectified.dewarped.previewUrl : null
+  return page.rectified?.enhanced?.previewUrl
+    ?? dewarp
+    ?? page.rectified?.previewUrl
+    ?? null
 }
 
 export function useDocscanWorkspace() {
@@ -152,6 +208,16 @@ export function useDocscanWorkspace() {
   const [exportError, setExportError] = useState<KernelFailure | null>(null)
   const [isExporting, setIsExporting] = useState(false)
   const [importNotes, setImportNotes] = useState<string[]>([])
+  const [enhanceMode, setEnhanceModeState] = useState<EnhancePreset>("auto")
+  /** 串行链里的异步任务读不到最新 state，档位另存一份同步真源。 */
+  const enhanceRef = useRef<EnhancePreset>("auto")
+  const [dewarpMode, setDewarpModeState] = useState<DewarpMethod>("auto")
+  /** 同上：拉直调用在异步链里，档位必须有 ref 这份同步真源。 */
+  const dewarpModeRef = useRef<DewarpMethod>("auto")
+  const setDewarpMode = useCallback((mode: DewarpMethod) => {
+    dewarpModeRef.current = mode
+    setDewarpModeState(mode)
+  }, [])
 
   const storeRef = useRef(new Map<string, File>())
   const pagesRef = useRef<ScanPage[]>([])
@@ -167,11 +233,6 @@ export function useDocscanWorkspace() {
   useEffect(() => {
     pagesRef.current = pages
   }, [pages])
-
-  useEffect(() => {
-    // 路由切走时释放 objectURL；暂存区里的原图归内核 TTL 管（§7 一键彻底删除走 purge）。
-    return () => pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
-  }, [])
 
   const patch = useCallback((uid: string, next: Partial<ScanPage>) => {
     const current = dataRef.current.get(uid)
@@ -189,16 +250,29 @@ export function useDocscanWorkspace() {
     [],
   )
 
-  const fail = useCallback((uid: string, failure: KernelFailure) => patch(uid, { status: "failed", error: failure }), [patch])
+  /**
+   * 失败必须同时清 `needsReview`：否则顶栏会把「校正失败」的页当成「待确认」，
+   * 并在有失败页时仍然显示「全部页面已就绪」。
+   */
+  const fail = useCallback(
+    (uid: string, failure: KernelFailure) => patch(uid, { status: "failed", needsReview: false, error: failure }),
+    [patch],
+  )
 
-  /** 串行闸：一次只推进一件事；计数只用来显示「队列还在跑」。 */
-  const enqueue = useCallback((task: () => Promise<void>) => {
+  /**
+   * 串行闸：一次只推进一件事；计数只用来显示「队列还在跑」。
+   * 返回本次任务的 promise，需要结果/错误的调用方自己 await；
+   * 链上同时挂了兜底 catch，所以 fire-and-forget 调用不会产生未处理拒绝。
+   */
+  const enqueue = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
     setQueuedTasks((n) => n + 1)
-    chainRef.current = chainRef.current
+    const run = chainRef.current
       .catch(() => undefined)
       .then(task)
+    chainRef.current = run
       .catch(() => undefined)
       .finally(() => setQueuedTasks((n) => Math.max(0, n - 1)))
+    return run
   }, [])
 
   const uploadSource = useCallback(
@@ -268,8 +342,15 @@ export function useDocscanWorkspace() {
         contentCut: res.content_cut,
         contentCutRisk: !!res.content_cut_risk,
         needsReview: !!res.needs_review,
+        paper: res.paper ?? "auto",
+        dpi: res.dpi,
+        skewDeg: res.skew_deg ?? null,
+        skewApplied: !!res.skew_applied,
+        skewReason: res.skew_reason ?? null,
         ms: res.timings?.rectify_ms,
-        dewarped: page?.rectified?.dewarped,
+        // 四角变了，旧的拉直/增强/曲边全部作废 —— 留着会把上一轮的几何套到新裁切上。
+        dewarped: undefined,
+        enhanced: null,
       }
       const selfIssues = artifact.needsReview || artifact.contentCutRisk || !artifact.marginOk
       const reviewed = editedBefore ? selfIssues : (page?.needsReview ?? false) || selfIssues
@@ -286,6 +367,56 @@ export function useDocscanWorkspace() {
     [patch, snapshot],
   )
 
+  // ── 增强（转扫描件观感）─────────────────────────────────────────────────
+  const enhanceWith = useCallback(async (handleId: string, mode: EnhanceMode): Promise<EnhancedArtifact> => {
+    const res = unwrap(await kernelClient.invoke<EnhanceResponse>(CAP_ENHANCE, { image: handleId, mode }))
+    return {
+      handleId: res.result.id,
+      previewUrl: res.result.previewUrl,
+      mode: res.mode,
+      applied: !!res.applied,
+      reason: res.reason ?? null,
+      ms: res.timings?.enhance_ms,
+    }
+  }, [])
+
+  /** 按当前拉直档位跑：auto 优先 UVDoc 模型、平纸/缺权重落文本行档；text 只跑文本行；uvdoc 只跑模型。 */
+  const dewarpWith = useCallback(async (handleId: string): Promise<NonNullable<RectifiedArtifact["dewarped"]>> => {
+    const res = unwrap(await kernelClient.invoke<DewarpResponse>(CAP_DEWARP,
+      { image: handleId, method: dewarpModeRef.current, cropped: true }))
+    return {
+      handleId: res.result.id,
+      previewUrl: res.result.previewUrl,
+      applied: !!res.applied,
+      reason: res.reason ?? null,
+      method: res.method ?? "text",
+    }
+  }, [])
+
+  /**
+   * 增强失败不升级成页失败：几何已经校正好了，退回「校正原图」仍然可导出，
+   * 但必须在页面上留一句人话，不能让用户以为已经增强过。
+   */
+  const applyEnhance = useCallback(
+    async (uid: string, artifact: RectifiedArtifact, handleId: string) => {
+      const mode = enhanceRef.current
+      if (mode === "photo") return
+      try {
+        const enhanced = await enhanceWith(handleId, mode)
+        const latest = snapshot(uid)?.rectified ?? artifact
+        patch(uid, { rectified: { ...latest, enhanced } })
+      } catch (err) {
+        const failure = toFailure(err)
+        const latest = snapshot(uid)?.rectified
+        patch(uid, {
+          ...(latest ? { rectified: { ...latest, enhanced: null } } : {}),
+          notice: `这一页增强未生效：${failure.message}。导出仍可用，只是保持校正原图`,
+        })
+      }
+    },
+    [enhanceWith, patch, snapshot],
+  )
+
   // ── 找边 ────────────────────────────────────────────────────────────────
   const runRectify = useCallback(
     (uid: string, quad: Quad, opts?: { edited?: boolean }) => {
@@ -295,13 +426,29 @@ export function useDocscanWorkspace() {
         patch(uid, { status: "rectifying", quad, quadEdited: opts?.edited ?? page.quadEdited, error: null })
         try {
           const res = await rectifyWith({ ...page, quadEdited: opts?.edited ?? page.quadEdited }, quad)
-          applyRectify(uid, res, quad, opts?.edited ?? page.quadEdited)
+          const artifact = applyRectify(uid, res, quad, opts?.edited ?? page.quadEdited)
+
+          // 粗校正之后先拉直，再增强：增强只改明暗，顺序反了就得对弯图重跑一遍。
+          let base = artifact
+          if (enhanceRef.current !== "photo") patch(uid, { status: "rectifying" })
+          try {
+            const dp = await dewarpWith(artifact.handleId)
+            base = { ...artifact, dewarped: dp }
+            patch(uid, { rectified: base })
+          } catch {
+            // 拉直失败不升级成页失败：几何已经校正，继续用校正原图，别让人卡在这一页。
+          }
+
+          if (enhanceRef.current !== "photo") {
+            await applyEnhance(uid, base, base.dewarped?.applied ? base.dewarped.handleId : base.handleId)
+          }
+          patch(uid, { status: snapshot(uid)?.needsReview ? "needs_review" : "ready" })
         } catch (err) {
           fail(uid, toFailure(err))
         }
       })
     },
-    [applyRectify, enqueue, fail, patch, rectifyWith, snapshot],
+    [applyEnhance, applyRectify, dewarpWith, enqueue, fail, patch, rectifyWith, snapshot],
   )
 
   const runDetect = useCallback(
@@ -358,38 +505,190 @@ export function useDocscanWorkspace() {
         try {
           let res: DewarpResponse
           try {
-            res = unwrap(await kernelClient.invoke<DewarpResponse>(CAP_DEWARP, { image: artifact.handleId }))
+            res = unwrap(await kernelClient.invoke<DewarpResponse>(CAP_DEWARP,
+              { image: artifact.handleId, method: dewarpModeRef.current, cropped: true }))
           } catch (err) {
             // 过期的是**产物**句柄，重传原图没用 —— 只能按当前四角重新校正一次。
             if (err instanceof OpError && isStaleHandleFailure(err.failure) && page.quad && page.imageSize) {
               patch(uid, { notice: "校正成品已过期，正在按当前四角重新校正" })
               const fresh = await rectifyWith(page, page.quad)
               applyRectify(uid, fresh, page.quad, page.quadEdited)
-              res = unwrap(await kernelClient.invoke<DewarpResponse>(CAP_DEWARP, { image: fresh.result.id }))
+              res = unwrap(await kernelClient.invoke<DewarpResponse>(CAP_DEWARP,
+                { image: fresh.result.id, method: dewarpModeRef.current, cropped: true }))
             } else {
               throw err
             }
           }
           const latest = snapshot(uid)?.rectified ?? artifact
-          patch(uid, {
-            rectified: {
-              ...latest,
-              dewarped: {
-                handleId: res.result.id,
-                previewUrl: res.result.previewUrl,
-                applied: !!res.applied,
-                reason: res.reason ?? null,
-              },
+          const withDewarp: RectifiedArtifact = {
+            ...latest,
+            dewarped: {
+              handleId: res.result.id,
+              previewUrl: res.result.previewUrl,
+              applied: !!res.applied,
+              reason: res.reason ?? null,
+              method: res.method ?? "text",
             },
+            // 拉直换了底图，旧增强作废；拉直生效后按当前档位重跑。
+            enhanced: null,
+          }
+          patch(uid, {
+            rectified: withDewarp,
             status: snapshot(uid)?.needsReview ? "needs_review" : "ready",
             notice: res.applied ? null : `拉直未生效：${res.reason ?? "未给出原因"}`,
           })
+          if (res.applied && enhanceRef.current !== "photo") {
+            patch(uid, { status: "rectifying" })
+            await applyEnhance(uid, withDewarp, res.result.id)
+            patch(uid, { status: snapshot(uid)?.needsReview ? "needs_review" : "ready" })
+          }
         } catch (err) {
           fail(uid, toFailure(err))
         }
       })
     },
-    [applyRectify, enqueue, fail, patch, rectifyWith, snapshot],
+    [applyEnhance, applyRectify, enqueue, fail, patch, rectifyWith, snapshot],
+  )
+
+  /**
+   * 曲边成品：`curves` 是在**原始照片**坐标里贴出来的四条边界，句柄也必须是原始照片。
+   * 返回值里带上新的画幅与弯点原文 —— 句柄过期重建时靠它原样重放。
+   */
+  const curvesWith = useCallback(async (handleId: string, curves: ScanCurves) => {
+    const res = unwrap(await kernelClient.invoke<CurvesResponse>(CAP_DEWARP_CURVES,
+      { image: handleId, curves, paper: "auto" }))
+    return {
+      width: res.width,
+      height: res.height,
+      marginPx: res.margin_px ?? 0,
+      paper: res.paper ?? "auto",
+      dpi: res.dpi,
+      dewarped: {
+        handleId: res.result.id,
+        previewUrl: res.result.previewUrl,
+        applied: true,
+        reason: res.reason ?? "手动曲边已应用",
+        method: "manual" as const,
+        curves,
+      },
+    }
+  }, [])
+
+  // ── 曲边自动识别（D 档：先自动预置，再人工微调）─────────────────────────
+  /**
+   * 在**原始照片**上自动贴合四条纸边。只读能力：不落产物、不改页面状态。
+   * `quad` 是编辑器给出的预期四角（原图像素）；不给就让内核用 classical 先检一次。
+   * 返回 null 表示这一页还没有图像尺寸或调用失败，编辑器会退回直边种子。
+   */
+  const detectCurves = useCallback(
+    async (uid: string, quad?: Quad): Promise<DetectCurvesResponse | null> => {
+      const task = enqueue(async () => {
+        const page = snapshot(uid)
+        const dims = page?.imageSize
+        if (!page || !dims) return null
+        // 源图句柄过期时 invokeStable 会自动重新上传，坐标口径始终是原图像素。
+        const res = await invokeStable<DetectCurvesResponse>(uid, CAP_DETECT_CURVES, () => (
+          quad ? { quad: quadToInput(clampQuad(quad, dims)) } : {}
+        ))
+        // 只读能力不该把页面留在「上传中」：续期用的重传已经把状态改成 uploading 了。
+        if (snapshot(uid)?.status === "uploading") {
+          patch(uid, { status: page.needsReview ? "needs_review" : "ready" })
+        }
+        return res
+      })
+      try {
+        return await task
+      } catch (err) {
+        patch(uid, { notice: `自动曲边识别失败：${toFailure(err).message}` })
+        return null
+      }
+    },
+    [enqueue, invokeStable, patch, snapshot],
+  )
+
+  // ── 曲边吸附（P2-A）：拖完手柄松手，只把控制点吸到真纸边上 ────────────────
+  /**
+   * 只读能力：不改页面状态、不落产物。`quad` 是用户确认的角点（原图像素），
+   * 内核据此决定哪几条边的端点要放开。吸附失败的边原样回显输入曲线。
+   * 返回 null = 这一页还没有图像尺寸或调用失败（编辑器保留用户当前的手柄）。
+   */
+  const snapCurves = useCallback(
+    async (uid: string, curves: ScanCurves, quad?: Quad): Promise<SnapCurvesResponse | null> => {
+      const task = enqueue(async () => {
+        const page = snapshot(uid)
+        const dims = page?.imageSize
+        if (!page || !dims) return null
+        const res = await invokeStable<SnapCurvesResponse>(uid, CAP_SNAP_CURVES, () => ({
+          curves,
+          ...(quad ? { quad: quadToInput(clampQuad(quad, dims)) } : {}),
+        }))
+        // 只读能力不该把页面留在「上传中」：续期用的重传已经把状态改成 uploading 了。
+        if (snapshot(uid)?.status === "uploading") {
+          patch(uid, { status: page.needsReview ? "needs_review" : "ready" })
+        }
+        return res
+      })
+      try {
+        return await task
+      } catch (err) {
+        patch(uid, { notice: `曲边吸附失败：${toFailure(err).message}` })
+        return null
+      }
+    },
+    [enqueue, invokeStable, patch, snapshot],
+  )
+
+  // ── 手动曲边（硬样本兜底）：四条边界直接把原图摊平，再走增强 ───────────────
+  const runCurves = useCallback(
+    (uid: string, curves: ScanCurves) => {
+      enqueue(async () => {
+        const page = snapshot(uid)
+        if (!page?.imageSize) {
+          patch(uid, { notice: "这一页还没有图像尺寸：先跑一次找边，再拉曲边" })
+          return
+        }
+        patch(uid, { status: "rectifying", error: null })
+        try {
+          // 曲边永远基于**原始照片**重算：连拖两次不会把上一层曲边又拉一遍。
+          let handleId = snapshot(uid)?.handleId
+          if (!handleId) handleId = await uploadSource(uid)
+          let out: Awaited<ReturnType<typeof curvesWith>>
+          try {
+            out = await curvesWith(handleId, curves)
+          } catch (err) {
+            if (!(err instanceof OpError && isStaleHandleFailure(err.failure))) throw err
+            patch(uid, { notice: "这一页的临时凭据过期了，已自动重新上传并接着跑" })
+            out = await curvesWith(await uploadSource(uid), curves)
+          }
+          const next: RectifiedArtifact = {
+            // 曲边成品本身就是几何成品：底图句柄与拉直层指向同一次输出。
+            handleId: out.dewarped.handleId,
+            previewUrl: out.dewarped.previewUrl,
+            width: out.width,
+            height: out.height,
+            marginPx: out.marginPx,
+            marginOk: true,
+            safetyMm: 0,
+            contentCut: { x: 0, y: 0, w: out.width, h: out.height },
+            contentCutRisk: false,
+            needsReview: page.needsReview,
+            paper: out.paper,
+            dpi: out.dpi,
+            dewarped: out.dewarped,
+            enhanced: null,
+          }
+          patch(uid, { rectified: next, notice: null })
+          if (enhanceRef.current !== "photo") {
+            patch(uid, { status: "rectifying" })
+            await applyEnhance(uid, next, out.dewarped.handleId)
+          }
+          patch(uid, { status: snapshot(uid)?.needsReview ? "needs_review" : "ready" })
+        } catch (err) {
+          fail(uid, toFailure(err))
+        }
+      })
+    },
+    [applyEnhance, curvesWith, enqueue, fail, patch, snapshot, uploadSource],
   )
 
   // ── 导入 / 队列操作 ──────────────────────────────────────────────────────
@@ -436,7 +735,57 @@ export function useDocscanWorkspace() {
     setSelectedUid((cur) => (cur === uid ? null : cur))
   }, [])
 
+  /** 批量移除：一次提交只触发一次渲染，语义与逐页移除一致（释放本地回显、清句柄）。 */
+  const removePages = useCallback((uids: string[]) => {
+    const drop = new Set(uids)
+    if (drop.size === 0) return
+    pagesRef.current.forEach((page) => {
+      if (drop.has(page.uid)) URL.revokeObjectURL(page.localUrl)
+    })
+    for (const uid of drop) {
+      dataRef.current.delete(uid)
+      storeRef.current.delete(uid)
+    }
+    pagesRef.current = pagesRef.current.filter((page) => !drop.has(page.uid))
+    setPages((prev) => prev.filter((page) => !drop.has(page.uid)))
+    setSelectedUid((cur) => (cur && drop.has(cur) ? null : cur))
+  }, [])
+
+  // ── 最近批次快照（清空与路由切走共用）─────────────────────────────────────
+  const buildSnapshot = useCallback((): DocscanBatchSnapshot => {
+    const list = orderedPages()
+    const signature = [
+      list[0]?.uid ?? "",
+      list.length,
+      list.filter((p) => p.quadEdited).length,
+      list.filter((p) => p.rectified).length,
+    ].join("|")
+    return {
+      signature,
+      settings,
+      enhanceMode,
+      pages: list.map((p) => ({
+        uid: p.uid,
+        filename: p.filename,
+        bytes: p.bytes,
+        handleId: p.handleId,
+        imageSize: p.imageSize,
+        detectedQuad: p.detectedQuad,
+        quad: p.quad,
+        quadEdited: p.quadEdited,
+        confidence: p.confidence,
+        confidenceThreshold: p.confidenceThreshold,
+        flags: p.flags,
+        reason: p.reason,
+        needsReview: p.needsReview,
+        rectified: p.rectified ?? null,
+      })),
+    }
+  }, [enhanceMode, orderedPages, settings])
+
   const clearAll = useCallback(() => {
+    // 先记后清：清空前快照 = 可找回的旧批（方案 B2 触发点 B）。
+    if (pagesRef.current.length > 0) recordBatchNow("docscan", buildSnapshot())
     pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
     dataRef.current.clear()
     storeRef.current.clear()
@@ -445,7 +794,7 @@ export function useDocscanWorkspace() {
     setLastExport(null)
     setExportError(null)
     setImportNotes([])
-  }, [])
+  }, [buildSnapshot])
 
   const movePage = useCallback((uid: string, direction: -1 | 1) => {
     setPages((prev) => {
@@ -463,6 +812,33 @@ export function useDocscanWorkspace() {
   const setLiveQuad = useCallback((uid: string, quad: Quad) => patch(uid, { quad }), [patch])
 
   const commitQuad = useCallback((uid: string, quad: Quad) => runRectify(uid, quad, { edited: true }), [runRectify])
+
+  /**
+   * 换增强档位 = 整批重出增强层（不是只影响下一张）：
+   * 先把旧增强摘掉，再对已有校正成品的页按新档位串行重跑；
+   * 选「不增强」就停在未增强的校正图上，不再调用内核。
+   */
+  const setEnhanceMode = useCallback(
+    (mode: EnhancePreset) => {
+      if (mode === enhanceRef.current) return
+      enhanceRef.current = mode
+      setEnhanceModeState(mode)
+      const targets = orderedPages().filter((page) => page.rectified)
+      for (const page of targets) {
+        const current = snapshot(page.uid)?.rectified
+        if (!current) continue
+        patch(page.uid, { rectified: { ...current, enhanced: null }, notice: null })
+        if (mode === "photo") continue
+        const target = current.dewarped?.handleId ?? current.handleId
+        void enqueue(async () => {
+          patch(page.uid, { status: "rectifying" })
+          await applyEnhance(page.uid, current, target)
+          patch(page.uid, { status: snapshot(page.uid)?.needsReview ? "needs_review" : "ready" })
+        })
+      }
+    },
+    [applyEnhance, enqueue, orderedPages, patch, snapshot],
+  )
 
   const resetQuad = useCallback(
     (uid: string) => {
@@ -493,6 +869,20 @@ export function useDocscanWorkspace() {
     [patch, runDetect],
   )
 
+  /**
+   * 人工确认：内核自检仍标「待确认」，但用户已经看过成品并认可。
+   * 只清引导标记（needsReview），不动成品句柄，也不改校正结果。
+   */
+  const confirmPage = useCallback(
+    (uid: string) => {
+      const page = snapshot(uid)
+      if (!page?.rectified) return false
+      patch(uid, { needsReview: false, status: "ready", notice: null })
+      return true
+    },
+    [patch, snapshot],
+  )
+
   /** F7：有页没校正完时先问「是否跳过」，这条按钮走「补齐」。 */
   const rectifyPending = useCallback(() => {
     for (const page of orderedPages()) {
@@ -500,20 +890,68 @@ export function useDocscanWorkspace() {
     }
   }, [orderedPages, runRectify])
 
-  const exportPdf = useCallback(() => {
-    const ready = orderedPages().filter((p) => artifactHandleOf(p))
-    if (ready.length === 0) {
-      setExportError({ code: "bad_request", message: "没有任何一页完成校正：先导入并拖好四角，再点导出", retryable: false })
+  /**
+   * 导出/打印的当前可输出计划：`ready` 是有校正成品的页，`skipped` 是会被跳过的页。
+   * 界面用它显示「可导出 x / 总 y」，并在输出前把被跳过的页码列给用户确认。
+   */
+  const outputPlan = useMemo(() => {
+    const ready: ScanPage[] = []
+    const skipped: Array<{ index: number; filename: string; reason: string }> = []
+    pages.forEach((page, index) => {
+      if (artifactHandleOf(page)) {
+        ready.push(page)
+        return
+      }
+      skipped.push({
+        index: index + 1,
+        filename: page.filename,
+        reason: page.status === "failed" ? "校正失败" : page.rectified ? "成品句柄缺失" : "未完成校正",
+      })
+    })
+    return { ready, skipped, total: pages.length }
+  }, [pages])
+
+  const exportingRef = useRef(false)
+
+  /**
+   * 导出 PDF。**不再静默跳过页**：
+   * - 有页没有成品时，必须由调用方先确认（`allowSkip`）；
+   * - 内核返回的页数必须等于送进去的页数，否则不给成品，直接报错。
+   */
+  const exportPdf = useCallback((options?: { allowSkip?: boolean }) => {
+    if (exportingRef.current) return
+    const list = orderedPages()
+    if (list.length === 0) {
+      setExportError({ code: "bad_request", message: "还没有可导出的页面：先导入并校正", retryable: false })
       return
     }
+    const ready = list.filter((p) => artifactHandleOf(p))
+    const skipped = list
+      .map((page, index) => ({ index: index + 1, reason: page.status === "failed" ? "校正失败" : page.rectified ? "成品句柄缺失" : "未完成校正", ok: !!artifactHandleOf(page) }))
+      .filter((row) => !row.ok)
+    if (ready.length === 0) {
+      setExportError({ code: "bad_request", message: "没有任何一页完成校正，无法导出。请先回试卷扫描补齐四角。", retryable: false })
+      return
+    }
+    if (skipped.length > 0 && !options?.allowSkip) {
+      setExportError({
+        code: "bad_request",
+        message: `有 ${skipped.length} 页还不能导出（第 ${skipped.map((s) => s.index).join("、")} 页）。` +
+          `确认后重试会跳过这些页，只导出 ${ready.length} / ${list.length} 页。`,
+        retryable: false,
+      })
+      return
+    }
+
+    exportingRef.current = true
     setExportError(null)
     setLastExport(null)
     setIsExporting(true)
 
-    const send = async (list: ScanPage[]) =>
+    const send = async (pagesToSend: ScanPage[]) =>
       unwrap<ExportResponse>(
         await kernelClient.invoke<ExportResponse>(CAP_EXPORT, {
-          images: list.map((p) => artifactHandleOf(p) as string),
+          images: pagesToSend.map((p) => artifactHandleOf(p) as string),
           layout: {
             paper: settings.paper,
             margin_mm: settings.marginMm,
@@ -525,50 +963,110 @@ export function useDocscanWorkspace() {
 
     /**
      * 产物句柄过期（900s）：按各页**当前**四角重跑一遍校正再试一次。
-     * 这里不能读 state 取新句柄（setState 还没落地），所以把新产物就地拼回页面对象。
+     * 一页重建不出来就整批失败并点名页码 —— 少送一页就是静默丢页。
      */
-    const rebuildAll = async (failure: KernelFailure): Promise<ScanPage[]> => {
+    const rebuildAll = async (failure: KernelFailure, pagesToRebuild: ScanPage[]): Promise<ScanPage[]> => {
       const rebuilt: ScanPage[] = []
-      for (const page of orderedPages()) {
-        if (!page.quad || !page.imageSize) continue
+      const lost: number[] = []
+      for (let i = 0; i < pagesToRebuild.length; i += 1) {
+        const page = snapshot(pagesToRebuild[i].uid) ?? pagesToRebuild[i]
+        if (!page.quad || !page.imageSize) {
+          lost.push(i + 1)
+          continue
+        }
         try {
           const fresh = await rectifyWith(page, page.quad)
-          const artifact = applyRectify(page.uid, fresh, page.quad, page.quadEdited)
-          rebuilt.push({ ...page, rectified: artifact })
+          let artifact = applyRectify(page.uid, fresh, page.quad, page.quadEdited)
+          // 重校正换了底图，拉直层也得原样重放，否则导出会悄悄退回「没拉过」的样子。
+          const prev = page.rectified?.dewarped
+          let baseHandle = artifact.handleId
+          if (prev?.method === "manual" && prev.curves) {
+            // 曲边坐标是**原图像素**：句柄必须是原图（rectifyWith 已把它续期过）。
+            const sourceHandle = snapshot(page.uid)?.handleId ?? await uploadSource(page.uid)
+            const curvesOut = await curvesWith(sourceHandle, prev.curves)
+            artifact = {
+              ...artifact,
+              width: curvesOut.width,
+              height: curvesOut.height,
+              marginPx: curvesOut.marginPx,
+              marginOk: true,
+              safetyMm: 0,
+              contentCut: { x: 0, y: 0, w: curvesOut.width, h: curvesOut.height },
+              contentCutRisk: false,
+              paper: curvesOut.paper,
+              dpi: curvesOut.dpi,
+              dewarped: curvesOut.dewarped,
+              enhanced: null,
+            }
+            baseHandle = curvesOut.dewarped.handleId
+          } else if (prev?.applied) {
+            const dp = await dewarpWith(artifact.handleId)
+            artifact = { ...artifact, dewarped: dp, enhanced: null }
+            if (dp.applied) baseHandle = dp.handleId
+          }
+          patch(page.uid, { rectified: artifact })
+          // 重校正换了底图，导出前按当前档位重跑增强，避免和界面预览不一致。
+          if (enhanceRef.current !== "photo") await applyEnhance(page.uid, artifact, baseHandle)
+          rebuilt.push({ ...page, rectified: snapshot(page.uid)?.rectified ?? artifact })
         } catch (inner) {
           fail(page.uid, toFailure(inner))
+          lost.push(i + 1)
         }
       }
-      if (rebuilt.length === 0) throw new OpError(failure)
+      if (lost.length > 0) {
+        throw new OpError({
+          code: failure.code,
+          message: `第 ${lost.join("、")} 页重新校正失败，已停止导出（不会少页）。请回试卷扫描补齐后重试。`,
+          retryable: false,
+        })
+      }
       return rebuilt
     }
 
-    enqueue(async () => {
+    void (async () => {
       try {
+        let result: ExportResponse
         try {
-          setLastExport(await send(ready))
+          result = await enqueue(() => send(ready))
         } catch (err) {
           const failure = toFailure(err)
-          if (!isStaleHandleFailure(failure)) {
-            setExportError(failure)
-            return
-          }
-          setExportError({ code: failure.code, message: `${failure.message}（正在按当前四角重新校正后重试）`, retryable: true })
-          setLastExport(await send(await rebuildAll(failure)))
-          setExportError(null)
+          if (!isStaleHandleFailure(failure)) throw err
+          setExportError({
+            code: failure.code,
+            message: `${failure.message}（正在按当前四角重新校正后重试）`,
+            retryable: true,
+          })
+          const rebuilt = await enqueue(() => rebuildAll(failure, ready))
+          result = await enqueue(() => send(rebuilt))
         }
+        if (result.pages !== ready.length) {
+          throw new OpError({
+            code: "unknown",
+            message: `导出成品只有 ${result.pages} 页，预期 ${ready.length} 页：已拒绝提供缺页成品，请重试。`,
+            retryable: true,
+          })
+        }
+        setExportError(null)
+        setLastExport(result)
+      } catch (err) {
+        setExportError(toFailure(err))
       } finally {
+        exportingRef.current = false
         setIsExporting(false)
       }
-    })
-  }, [applyRectify, enqueue, fail, orderedPages, rectifyWith, settings])
+    })()
+  }, [applyEnhance, applyRectify, curvesWith, dewarpWith, enqueue, fail, orderedPages, patch, rectifyWith, settings, snapshot, uploadSource])
 
   const stats = useMemo(() => {
     const total = pages.length
+    // 失败页一律不进「待确认」：顶层 fail() 已清 needsReview，但恢复快照时可能带着旧标记。
+    const review = pages.filter((p) => p.needsReview && p.status !== "failed").length
     return {
       total,
       done: pages.filter((p) => p.rectified).length,
-      review: pages.filter((p) => p.needsReview).length,
+      review,
+      // 待确认里已经可以导出的页数：顶栏用它说明「待确认」与「可导出」不是互斥口径。
+      reviewExportable: pages.filter((p) => p.needsReview && p.status !== "failed" && artifactHandleOf(p)).length,
       failed: pages.filter((p) => p.status === "failed").length,
       pending: pages.filter((p) => !p.rectified && p.status !== "failed").length,
     }
@@ -576,7 +1074,66 @@ export function useDocscanWorkspace() {
 
   const selected = useMemo(() => pages.find((p) => p.uid === selectedUid) ?? null, [pages, selectedUid])
 
-  const exportable = pages.filter((p) => artifactHandleOf(p)).length
+  /** 批次恢复：三分支（File 在内存 → 重建回显；句柄在 → 直接恢复；过期 → 降级提示重导）。 */
+  const restoreBatch = useCallback(async (snap: DocscanBatchSnapshot) => {
+    // 换批前释放旧队列的本地回显，避免 objectURL 随反复恢复累积。
+    pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
+    setSettings(snap.settings)
+    const restoredMode = snap.enhanceMode ?? "auto"
+    enhanceRef.current = restoredMode
+    setEnhanceModeState(restoredMode)
+    // 句柄存活探测：只探第一个「没有 File、只能靠句柄」的页（同批上传 TTL 同龄）。
+    let handlesAlive = true
+    const probeHandle = snap.pages.find((p) => !storeRef.current.has(p.uid) && p.handleId)?.handleId
+    if (probeHandle) handlesAlive = await probeStagedHandle(probeHandle)
+    const next: ScanPage[] = []
+    /** 快照里还没有校正成品的页：恢复后接着跑找边/校正，避免停在「待处理」。 */
+    const resume: string[] = []
+    for (const meta of snap.pages) {
+      const file = storeRef.current.get(meta.uid)
+      const base = {
+        uid: meta.uid,
+        filename: meta.filename,
+        bytes: meta.bytes,
+        imageSize: meta.imageSize,
+        detectedQuad: meta.detectedQuad,
+        quad: meta.quad,
+        quadEdited: meta.quadEdited,
+        confidence: meta.confidence,
+        confidenceThreshold: meta.confidenceThreshold,
+        flags: meta.flags,
+        reason: meta.reason,
+        needsReview: meta.needsReview,
+        rectified: meta.rectified ?? null,
+      }
+      const doneStatus: PageStatus = meta.needsReview ? "needs_review" : "ready"
+      if (file) {
+        if (!meta.rectified) resume.push(meta.uid)
+        next.push({
+          ...base, localUrl: URL.createObjectURL(file),
+          status: meta.rectified ? doneStatus : "queued", error: null, notice: null,
+        })
+      } else if (meta.handleId && handlesAlive) {
+        if (!meta.rectified) resume.push(meta.uid)
+        next.push({
+          ...base, handleId: meta.handleId, localUrl: kernelStagedUrl(meta.handleId),
+          status: meta.rectified ? doneStatus : "queued", error: null, notice: null,
+        })
+      } else {
+        next.push({
+          ...base, localUrl: "", status: "failed",
+          error: { code: "handle_expired", message: "临时凭据已过期（约 15 分钟），请重新导入这一页", retryable: false },
+          notice: null,
+        })
+      }
+    }
+    dataRef.current.clear()
+    for (const p of next) dataRef.current.set(p.uid, p)
+    pagesRef.current = next
+    setPages(next)
+    setSelectedUid(next[0]?.uid ?? null)
+    for (const uid of resume) runDetect(uid)
+  }, [runDetect, setSettings])
 
   return {
     pages,
@@ -584,9 +1141,13 @@ export function useDocscanWorkspace() {
     selectedUid,
     setSelectedUid,
     stats,
-    exportable,
+    outputPlan,
     settings,
     setSettings,
+    enhanceMode,
+    setEnhanceMode,
+    dewarpMode,
+    setDewarpMode,
     isBusy: queuedTasks > 0,
     queuedTasks,
     lastExport,
@@ -595,20 +1156,27 @@ export function useDocscanWorkspace() {
     importNotes,
     addFiles,
     removePage,
+    removePages,
     clearAll,
     movePage,
     setLiveQuad,
     commitQuad,
     resetQuad,
     retryPage,
+    confirmPage,
     runDetect,
     runRectifyForSelected: (uid: string) => {
       const page = snapshot(uid)
       if (page?.quad) runRectify(uid, page.quad, { edited: page.quadEdited })
     },
     runDewarp,
+    detectCurves,
+    snapCurves,
+    runCurves,
     rectifyPending,
     exportPdf,
+    buildSnapshot,
+    restoreBatch,
   }
 }
 

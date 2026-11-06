@@ -1,18 +1,25 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 
 import { artifactDownloadUrl, humanBytes, PAPER_MM } from "@/lib/docscan/contract"
+import { buildPrintDocument, printInBrowser } from "@/lib/docscan/print-document"
+import { artifactHandleOf, resultPreviewOf } from "@/lib/docscan/use-docscan-workspace"
 import type { ScanPage } from "@/lib/docscan/use-docscan-workspace"
 import { useDocscanWorkspaceContext } from "@/lib/docscan/workspace-context"
+import { desktopBridge } from "@/lib/desktop"
+import type { DesktopPrinter } from "@/lib/desktop"
 import { V17Shell, V17Statusbar } from "@/v17/V17Shell"
 import { usePaneResize } from "@/v17/usePaneResize"
 import { Icon } from "@/v17/sprite"
 
 type Mode = "print" | "export"
+type Duplex = "simplex" | "shortEdge" | "longEdge"
+type SubmitMode = "dialog" | "direct"
 
+/** 失败优先：校正失败的页不能再显示成「待确认」。 */
 function statusOf(page: ScanPage): { tone: "ok" | "warn"; label: string } {
-  if (page.needsReview) return { tone: "warn", label: "待确认" }
   if (page.status === "failed") return { tone: "warn", label: "失败" }
+  if (page.needsReview) return { tone: "warn", label: "待确认" }
   if (page.rectified || page.status === "ready") return { tone: "ok", label: "已就绪" }
   return { tone: "warn", label: "待处理" }
 }
@@ -30,16 +37,35 @@ export function PrintV17Page() {
   const ws = useDocscanWorkspaceContext()
   const [mode, setMode] = useState<Mode>("print")
   const [copies, setCopies] = useState(1)
+  const [landscape, setLandscape] = useState(false)
+  const [color, setColor] = useState(true)
+  const [duplex, setDuplex] = useState<Duplex>("simplex")
+  const [range, setRange] = useState<"all" | "current">("all")
+  const [submitMode, setSubmitMode] = useState<SubmitMode>("dialog")
+  const [printers, setPrinters] = useState<DesktopPrinter[]>([])
+  const [defaultPrinter, setDefaultPrinter] = useState("")
+  const [printerName, setPrinterName] = useState("")
+  const [printBusy, setPrintBusy] = useState(false)
+  const [printError, setPrintError] = useState("")
+  const [outputError, setOutputError] = useState("")
   const [toast, setToast] = useState("")
   const toastTimer = useRef<number | null>(null)
   const dragIndex = useRef<number | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
+  const printApi = useMemo(() => desktopBridge()?.print, [])
   const pages = ws.pages
   const selected = ws.selected ?? pages[0] ?? null
   const selectedIndex = selected ? pages.findIndex((p) => p.uid === selected.uid) : -1
   const review = ws.stats.review
-  const exportable = ws.exportable
+  const failed = ws.stats.failed
+  const total = pages.length
+  const ready = ws.outputPlan.ready.length
+  const skipped = ws.outputPlan.skipped
+  const skippedText = skipped.map((row) => `第 ${row.index} 页（${row.reason}）`).join("、")
+  const selectedReady = !!selected && !!artifactHandleOf(selected)
+  const printCount = range === "current" ? (selectedReady ? 1 : 0) : ready
+  const busy = ws.isExporting || printBusy
   const exportUrl = ws.lastExport ? artifactDownloadUrl(ws.lastExport.result) : null
 
   const say = (message: string) => {
@@ -53,6 +79,25 @@ export function PrintV17Page() {
       if (toastTimer.current) window.clearTimeout(toastTimer.current)
     }
   }, [])
+
+  /** 打印机列表来自 Chromium/系统，默认项跟系统默认打印机走，不再写死型号。 */
+  useEffect(() => {
+    if (!printApi) return
+    let alive = true
+    void printApi.listPrinters()
+      .then((result) => {
+        if (!alive) return
+        setPrinters(result.printers)
+        setDefaultPrinter(result.defaultName)
+        setPrinterName((current) => current || result.defaultName)
+      })
+      .catch(() => {
+        if (alive) setPrinters([])
+      })
+    return () => {
+      alive = false
+    }
+  }, [printApi])
 
   usePaneResize<"nav" | "order" | "settings">({
     rootRef,
@@ -72,11 +117,102 @@ export function PrintV17Page() {
     nav: { icon: 68, openMin: 200, snap: 150 },
   })
 
-  const requestExport = () => {
-    if (!exportable || ws.isExporting) return
-    void ws.exportPdf()
-    if (mode === "print") say("直接送印待 Windows 版；已先导出 PDF")
-    else say("正在导出 PDF")
+  /** 有跳过页就先确认，绝不再静默跳页。 */
+  const confirmSkip = (action: "打印" | "导出"): boolean => {
+    if (skipped.length === 0) return true
+    return window.confirm(
+      `有 ${skipped.length} 页还不能${action}：${skippedText}。\n继续${action}会跳过这些页，只处理 ${ready} / ${total} 页。`,
+    )
+  }
+
+  const handleExport = () => {
+    setOutputError("")
+    if (ready === 0) {
+      setOutputError("没有任何一页完成校正，无法导出。")
+      return
+    }
+    if (!confirmSkip("导出")) return
+    ws.exportPdf({ allowSkip: true })
+  }
+
+  const handlePrint = async () => {
+    if (busy) return
+    setOutputError("")
+    setPrintError("")
+    if (ready === 0) {
+      setPrintError("没有任何一页完成校正，无法打印。")
+      return
+    }
+    if (range === "current") {
+      if (!selected || !selectedReady) {
+        setPrintError(selected ? `第 ${selectedIndex + 1} 页还没有校正成品，无法只打印当前页。` : "先选择一页再打印。")
+        return
+      }
+    } else if (!confirmSkip("打印")) {
+      return
+    }
+
+    const subset = range === "current" && selected ? [selected] : ws.outputPlan.ready
+    const images: string[] = []
+    for (let i = 0; i < subset.length; i += 1) {
+      const handle = artifactHandleOf(subset[i])
+      const url = handle ? artifactDownloadUrl({ id: handle }) : null
+      if (!url) {
+        const realIndex = pages.findIndex((page) => page.uid === subset[i].uid) + 1
+        setPrintError(`第 ${realIndex} 页缺少可打印的成品图，已停止打印。`)
+        return
+      }
+      images.push(url)
+    }
+    if (images.length === 0) {
+      setPrintError("没有可打印的页面。")
+      return
+    }
+    if (printApi && submitMode === "direct" && printers.length === 0) {
+      setPrintError("没有检测到可用打印机，无法直接送印。")
+      return
+    }
+
+    setPrintBusy(true)
+    try {
+      const paper = PAPER_MM[ws.settings.paper]
+      const html = buildPrintDocument({
+        images,
+        widthMm: paper.w,
+        heightMm: paper.h,
+        marginMm: ws.settings.marginMm,
+        fit: ws.settings.fit,
+        landscape,
+        title: ws.settings.filename.trim() || "打印",
+      })
+      if (printApi) {
+        const result = await printApi.printDocument(html, {
+          silent: submitMode === "direct",
+          deviceName: printerName || undefined,
+          copies,
+          color,
+          duplexMode: duplex,
+          landscape,
+          paper: ws.settings.paper,
+        })
+        if (!result.ok) {
+          setPrintError(result.error || "打印失败")
+          if (result.canceled) say("已取消打印")
+          return
+        }
+        const target = printerName
+          ? printers.find((printer) => printer.name === printerName)?.displayName || printerName
+          : "系统默认打印机"
+        say(`已提交打印 ${result.pages ?? images.length} 页 · ${target}`)
+      } else {
+        await printInBrowser(html)
+        say(`已打开系统打印对话框 · ${images.length} 页`)
+      }
+    } catch (err) {
+      setPrintError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPrintBusy(false)
+    }
   }
 
   const dropOn = (to: number) => {
@@ -88,30 +224,50 @@ export function PrintV17Page() {
     for (let i = 0; i < Math.abs(to - from); i += 1) ws.movePage(uid, dir)
   }
 
-  const total = pages.length
-  const percent = total ? (ws.stats.done / total) * 100 : 0
+  const percent = total ? (ready / total) * 100 : 0
   const reviewPercent = total ? (review / total) * 100 : 0
+
 
   return (
     <div ref={rootRef} className="v17-print-root">
       <V17Shell
         variant="print"
-        eyebrow={`${total || 0} 页 · ${review} 页待确认`}
+        eyebrow={`${total || 0} 页 · 可导出 ${ready} 页`}
         title="打印 / 导出"
         backHref="/toolbox/docscan"
         headStatus={total === 0 ? null : (
           <div className="print-head-status">
-            <i className={`dot ${review ? "warn" : "ok"}`} />
-            <span>{review ? `${review} 页待确认，仍可打印` : "全部页面已就绪"}</span>
+            <i className={`dot ${ws.lastExport ? "ok" : failed || review || skipped.length ? "warn" : "ok"}`} />
+            <span>
+              {ws.lastExport
+                ? `已导出 ${ws.lastExport.pages} 页${ws.lastExport.pages !== total ? `（跳过 ${total - ws.lastExport.pages} 页）` : ""}`
+                : failed > 0
+                  ? `${failed} 页校正失败，先处理后再输出`
+                  : review > 0
+                    ? `${review} 页待确认，仍可打印`
+                    : skipped.length > 0
+                      ? `${skipped.length} 页未完成校正，输出前会确认跳过`
+                      : "全部页面已就绪"}
+            </span>
           </div>
         )}
         status={
           <V17Statusbar
             left={
               <>
-                <span className="st-count"><b>{ws.stats.done}</b> / {total} 就绪</span>
+                <span className="st-count"><b>{ready}</b> / {total} 可导出</span>
                 <div className="st-bar"><i className="ok" style={{ width: `${percent}%` }} /><i className="warn" style={{ width: `${reviewPercent}%` }} /></div>
-                <span className="st-review"><b>{review}</b> 待确认</span>
+                <span className="st-review" title="待确认页仍可导出，只是建议先人工检查">
+                  <b>{review}</b> 待确认
+                  {review > 0
+                    ? ws.stats.reviewExportable === review
+                      ? "（均含在上方可导出）"
+                      : ws.stats.reviewExportable > 0
+                        ? `（${ws.stats.reviewExportable} 可导出）`
+                        : "（暂无成品）"
+                    : ""}
+                </span>
+                {failed > 0 ? <span className="st-review"><b>{failed}</b> 失败</span> : null}
               </>
             }
             center={<><Icon name="i-lock" /><span>本机处理</span><i className="sep" /><span>不上传</span></>}
@@ -183,8 +339,8 @@ export function PrintV17Page() {
             <div className="print-stage">
               {selected ? (
                 <div className="print-sheet v17-page-preview">
-                  {selected.rectified?.previewUrl || selected.localUrl ? (
-                    <img src={selected.rectified?.previewUrl ?? selected.localUrl} alt={`第 ${selectedIndex + 1} 页预览`} />
+                  {resultPreviewOf(selected) || selected.localUrl ? (
+                    <img src={resultPreviewOf(selected) ?? selected.localUrl} alt={`第 ${selectedIndex + 1} 页预览`} />
                   ) : (
                     <span className="print-page-placeholder">这一页还没有可预览的画面</span>
                   )}
@@ -215,20 +371,51 @@ export function PrintV17Page() {
             ) : null}
 
             <div className="settings-scroll">
-              <label className="field"><span>打印机</span><select defaultValue="Canon G5800 series"><option>Canon G5800 series</option><option>系统默认</option><option>EPSON L3253</option></select></label>
-              <div className="field"><span>份数</span><div className="stepper"><button type="button" onClick={() => setCopies((v) => Math.max(1, v - 1))} aria-label="减少份数">−</button><b>{copies}</b><button type="button" onClick={() => setCopies((v) => Math.min(99, v + 1))} aria-label="增加份数">+</button></div></div>
+              {mode === "print" && printApi ? (
+                <label className="field"><span>打印机</span>
+                  <select value={printerName} onChange={(e) => setPrinterName(e.target.value)} disabled={printers.length === 0}>
+                    <option value="">{printers.length === 0 ? "未检测到打印机" : "系统默认"}</option>
+                    {printers.map((printer) => (
+                      <option key={printer.name} value={printer.name}>
+                        {printer.displayName || printer.name}{printer.name === defaultPrinter ? "（系统默认）" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {mode === "print" && printApi ? (
+                <div className="field"><span>份数</span><div className="stepper"><button type="button" onClick={() => setCopies((v) => Math.max(1, v - 1))} aria-label="减少份数">−</button><b>{copies}</b><button type="button" onClick={() => setCopies((v) => Math.min(99, v + 1))} aria-label="增加份数">+</button></div></div>
+              ) : null}
               <label className="field"><span>纸张</span><select value={ws.settings.paper} onChange={(e) => ws.setSettings({ ...ws.settings, paper: e.target.value as "a4" | "letter" })}><option value="a4">A4</option><option value="letter">Letter</option></select></label>
-              <div className="field"><span>方向</span><div className="seg mini"><button type="button" className="is-on">纵向</button><button type="button">横向</button></div></div>
-              <div className="field"><span>颜色</span><div className="seg mini"><button type="button" className="is-on">彩色</button><button type="button">黑白</button></div></div>
-              <label className="field"><span>双面</span><select defaultValue="单面"><option>单面</option><option>长边翻转</option><option>短边翻转</option></select></label>
+              {mode === "print" ? (
+                <div className="field"><span>方向</span><div className="seg mini"><button type="button" className={landscape ? "" : "is-on"} onClick={() => setLandscape(false)}>纵向</button><button type="button" className={landscape ? "is-on" : ""} onClick={() => setLandscape(true)}>横向</button></div></div>
+              ) : null}
+              {mode === "print" ? (
+                <div className="field"><span>颜色</span><div className="seg mini"><button type="button" className={color ? "is-on" : ""} onClick={() => setColor(true)}>彩色</button><button type="button" className={color ? "" : "is-on"} onClick={() => setColor(false)}>黑白</button></div></div>
+              ) : null}
+              {mode === "print" ? (
+                <label className="field"><span>双面</span><select value={duplex} onChange={(e) => setDuplex(e.target.value as Duplex)}><option value="simplex">单面</option><option value="longEdge">长边翻转</option><option value="shortEdge">短边翻转</option></select></label>
+              ) : null}
               <label className="field"><span>边距</span><select value={String(ws.settings.marginMm)} onChange={(e) => ws.setSettings({ ...ws.settings, marginMm: Number(e.target.value) })}><option value="0">无边距</option><option value="2">安全边距 2 mm</option><option value="3">安全边距 3 mm</option><option value="5">安全边距 5 mm</option><option value="10">安全边距 10 mm</option></select></label>
               <label className="field"><span>缩放</span><select value={ws.settings.fit} onChange={(e) => ws.setSettings({ ...ws.settings, fit: e.target.value as "contain" | "stretch" })}><option value="contain">实际大小 / 保持比例</option><option value="stretch">铺满可印区</option></select></label>
-              <label className="field"><span>范围</span><select defaultValue="all"><option value="all">全部 {total} 页</option><option value="current">当前页</option></select></label>
-              <label className="field"><span>质量</span><select defaultValue="standard"><option value="standard">标准</option><option value="high">高清 600 dpi</option></select></label>
-              <label className="field"><span>纸盒</span><select defaultValue="auto"><option value="auto">自动</option><option value="top">上层纸盒</option></select></label>
+              {mode === "print" ? (
+                <label className="field"><span>范围</span><select value={range} onChange={(e) => setRange(e.target.value as "all" | "current")}><option value="all">全部 {ready} 页（可导出）</option><option value="current">当前页（第 {selectedIndex + 1} 页）</option></select></label>
+              ) : null}
+              {mode === "print" && printApi ? (
+                <div className="field"><span>方式</span><div className="seg mini"><button type="button" className={submitMode === "dialog" ? "is-on" : ""} onClick={() => setSubmitMode("dialog")}>系统对话框</button><button type="button" className={submitMode === "direct" ? "is-on" : ""} onClick={() => setSubmitMode("direct")}>直接送印</button></div></div>
+              ) : null}
+              {mode === "print" && !printApi ? (
+                <p className="print-hint">网页版打印会打开系统打印对话框：打印机、份数、颜色、双面在对话框里选；纸张、方向、边距、缩放与导出保持同一版面。</p>
+              ) : null}
             </div>
 
-            {ws.stats.review > 0 ? (
+            {/* 导出成功后不再保留阻断式警告：结果行本身已经说明导出了几页、跳过了几页。 */}
+            {ws.lastExport ? null : skipped.length > 0 ? (
+              <div className="print-warning">
+                <Icon name="i-info" />
+                <div><b>{skipped.length} 页暂不能输出</b><span>{skippedText}。继续会先确认跳过，只输出 {ready} / {total} 页。</span></div>
+              </div>
+            ) : review > 0 ? (
               <div className="print-warning">
                 <Icon name="i-info" />
                 <div><b>{review} 页待确认，仍可继续</b><span>导出会使用当前处理结果；可先回去确认。</span></div>
@@ -236,10 +423,15 @@ export function PrintV17Page() {
             ) : null}
 
             <div className="print-actions">
-              <button className="btn-primary" type="button" onClick={requestExport} disabled={!exportable || ws.isExporting}>
-                {ws.isExporting ? "正在导出…" : mode === "export" ? "导出 PDF" : `打印 ${total} 页`}
+              <button
+                className="btn-primary"
+                type="button"
+                onClick={mode === "print" ? () => { void handlePrint() } : handleExport}
+                disabled={total === 0 || ready === 0 || (mode === "print" && range === "current" && !selectedReady) || busy}
+              >
+                {mode === "export" ? (ws.isExporting ? "正在导出…" : `导出 ${ready} 页 PDF`) : printBusy ? "正在提交打印…" : `打印 ${printCount} 页`}
               </button>
-              <button className="btn-secondary" type="button" onClick={() => { setMode(mode === "print" ? "export" : "print"); say(mode === "print" ? "已切到导出 PDF" : "已切回打印设置") }}>
+              <button className="btn-secondary" type="button" onClick={() => { setMode(mode === "print" ? "export" : "print"); setOutputError(""); setPrintError(""); say(mode === "print" ? "已切到导出 PDF" : "已切回打印设置") }}>
                 {mode === "export" ? "返回打印" : "仅导出 PDF"}
               </button>
             </div>
@@ -247,11 +439,17 @@ export function PrintV17Page() {
 
             {ws.lastExport ? (
               <div className="print-result">
-                <span>{ws.lastExport.filename} · {ws.lastExport.pages} 页 · {humanBytes(ws.lastExport.bytes)}</span>
+                <span>
+                  {ws.lastExport.filename} · 已导出 {ws.lastExport.pages} 页
+                  {ws.lastExport.pages !== total ? `（本批共 ${total} 页）` : ""}
+                  {" · "}{humanBytes(ws.lastExport.bytes)}
+                </span>
                 {exportUrl ? <a href={exportUrl} download={ws.lastExport.filename}>下载 PDF</a> : <Link to="/toolbox/docscan">重新导出</Link>}
               </div>
             ) : null}
-            {ws.exportError ? <p className="print-error">{ws.exportError.message}</p> : null}
+            {printError || outputError || ws.exportError ? (
+              <p className="print-error">{printError || outputError || ws.exportError?.message}</p>
+            ) : null}
           </aside>
         </main>
         )}

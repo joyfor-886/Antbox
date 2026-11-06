@@ -24,8 +24,11 @@ engine 的 `face.py` 只作为冻结回归基线保留，能力层不再调用�
 `Context.provider()` 的 `engine_note` 里如实带着，别让界面以为切了 GPU。
 """
 
+import hashlib
 import io
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +36,11 @@ import numpy as np
 from kernel.api.errors import KernelError
 from kernel.capabilities import idphoto_framing as framing_math
 from kernel.capabilities.registry import Registry
-from kernel.shared import imageio, inference, paths
+from kernel.shared import imageio, inference, model_registry, paths
+
+_ONNX_SESSIONS: dict[tuple[str, int, int], object] = {}
+_ONNX_LOCK = threading.Lock()
+_ONNX_VERIFIED: set[tuple[str, int, int]] = set()
 
 MODEL_DEFAULT = "modnet"
 
@@ -315,6 +322,7 @@ def prepare(ctx, input: dict) -> dict:
     alpha = _alpha_for(ref, model, post=post)
     old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)
     alpha = sb.shrink_alpha(alpha, shrink)
+    alpha = sb.refine_alpha(ref.rgb, alpha, bg=old_bg)   # 零权重边缘净化
     ys, xs = np.where(alpha > 0.5)
     if len(xs) < 50:
         raise KernelError("NEEDS_REVIEW",
@@ -490,6 +498,7 @@ def compose(ctx, input: dict) -> dict:
     alpha = _alpha_for(ref, model, post=opts.post)
     old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)
     alpha = sb.shrink_alpha(alpha, opts.shrink)
+    alpha = sb.refine_alpha(ref.rgb, alpha, bg=old_bg)   # 零权重边缘净化
     ys, xs = np.where(alpha > 0.5)
     if len(xs) < 50:
         raise KernelError("NEEDS_REVIEW",
@@ -850,6 +859,148 @@ def fit_size(ctx, input: dict) -> dict:
 
 
 # ── 注册 ───────────────────────────────────────────────────────────────────
+def _onnx_session(path: Path, expected_sha: str | None):
+    """按文件指纹缓存 ONNX 会话。模型由用户安装，跑之前对一次 SHA256。"""
+    try:
+        stat = path.stat()
+    except OSError as ex:
+        raise KernelError("WEIGHT_MISSING", f"模型文件读不到：{ex}", retryable=False) from ex
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key not in _ONNX_VERIFIED:
+        if expected_sha:
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            if actual.lower() != str(expected_sha).lower():
+                raise KernelError("WEIGHT_MISSING",
+                                  "模型文件 SHA256 与安装记录不一致，已拒绝运行；"
+                                  "到「设置 → 本地模型」卸载后重装。", retryable=False,
+                                  details={"expectedSha256": expected_sha, "actualSha256": actual})
+        _ONNX_VERIFIED.add(key)
+    with _ONNX_LOCK:
+        sess = _ONNX_SESSIONS.get(key)
+        if sess is None:
+            try:
+                import onnxruntime as ort
+            except ImportError as ex:
+                raise KernelError(
+                    "DEPENDENCY_MISSING",
+                    "当前内核没有 onnxruntime，无法运行本地模型；请重新安装带运行时的版本。",
+                    retryable=False) from ex
+            try:
+                sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+            except Exception as ex:  # noqa: BLE001 - 第三方模型报错原文要留给用户
+                raise KernelError(
+                    "BAD_REQUEST",
+                    f"模型加载失败：{type(ex).__name__}: {str(ex)[:300]}。"
+                    "请确认安装的是单文件 .onnx，且与模型目录记录的是同一份文件。",
+                    retryable=False) from ex
+            _ONNX_SESSIONS[key] = sess
+        return sess
+
+
+def upscale(ctx, input: dict) -> dict:
+    """`toolbox.idphoto.upscale@1`：用用户安装的 ONNX 模型做整图高清重绘。
+
+    BYOM 边界：这里**不下载、不内置**权重；模型必须先在「设置 → 本地模型」安装并通过
+    catalog 的 SHA256 校验。x2 的 SceneWorks 模型内部有一次 pixel-unshuffle，
+    宽/高为奇数会直接崩（实测 295×413 报 Reshape 错），所以入口统一补到偶数、
+    跑完再裁回原尺寸的整数倍。
+    """
+    model_id = input.get("model")
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise KernelError("BAD_REQUEST",
+                          "input 里要带 `model` = 本地模型库安装的模型 id", retryable=False)
+    try:
+        outscale = int(input.get("outscale", 2))
+    except (TypeError, ValueError):
+        outscale = 0
+    if outscale not in (2, 4):
+        raise KernelError("BAD_REQUEST", "outscale 只支持 2 或 4", retryable=False)
+
+    record = model_registry.resolve(model_id.strip())
+    if record.get("runtime") != "onnx":
+        raise KernelError("BAD_REQUEST",
+                          f"{record.get('name') or model_id} 不是 ONNX 运行时；"
+                          "当前高清重绘只接了 ONNX。", retryable=False)
+    if record.get("task") != "upscale":
+        raise KernelError("BAD_REQUEST",
+                          f"{record.get('name') or model_id} 的任务是 {record.get('task')}，"
+                          "不是放大；请换一个 upscale 模型。", retryable=False)
+    files = record.get("files") or []
+    if len(files) != 1:
+        raise KernelError("BAD_REQUEST", "高清重绘只接受单文件 ONNX 模型", retryable=False)
+    path = Path(record["filePaths"][0])
+    expected_sha = files[0].get("sha256")
+    session = _onnx_session(path, expected_sha)
+
+    ref = ctx.image_from(input)
+    arr = np.asarray(ref.rgb)
+    if arr.ndim != 3 or arr.shape[2] != 3:
+        raise KernelError("BAD_REQUEST", "模型入口只接受 RGB 图片", retryable=False)
+    h, w = arr.shape[:2]
+    from PIL import Image
+    # 抠像母版带 alpha：重绘 RGB 的同时保留透明通道，透明区先垫中性灰再跑模型。
+    alpha = np.ones((h, w), np.float32)
+    try:
+        with Image.open(ref.path) as im:
+            rgba = im.convert("RGBA")
+            if rgba.size != (w, h):
+                rgba = rgba.resize((w, h), Image.Resampling.LANCZOS)
+            alpha = np.asarray(rgba.getchannel("A"), dtype=np.float32) / 255.0
+    except Exception:  # noqa: BLE001 — 普通 JPEG 没有 alpha，按全不透明处理
+        alpha = np.ones((h, w), np.float32)
+    flat = arr.astype(np.float32) / 255.0 * alpha[..., None] + (1.0 - alpha[..., None]) * 0.5
+    pad_h = (2 - h % 2) % 2
+    pad_w = (2 - w % 2) % 2
+    padded = np.pad(flat, ((0, pad_h), (0, pad_w), (0, 0)), mode="edge")
+    inp = np.transpose(padded, (2, 0, 1))[None, ...]
+    t0 = time.perf_counter()
+    try:
+        input_name = session.get_inputs()[0].name
+        out = session.run(None, {input_name: inp})[0]
+    except Exception as ex:  # noqa: BLE001
+        raise KernelError(
+            "BAD_REQUEST",
+            f"模型没有跑通：{type(ex).__name__}: {str(ex)[:300]}。"
+            "如果是自定义模型，请确认输入是 RGB NCHW、输出是同布局的放大图。",
+            retryable=False) from ex
+    inference_ms = (time.perf_counter() - t0) * 1000
+    if not isinstance(out, np.ndarray) or out.ndim != 4 or out.shape[1] < 3:
+        raise KernelError("BAD_REQUEST", "模型输出不是 NCHW 三通道图", retryable=False)
+    out = np.clip(out[0, :3], 0, 1)
+    out = np.transpose(out, (1, 2, 0))
+    oh, ow = out.shape[:2]
+    sy = oh / padded.shape[0]
+    sx = ow / padded.shape[1]
+    # 补边也会被模型放大：先裁回原图的有效区域，再按请求倍数缩放。
+    oh = max(1, min(oh, int(round(h * sy))))
+    ow = max(1, min(ow, int(round(w * sx))))
+    out = out[:oh, :ow]
+    target_w, target_h = int(round(w * outscale)), int(round(h * outscale))
+    if (ow, oh) != (target_w, target_h):
+        out = np.asarray(Image.fromarray((out * 255).round().astype(np.uint8))
+                         .resize((target_w, target_h), Image.Resampling.LANCZOS)).astype(np.float32) / 255.0
+    alpha_img = Image.fromarray((alpha * 255).round().clip(0, 255).astype(np.uint8), "L")
+    if alpha_img.size != (target_w, target_h):
+        alpha_img = alpha_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    alpha_out = np.asarray(alpha_img, dtype=np.float32) / 255.0
+    rgba = np.dstack([out, alpha_out])
+    tmp = _tmp_path(".png")
+    Image.fromarray((rgba * 255).round().clip(0, 255).astype(np.uint8), "RGBA").save(tmp, "PNG")
+    artifact = ctx.put_artifact(tmp, filename=f"idphoto-upscale-{target_w}x{target_h}.png",
+                                mime="image/png", module="idphoto")
+    return {
+        "image": artifact,
+        "model": {"id": record["id"], "name": record.get("name"),
+                  "license": record.get("license"),
+                  "commercialUse": record.get("commercialUse"),
+                  "custom": bool(record.get("custom"))},
+        "width": target_w, "height": target_h, "outscale": outscale,
+        "source": ref.describe(),
+        "timings": {"inference_ms": round(inference_ms, 1)},
+        "note": "整图高清重绘；原图、模型与结果都在本机，未上传。",
+    }
+
+
 def register(reg: Registry) -> None:
     reg.add(name="toolbox.idphoto.detect_face", version="1", module="idphoto",
             title="人脸度量（YuNet 框 + 5 关键点）", handler=detect_face,
@@ -909,6 +1060,12 @@ def register(reg: Registry) -> None:
                  "framing.known=false 如实带回。engine 的 matting/unmix/frame/over 原函数未改")
     # 版本形态跟着本模块在册的七条走 `@1`（docscan 那组用 `@1.0` 是它自己的选择）：
     # 同一个 name 在页面上只对应一个版本串，别在 idphoto 里造出第三种写法。
+    reg.add(name="toolbox.idphoto.upscale", version="1", module="idphoto",
+            title="本地模型高清重绘（ONNX / BYOM）", handler=upscale, weights=(),
+            input={"image": "句柄", "model": "设置 → 本地模型里安装的模型 id",
+                   "outscale": "2|4，默认 2"},
+            note="内核不内置、不下载权重；模型由用户自己安装并在 entry 校验 SHA256。"
+                 "当前只接单文件 ONNX；奇数尺寸自动补齐后裁回整数倍")
     reg.add(name="toolbox.idphoto.fit_size", version="1", module="idphoto",
             title="按目标文件大小重压（上限 / 下限 / 区间）", handler=fit_size, weights=(),
             input={"image": "句柄（换底成品或任意一张已经出好的图）",

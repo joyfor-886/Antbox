@@ -1,10 +1,123 @@
-import { useEffect, useRef, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { usePaneResize } from "./usePaneResize"
 import { Link } from "react-router-dom"
 
 import { Icon, V17Sprite } from "./sprite"
 import { V17Topbar } from "./V17Topbar"
 import { useV17Theme } from "./theme"
+import { ModelLibrary } from "./ModelLibrary"
+import { V17FeedbackSheet, V17SettingsSheet } from "./SettingsSheets"
+import { useRecentBatches } from "@/lib/recent-batches"
+
+function CompactHistory() {
+  const { records, relativeTime, restore } = useRecentBatches()
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState({ top: 24, left: 80 })
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const closeOnOutside = (e: PointerEvent) => {
+      const target = e.target as Node
+      if (!triggerRef.current?.contains(target) && !popRef.current?.contains(target)) setOpen(false)
+    }
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+    document.addEventListener("pointerdown", closeOnOutside)
+    document.addEventListener("keydown", closeOnEscape)
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside)
+      document.removeEventListener("keydown", closeOnEscape)
+    }
+  }, [open])
+
+  const toggle = () => {
+    if (!open) {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (rect) setPos({ top: Math.max(12, Math.min(rect.top, window.innerHeight - 360)), left: rect.right + 10 })
+    }
+    setOpen((value) => !value)
+  }
+
+  return (
+    <div className="compact-history">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`compact-history-trigger${open ? " is-on" : ""}`}
+        aria-label={`最近批次，${records.length} 条`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="最近批次"
+        onClick={toggle}
+      >
+        <Icon name="i-history" />
+        {records.length > 0 ? <span className="compact-history-count">{records.length}</span> : null}
+      </button>
+      {open ? (
+        <div ref={popRef} className="compact-history-pop" style={{ top: pos.top, left: pos.left }} role="dialog" aria-label="最近批次">
+          <div className="compact-history-head"><b>最近批次</b><span>{records.length}</span></div>
+          {records.length === 0 ? (
+            <div className="compact-history-empty">还没有最近批次</div>
+          ) : records.map((rec) => (
+            <button
+              key={rec.id}
+              type="button"
+              className="recent compact-history-row"
+              onClick={() => { setOpen(false); restore(rec) }}
+              title={`恢复：${rec.title}`}
+            >
+              <span className={`recent-dot${rec.module === "docscan" ? " is-idle" : ""}`} />
+              <span className="recent-name">
+                <b>{rec.module === "idphoto" ? "证件照" : "试卷扫描"}</b>
+                <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
+              </span>
+              <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function RecentBatches() {
+  const { records, relativeTime, restore } = useRecentBatches()
+  return (
+    <>
+      <div className="side-head">
+        <span className="side-label">最近批次</span>
+        <span className="side-count">{records.length}</span>
+      </div>
+      <div className="recent-list">
+        {records.length === 0 ? (
+          <div className="recent-empty">还没有最近批次</div>
+        ) : (
+          records.map((rec) => (
+            <button
+              key={rec.id}
+              type="button"
+              className="recent"
+              onClick={() => restore(rec)}
+              title={`恢复：${rec.title}`}
+            >
+              <span className={`recent-dot${rec.module === "docscan" ? " is-idle" : ""}`} />
+              <span className="recent-name">
+                <b>{rec.module === "idphoto" ? "证件照" : "试卷扫描"}</b>
+                <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
+              </span>
+              <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
+            </button>
+          ))
+        )}
+      </div>
+    </>
+  )
+}
 
 export function V17BrandMark({ className = "brand-mark" }: { className?: string }) {
   return (
@@ -24,9 +137,13 @@ export function V17Statusbar({ left, center, right }: { left: ReactNode; center:
   )
 }
 
-export function V17Sidebar({ active = "docscan" }: { active?: "docscan" | "idphoto" }) {
+export function V17Sidebar({ active = "docscan", onSettings, onFeedback }: {
+  active?: "docscan" | "idphoto"
+  onSettings?: () => void
+  onFeedback?: () => void
+}) {
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="工作区导航">
       <div className="side-brand">
         <V17BrandMark />
         <div className="brand-text">
@@ -47,33 +164,16 @@ export function V17Sidebar({ active = "docscan" }: { active?: "docscan" | "idpho
         </Link>
       </div>
 
-      <div className="side-head"><span className="side-label">最近批次</span><span className="side-count">2</span></div>
-      <div className="recent-list">
-        <button className="recent is-on" type="button">
-          <span className="recent-dot" />
-          <span className="recent-text"><b>三年级数学</b><em>当前批次</em></span>
-          <span className="recent-time">今天</span>
-        </button>
-        <button className="recent" type="button">
-          <span className="recent-dot is-idle" />
-          <span className="recent-text"><b>五年级语文</b><em>8 页 · 已出片</em></span>
-          <span className="recent-time">昨天</span>
-        </button>
-      </div>
+      <RecentBatches />
+      <CompactHistory />
 
       <div className="side-head"><span className="side-label">工具</span></div>
       <div className="tool-list">
-        <button className="tool-link" type="button" aria-label="打印校准页" title="打印校准页"><Icon name="i-print" /><span>打印校准页</span></button>
-        <button className="tool-link" type="button" aria-label="设置" title="设置"><Icon name="i-gear" /><span>设置</span></button>
+        <button className="tool-link" type="button" aria-label="设置" title="设置" onClick={onSettings}><Icon name="i-gear" /><span>设置</span></button>
       </div>
 
       <div className="side-bottom">
-        <button className="help-link" type="button" aria-label="帮助与反馈" title="帮助与反馈"><Icon name="i-chat" /><span>帮助与反馈</span></button>
-        <button className="store-card" type="button" aria-label="育才图文，营业中，打开门店设置" title="育才图文 · 营业中">
-          <span className="store-ico"><Icon name="i-store" /></span>
-          <div className="store-meta"><b>育才图文</b><span><i className="dot ok" />营业中</span></div>
-          <span className="icon-btn" aria-hidden="true"><Icon name="i-gear" /></span>
-        </button>
+        <button className="help-link" type="button" aria-label="帮助与反馈" title="帮助与反馈" onClick={onFeedback}><Icon name="i-chat" /><span>帮助与反馈</span></button>
       </div>
     </aside>
   )
@@ -85,9 +185,10 @@ type V17ShellProps = {
   title: string
   badge?: ReactNode
   backHref?: string
-  search?: boolean
   headStatus?: ReactNode
   status?: ReactNode
+  /** 空内容页只保留导航列可调，文件/检查器两条分隔条隐藏。 */
+  idle?: boolean
   children: ReactNode
 }
 
@@ -97,14 +198,17 @@ export function V17Shell({
   title,
   badge,
   backHref,
-  search = false,
   headStatus,
   status,
+  idle = false,
   children,
 }: V17ShellProps) {
   const { theme, setTheme } = useV17Theme()
   const rootRef = useRef<HTMLDivElement>(null)
   const appRef = useRef<HTMLDivElement>(null)
+  const [modelsOpen, setModelsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
 
   usePaneResize<"nav" | "files" | "inspector">(
     {
@@ -143,6 +247,12 @@ export function V17Shell({
     return () => window.removeEventListener("resize", sync)
   }, [variant])
 
+  useEffect(() => {
+    const open = () => setModelsOpen(true)
+    window.addEventListener("ant:open-models", open)
+    return () => window.removeEventListener("ant:open-models", open)
+  }, [])
+
   return (
     <div className="v17-scope" ref={rootRef} data-theme={theme === "default" ? undefined : theme}>
       <V17Sprite />
@@ -153,38 +263,54 @@ export function V17Shell({
       </div>
 
       <div className={`app${variant === "print" ? " is-print" : ""}${variant === "idphoto" ? " is-idphoto" : ""}`} ref={appRef}>
-        <V17Sidebar active={variant === "idphoto" ? "idphoto" : "docscan"} />
+        <V17Sidebar
+          active={variant === "idphoto" ? "idphoto" : "docscan"}
+          onSettings={() => setSettingsOpen(true)}
+          onFeedback={() => setFeedbackOpen(true)}
+        />
 
         <V17Topbar
           eyebrow={eyebrow}
           title={title}
           badge={badge}
           backHref={backHref}
-          search={search}
           headStatus={headStatus}
           theme={theme}
           onTheme={setTheme}
+          onModels={() => setModelsOpen(true)}
         />
 
-        {children}
+        <main className="v17-main">
+          {children}
+          {variant !== "print" ? (
+            <>
+              <div className="splitter" data-split="nav" role="separator" aria-orientation="vertical" aria-label="调整导航栏宽度；拖到最左收起为图标" tabIndex={0} />
+              <div className={`splitter${idle ? " is-idle-hidden" : ""}`} data-split="files" role="separator" aria-orientation="vertical" aria-label="调整文件窗宽度" tabIndex={0} />
+              <div className={`splitter${idle ? " is-idle-hidden" : ""}`} data-split="inspector" role="separator" aria-orientation="vertical" aria-label="调整检查器宽度" tabIndex={0} />
+            </>
+          ) : null}
+        </main>
         {status}
-
-        {variant !== "print" ? (
-          <>
-            <div className="splitter" data-split="nav" role="separator" aria-orientation="vertical" aria-label="调整导航栏宽度；拖到最左收起为图标" tabIndex={0} />
-            <div className="splitter" data-split="files" role="separator" aria-orientation="vertical" aria-label="调整文件窗宽度" tabIndex={0} />
-            <div className="splitter" data-split="inspector" role="separator" aria-orientation="vertical" aria-label="调整检查器宽度" tabIndex={0} />
-          </>
-        ) : null}
       </div>
 
       <div className="too-narrow">
         <div className="tn-box">
           <V17BrandMark />
           <h2>窗口过窄</h2>
-          <p>最低支持 1024px 宽。请把窗口拉宽一点。</p>
+          <p>最低支持 900px 宽。请把窗口拉宽一点。</p>
         </div>
       </div>
+
+      <ModelLibrary open={modelsOpen} onClose={() => setModelsOpen(false)} />
+      <V17SettingsSheet
+        open={settingsOpen}
+        theme={theme}
+        onTheme={setTheme}
+        onClose={() => setSettingsOpen(false)}
+        onModels={() => { setSettingsOpen(false); setModelsOpen(true) }}
+        onFeedback={() => { setSettingsOpen(false); setFeedbackOpen(true) }}
+      />
+      <V17FeedbackSheet open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </div>
   )
 }
