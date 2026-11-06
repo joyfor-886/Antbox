@@ -16,20 +16,34 @@ from kernel.shared import paths
 # 实验模型目录：SD1.5 inpainting（fp16 unet + fp32 vae + fp16 text_encoder）
 MODEL_DIR = paths.models_dir("user") / "sd15-inpaint"
 
+# 本地必须逐件齐备的文件。缺任何一件都不许让 from_pretrained 去 HuggingFace 补
+# （§7「产品中不得存在任何向外部模型服务发起请求的代码路径」）。配置名按各库
+# 实际读取的文件名写：tokenizer/scheduler/feature_extractor 读的不是 config.json。
+REQUIRED_FILES = {
+    "unet/diffusion_pytorch_model.fp16.safetensors": "UNet（fp16）",
+    "unet/config.json": "UNet 配置",
+    "vae/diffusion_pytorch_model.bin": "VAE（fp32）",
+    "vae/config.json": "VAE 配置",
+    "text_encoder/model.fp16.safetensors": "文本编码器（fp16）",
+    "text_encoder/config.json": "文本编码器配置",
+    "tokenizer/tokenizer_config.json": "Tokenizer 配置",
+    "tokenizer/vocab.json": "Tokenizer 词表",
+    "tokenizer/merges.txt": "Tokenizer merges",
+    "scheduler/scheduler_config.json": "Scheduler 配置",
+    "feature_extractor/preprocessor_config.json": "Feature extractor 配置",
+}
+
 _PIPE = None
 
 
 def _model_ready() -> str | None:
-    """返回缺什么（人话），齐了返回 None。P0 校验：三个权重文件 + 必要配置文件。"""
-    need = {
-        "unet/diffusion_pytorch_model.fp16.safetensors": "UNet（fp16）",
-        "vae/diffusion_pytorch_model.bin": "VAE（fp32）",
-        "text_encoder/model.fp16.safetensors": "文本编码器（fp16）",
-    }
-    for rel, label in need.items():
+    """返回缺什么（人话），齐了返回 None。P0 校验：权重 + 各子目录配置，逐件点名。"""
+    for rel, label in REQUIRED_FILES.items():
         if not (MODEL_DIR / rel).is_file():
-            return f"缺 {label}：{MODEL_DIR / rel}（生成式实验模型未安装，"
-            "模型多文件较大，安装一次即可）"
+            return (
+                f"缺 {label}：{MODEL_DIR / rel}（生成式实验模型未安装，"
+                "模型多文件较大，安装一次即可）"
+            )
     return None
 
 
@@ -57,16 +71,23 @@ def load_pipeline():
     from transformers import CLIPTextModel, CLIPTokenizer, CLIPImageProcessor
 
     dev = _device()
+    # 六处一律 local_files_only=True：本地缺件就在本地报错，绝不回落 HuggingFace
+    # 下载（§7 零出站红线）。就绪检查见 _model_ready()，那里逐件点名了缺什么。
     unet = UNet2DConditionModel.from_pretrained(
-        os.path.join(MODEL_DIR, "unet"), torch_dtype=torch.float32, variant="fp16")
+        os.path.join(MODEL_DIR, "unet"), torch_dtype=torch.float32, variant="fp16",
+        local_files_only=True)
     vae = AutoencoderKL.from_pretrained(
-        os.path.join(MODEL_DIR, "vae"), torch_dtype=torch.float32, variant="fp16")
+        os.path.join(MODEL_DIR, "vae"), torch_dtype=torch.float32, variant="fp16",
+        local_files_only=True)
     text_encoder = CLIPTextModel.from_pretrained(
-        os.path.join(MODEL_DIR, "text_encoder"), torch_dtype=torch.float32, variant="fp16")
-    tokenizer = CLIPTokenizer.from_pretrained(os.path.join(MODEL_DIR, "tokenizer"))
-    scheduler = DDIMScheduler.from_pretrained(os.path.join(MODEL_DIR, "scheduler"))
+        os.path.join(MODEL_DIR, "text_encoder"), torch_dtype=torch.float32, variant="fp16",
+        local_files_only=True)
+    tokenizer = CLIPTokenizer.from_pretrained(
+        os.path.join(MODEL_DIR, "tokenizer"), local_files_only=True)
+    scheduler = DDIMScheduler.from_pretrained(
+        os.path.join(MODEL_DIR, "scheduler"), local_files_only=True)
     feature_extractor = CLIPImageProcessor.from_pretrained(
-        os.path.join(MODEL_DIR, "feature_extractor"))
+        os.path.join(MODEL_DIR, "feature_extractor"), local_files_only=True)
 
     pipe = StableDiffusionInpaintPipeline(
         unet=unet, vae=vae, text_encoder=text_encoder, tokenizer=tokenizer,
@@ -118,10 +139,7 @@ def generative_repair(ctx, input: dict) -> dict:
         "接线后 input 形态：{image, gaze, compose, target_head_ratio}。",
         retryable=False, details={"phase": "P0 未接线",
                                   "model_ready": {k: (MODEL_DIR / k).is_file()
-                                                  for k in (
-                                                      "unet/diffusion_pytorch_model.fp16.safetensors",
-                                                      "vae/diffusion_pytorch_model.bin",
-                                                      "text_encoder/model.fp16.safetensors")}})
+                                                  for k in REQUIRED_FILES}})
 
 
 def register(REGISTRY) -> None:

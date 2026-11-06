@@ -28,7 +28,10 @@ NUP = (1, 2)
 
 _LP_SCALING = {"actual": "none", "none": "none", "fit": "fit", "fill": "fill",
                "shrink": "shrink", "full": "full"}
-_LP_ORIENT = {"portrait": "4", "landscape": "3", "reverse-portrait": "6",
+# IPP / CUPS `orientation-requested` 的枚举值：3=portrait、4=landscape、
+# 5=reverse-landscape、6=reverse-portrait。早先把 portrait/landscape 写反了
+# （portrait→4、landscape→3），会把竖版页当横版送印；这里按标准改正。
+_LP_ORIENT = {"portrait": "3", "landscape": "4", "reverse-portrait": "6",
               "reverse-landscape": "5", "auto": "3"}
 _LP_DUPLEX = {"simple": "one-sided", "long": "two-sided-long-edge",
               "short": "two-sided-short-edge"}
@@ -145,7 +148,7 @@ def build_lp_args(opts: PrintOptions) -> list[str]:
     if opts.description:
         args += ["-t", opts.description]
     o = [f"media={_MEDIA.get(opts.paper, opts.paper)}",
-         f"orientation-requested={_LP_ORIENT.get(opts.orientation, '4')}",
+         f"orientation-requested={_LP_ORIENT.get(opts.orientation, '3')}",
          f"print-scaling={_LP_SCALING.get(opts.scaling, 'none')}",
          f"sides={_LP_DUPLEX.get(opts.duplex, 'one-sided')}"]
     if opts.color_mode in ("color", "gray"):

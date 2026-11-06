@@ -48,23 +48,33 @@ def test_fit_within_shrinks_keeping_aspect():
 
 # ---------- 分辨率评估 ----------
 
-def test_printable_dpi_matches_brief_numbers():
-    """§F1「A4@300dpi 需长边约 2480px」/ §6.6「1280px 长边 ≈150dpi」，验收要 ≤5% 对齐。"""
+def test_d1_interface_number_is_conservative_dpi():
+    """§4.5 D-1：2480 是 A4@300dpi 的**短边**，长边是 3508；界面主数字、判级、
+    文案一律用 conservative_dpi（长边↔11.69in）。旧 brief 口径 printable_dpi 仍回显，
+    但既不参与判级也不是界面主数字 —— 这组断言就是防它悄悄爬回界面。
+    """
     a4 = imageio.printable_dpi(2480)
-    assert a4.needs_long_side == 2480
-    assert abs(a4.printable_dpi - 300) < 1
-    assert a4.level == "good"
+    assert abs(a4.printable_dpi - 300) < 1             # 旧口径字段保留、值不变
+    assert abs(a4.conservative_dpi - 212.1) < 1        # 几何真值：2480/11.69in
+    assert a4.needs_long_side == 3508                   # 长边，不是 2480（D-1）
+    assert a4.level == "marginal"                       # 212dpi 落在 200~250，不许报 good
+    assert a4.message.startswith("约 212 dpi")         # 主数字是 212，不是 300
+    assert "3508" in a4.message                        # 达标提示也用几何口径
 
     wx = imageio.printable_dpi(1280, 720)
-    assert 145 <= wx.printable_dpi <= 160, f"微信压缩档应该落在约 150dpi，实得 {wx.printable_dpi}"
+    assert 105 <= wx.conservative_dpi <= 115            # 1280 铺 A4 长边实为 109dpi，不是 150
+    assert abs(wx.printable_dpi - 154.8) < 1            # 旧口径仍回显
     assert wx.level == "insufficient"
-    assert "原图" in wx.message                      # §6.6：低于 200dpi 必须提示发原图
+    assert "109" in wx.message and "原图" in wx.message  # §6.6：低于 200dpi 必须提示发原图
 
 
-def test_printable_dpi_conservative_axis_is_also_reported():
+def test_d1_full_a4_page_is_reported_as_300_dpi():
+    """3508px 长边才是「A4@300dpi 足够」，3508 与此同时是 needs_long_side。"""
     e = imageio.printable_dpi(3508)
-    assert abs(e.conservative_dpi - 300) < 1          # 长边↔297mm 那个数
-    assert e.printable_dpi > e.conservative_dpi
+    assert abs(e.conservative_dpi - 300) < 1            # 长边↔297mm 那个数
+    assert e.printable_dpi > e.conservative_dpi          # 两个字段都保留，不许删
+    assert e.level == "good" and "约 300 dpi" in e.message
+    assert e.needs_long_side == 3508
 
 
 def test_unknown_page_raises_clearly():
@@ -169,10 +179,46 @@ def test_save_png_carries_dpi(tmp_path):
         assert im.info.get("dpi")[0] == pytest.approx(300, abs=2)
 
 
-def test_stamp_dpi_failure_is_not_fatal(tmp_path):
-    """没装 piexif 也要出片：返回 False，别让一次导出整体失败。"""
+def test_stamp_dpi_failure_is_not_fatal(tmp_path, monkeypatch):
+    """没装 piexif 也要出片：明确返回 False、不抛、且不动已写好的 JPEG。
+
+    （原来断言 `in (True, False)` 恒真，等于什么都没测；这里把 piexif 打成缺席再验。）
+    """
+    import builtins
     p = imageio.save_image(_img(100, 100), tmp_path / "q.jpg")
-    assert imageio.stamp_dpi(p, 300) in (True, False)
+    before = p.read_bytes()
+    real_import = builtins.__import__
+
+    def no_piexif(name, *args, **kwargs):
+        if name == "piexif":
+            raise ImportError("piexif 缺席")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_piexif)
+    assert imageio.stamp_dpi(p, 300) is False
+    assert p.read_bytes() == before, "缺席 piexif 不该改动已写好的 JPEG"
+
+
+def test_pixel_bomb_is_skipped_before_full_decode(tmp_path, monkeypatch):
+    """解压炸弹：总像素超上限必须在 im.load() 之前拦下，且回 too_large（不阻塞整批）。
+
+    用 monkeypatch 把上限压到 1000，一张 100×100（10000 像素）的普通 PNG 就成了
+    「超上限」，无需真造 60M 像素的大图；同时验 _finish 那条 PDF/后期路径的总像素闸门。
+    """
+    p = tmp_path / "bomb.png"
+    Image.fromarray(_img(100, 100)).save(p)
+    monkeypatch.setattr(imageio, "MAX_IMAGE_PIXELS", 1000)
+    with pytest.raises(imageio.ImageReadError) as e:
+        imageio.open_image(p)
+    assert e.value.code == "too_large"
+    assert "像素" in e.value.message
+
+    # _finish 是 PDF 首页渲染与 EXIF 归正后的共同出口，也要按总像素拦。
+    with pytest.raises(imageio.ImageReadError) as e2:
+        imageio._finish(Image.fromarray(_img(100, 100)), p, "png",
+                        long_side=None, max_long_side=imageio.MAX_LONG_SIDE, page="a4",
+                        exif_orientation=None, orientation_applied=False, source_dpi=None)
+    assert e2.value.code == "too_large"
 
 
 def test_describe_reads_header_without_full_decode(tmp_path):
@@ -180,4 +226,4 @@ def test_describe_reads_header_without_full_decode(tmp_path):
     Image.fromarray(_img(1000, 500)).save(p)
     d = imageio.describe(p)
     assert d["long_side"] == 1000
-    assert d["estimate"]["needs_long_side"] == 2480
+    assert d["estimate"]["needs_long_side"] == 3508     # §4.5 D-1：长边 3508，不是短边 2480

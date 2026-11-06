@@ -77,12 +77,17 @@ def _line_residuals(ink: np.ndarray, label: np.ndarray, cid: int,
     sums = (comp.astype(np.float32) * rows).sum(axis=0)
     xs = np.nonzero(used)[0]
     ys = sums[used] / counts[used] + y0
+    # comp 是从 x0 起裁下来的子块，np.nonzero 给的是**局部列号**（0 基）。必须加回 x0
+    # 才是整页列号：estimate() 把各行残差按 line["x"] 写进全宽 stack，若用局部列，
+    # 起始列不同的行（缩进/短行）会整体左移 x0，跨行取中值得到的位移场就错了。
+    # 斜率 a 对 x 平移不变（截距 b 会跟着变），所以 resid 数值不变、只有列坐标归位。
+    xs_abs = (xs + x0).astype(np.float32)
     # 一行自身的倾斜（透视残留）不该被当成弯曲：先减掉直线拟合再取残差。
-    a, b = np.polyfit(xs.astype(np.float32), ys, 1)
-    resid = (ys - (a * xs + b)).astype(np.float32)
+    a, b = np.polyfit(xs_abs, ys, 1)
+    resid = (ys - (a * xs_abs + b)).astype(np.float32)
     # 斜率 a 同时就是这一行的全局倾斜（dy/dx，图像坐标 y 向下）：
     # 弯曲残差已经减掉它，但整页的「正文歪了多少」要单独留给几何段做直线修正。
-    return {"x": xs.astype(np.int32), "resid": resid, "slope": float(a)}
+    return {"x": xs_abs.astype(np.int32), "resid": resid, "slope": float(a)}
 
 
 def estimate(rgb) -> dict:

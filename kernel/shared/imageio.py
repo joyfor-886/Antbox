@@ -16,8 +16,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-Image.MAX_IMAGE_PIXELS = None      # 4000×3000 的手机原图会撞上默认 89M 的保险丝；
-                                   # 超尺寸由下面的 max_long_side 闸门按页处理，不靠它。
+# 解压炸弹保险丝：手机 4000×3000 原图 = 12M 像素、A4@300dpi 成品 2480×3508 = 8.7M，
+# 都远低于 60M。绝不能设成 None —— 否则一张伪造的 20000×20000 PNG 会先被完整解码
+# （约 1.2GB）才轮到下面的尺寸闸门，内存已经炸了。
+# Pillow 自身只在 >MAX 时 warn、>2*MAX 时抛 DecompressionBombError，所以本模块另在
+# im.load() 之前按 im.size 先判一次；两道一起兜住，且统一回 too_large（跳过这一页）。
+MAX_IMAGE_PIXELS = 60_000_000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 SUPPORTED_IMAGES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 HEIF_EXTS = {".heic", ".heif"}
@@ -51,9 +56,9 @@ class PrintEstimate:
     short_side: int
     page: str
     target_dpi: int
-    printable_dpi: float           # §F1/§6.6 的口径：长边↔页面短边英寸（A4 8.27in）
-    conservative_dpi: float        # 同一张图按比例铺满 A4 长边（11.69in）的真实 dpi
-    needs_long_side: int           # 达到 target_dpi 所需的长边像素（A4@300 = 2480）
+    printable_dpi: float           # 旧文档口径：长边↔页面短边英寸(8.27in)；仅回显，不参与判级
+    conservative_dpi: float        # §4.5 D-1 界面主数字：长边↔A4 长边英寸(11.69in)
+    needs_long_side: int           # 达到 target_dpi 所需的长边像素（A4@300 = 3508；2480 是短边，见 §4.5 D-1）
     level: str                     # good / marginal / insufficient
     message: str
     note: str
@@ -64,14 +69,18 @@ class PrintEstimate:
 
 def printable_dpi(long_side: int, short_side: int | None = None, *,
                   page: str = "a4", target_dpi: int = TARGET_DPI) -> PrintEstimate:
-    """按长边像素估算打印清晰度。
+    """按长边像素估算打印清晰度（§4.5 D-1）。
 
-    两个口径都算出来，是因为需求文档自己就有两种说法：
-    §F1 写「A4 300dpi 需长边约 2480px」、§6.6 写「1280px 长边 ≈ 150dpi」，
-    这两个数都对应「长边 ÷ 页面短边英寸(8.27in)」；而严格按 A4 长边 297mm 铺满
-    则要到 3508px。`printable_dpi` 用文档口径（和验收对齐），`conservative_dpi`
-    是几何上更保守的那个数。冻结接口时主线只需要挑一个当界面主数字，
-    另一个别删 —— 删了就会有人以为 2480px 能铺满 A4 长边。
+    两个口径都算出来、都保留，不许删：
+    * `printable_dpi` = 长边 ÷ A4 **短边**英寸(8.27in)，是 brief §F1/§6.6 的旧口径，
+      只为对齐旧文档回显，**不是**界面主数字，也不参与判级；
+    * `conservative_dpi` = 长边 ÷ A4 **长边**英寸(11.69in)，几何口径，
+      §4.5 D-1 裁定「界面主数字与验收一律用它」。
+
+    §4.5 D-1：A4 300dpi = 2480×3508，**2480 是短边、长边是 3508**；brief 把 2480
+    当长边写错了，1280px 铺 A4 长边实为 109dpi 而非 150dpi。所以 `level` /
+    `message` / `needs_long_side` 一律按 `conservative_dpi` 算：`needs_long_side`
+    是达到 target_dpi 所需的**长边**像素 = 3508（不是 2480），字段名按冻结契约不变。
     """
     if page not in PAGE_MM:
         raise ValueError(f"未知纸张：{page}（可选 {sorted(PAGE_MM)}）")
@@ -80,21 +89,24 @@ def printable_dpi(long_side: int, short_side: int | None = None, *,
     s = max(1, int(long_side))
     p_dpi = s / short_in
     c_dpi = s / long_in
-    needs = int(round(target_dpi * short_in))
-    if p_dpi >= OK_DPI:
-        level, msg = "good", f"约 {p_dpi:.0f} dpi，A4 打印清晰度足够"
-    elif p_dpi >= LOW_DPI:
-        level, msg = "marginal", (f"约 {p_dpi:.0f} dpi，能出片但偏软；"
+    # §4.5 D-1：达到 300dpi 需要 A4 **长边** 3508px；2480 是短边，不是长边。
+    needs = int(round(target_dpi * long_in))
+    # §4.5 D-1：界面主数字、判级、文案一律用 conservative_dpi（几何口径）。
+    if c_dpi >= OK_DPI:
+        level, msg = "good", f"约 {c_dpi:.0f} dpi，A4 打印清晰度足够"
+    elif c_dpi >= LOW_DPI:
+        level, msg = "marginal", (f"约 {c_dpi:.0f} dpi，能出片但偏软；"
                                   f"要到 {target_dpi} dpi 需长边 ≥{needs}px")
     else:
-        level, msg = "insufficient", (f"预计可打印 {p_dpi:.0f} dpi（低于 {LOW_DPI}），"
+        level, msg = "insufficient", (f"预计可打印 {c_dpi:.0f} dpi（低于 {LOW_DPI}），"
                                       "建议让家长发原图或改「以文件发送」")
     return PrintEstimate(long_side=s, short_side=int(short_side or 0), page=page,
                          target_dpi=target_dpi, printable_dpi=round(p_dpi, 1),
                          conservative_dpi=round(c_dpi, 1), needs_long_side=needs,
                          level=level, message=msg,
-                         note="printable_dpi=文档口径(长边↔8.27in)，"
-                              "conservative_dpi=几何口径(长边↔11.69in)")
+                         note="§4.5 D-1：level/message/needs_long_side 一律用 "
+                              "conservative_dpi(长边↔11.69in)；printable_dpi "
+                              "(长边↔8.27in) 仅保留作旧文档口径回显，不参与判级")
 
 
 def available_backends() -> dict:
@@ -189,9 +201,24 @@ def open_image(path, *, long_side: int | None = None, max_long_side: int = MAX_L
             import pillow_heif
             pillow_heif.register_heif_opener()
         im = Image.open(p)
+        # 解压炸弹：必须在 im.load()（完整解码整张图）**之前**按头部尺寸拦截。
+        # 只看长边不够 —— 9000×9000 的长边没超 12000，总像素却已 81M。
+        w0, h0 = im.size
+        if w0 * h0 > MAX_IMAGE_PIXELS:
+            raise ImageReadError(
+                "too_large",
+                f"图片 {w0}×{h0} 共 {w0 * h0} 像素，超过 {MAX_IMAGE_PIXELS} 像素上限；"
+                f"这页按「跳过」处理（§F1：不阻塞整批）", p)
         im.load()
     except ImageReadError:
         raise
+    except Image.DecompressionBombError as ex:
+        # Pillow 在 >2*MAX_IMAGE_PIXELS 时会在 Image.open() 自己抛；归到 too_large，
+        # 别把「文件太大」错报成 corrupt（那是两种完全不同的产品动作）。
+        raise ImageReadError(
+            "too_large",
+            f"图片像素总量超过 {2 * MAX_IMAGE_PIXELS} 的炸弹上限，这页按「跳过」处理"
+            f"（§F1：不阻塞整批）：{p.name}（{ex}）", p) from ex
     except Exception as ex:                                    # noqa: BLE001
         raise ImageReadError("corrupt", f"图片读不出来：{p.name}（{type(ex).__name__}: {ex}）",
                              p) from ex
@@ -243,6 +270,12 @@ def _finish(im: Image.Image, p: Path, fmt: str, *, long_side, max_long_side, pag
         raise ImageReadError("too_large",
                              f"超长边 {ls}px 超过 {max_long_side}px，这页按「跳过」处理"
                              f"（§F1：不阻塞整批）", p)
+    # 光看长边挡不住面状炸弹（如 9000×9000=81M）；PDF 首页渲染也走这里，同样按总像素兜住。
+    if w * h > MAX_IMAGE_PIXELS:
+        raise ImageReadError(
+            "too_large",
+            f"图片 {w}×{h} 共 {w * h} 像素，超过 {MAX_IMAGE_PIXELS} 像素上限；"
+            f"这页按「跳过」处理（§F1：不阻塞整批）", p)
     arr = np.asarray(im, dtype=np.uint8)
     downscaled = False
     if long_side and ls > long_side:

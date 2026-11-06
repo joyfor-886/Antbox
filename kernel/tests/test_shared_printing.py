@@ -36,10 +36,26 @@ def test_every_required_option_maps():
     args = " ".join(printing.build_lp_args(_opts(
         printer="门店彩机", paper="a4", orientation="landscape", scaling="actual",
         color_mode="gray", duplex="long", copies=3, page_ranges="1-5,8")))
-    for expect in ("-d 门店彩机", "-n 3", "media=a4", "orientation-requested=3",
+    for expect in ("-d 门店彩机", "-n 3", "media=a4", "orientation-requested=4",
                    "print-scaling=none", "sides=two-sided-long-edge",
                    "print-color-mode=monochrome", "page-ranges=1-5,8"):
         assert expect in args, f"{expect} 没映射出来：{args}"
+
+
+def test_orientation_requested_follows_ipp_enum():
+    """IPP/CUPS：3=portrait、4=landscape、5=reverse-landscape、6=reverse-portrait。
+
+    早先把 portrait/landscape 写反（portrait→4、landscape→3），会把竖版页当横版送印；
+    这条把四个值逐个钉住，防止再被「顺手对齐」回去。
+    """
+    assert printing._LP_ORIENT == {
+        "portrait": "3", "landscape": "4", "reverse-portrait": "6",
+        "reverse-landscape": "5", "auto": "3",
+    }
+    for orient, expected in (("portrait", "3"), ("landscape", "4"),
+                             ("reverse-portrait", "6"), ("reverse-landscape", "5")):
+        args = " ".join(printing.build_lp_args(_opts(orientation=orient)))
+        assert f"orientation-requested={expected}" in args, f"{orient}: {args}"
 
 
 def test_color_and_paper_variants():
