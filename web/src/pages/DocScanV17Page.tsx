@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import type { ScanPage } from "@/lib/docscan/use-docscan-workspace"
 import { resultPreviewOf } from "@/lib/docscan/use-docscan-workspace"
 import { useDocscanWorkspaceContext } from "@/lib/docscan/workspace-context"
-import { DEWARP_CHOICES, DEWARP_LABEL, describeDocscanModels, ENHANCE_CHOICES, ENHANCE_LABEL, humanBytes, PAPER_MM } from "@/lib/docscan/contract"
+import { DEWARP_CHOICES, DEWARP_LABEL, describeDewarp, describeDocscanModels, ENHANCE_CHOICES, ENHANCE_LABEL, humanBytes, humanizeReasonDetail, PAPER_MM } from "@/lib/docscan/contract"
 import type { DocscanStatusReport } from "@/lib/docscan/contract"
 import { kernelClient } from "@/lib/kernel-client"
 import { useFileDrop } from "@/lib/file-drop"
@@ -381,7 +381,7 @@ export function DocScanV17Page() {
                   selectedMark={selectMode && picked.has(page.uid)}
                   ariaPressed={selectMode ? picked.has(page.uid) : undefined}
                   tone={status.tone}
-                  title={selectMode ? `${page.filename} · 点击勾选` : page.error?.message ?? page.reasonDetail ?? page.reason ?? page.filename}
+                  title={selectMode ? `${page.filename} · 点击勾选` : page.error?.message ?? humanizeReasonDetail(page.reasonDetail) ?? (page.needsReview ? "这一页需要人工确认四个角" : page.filename)}
                   onSelect={() => {
                     if (didDragRef.current) return
                     if (selectMode) togglePick(page.uid)
@@ -576,7 +576,7 @@ export function DocScanV17Page() {
               {selected.status === "failed" ? (
                 <>
                   <p className="v17-scan-help">
-                    这一页读不出来{selected.error?.code ? `（${selected.error.code}）` : ""}：{selected.error?.message || "内核没有返回具体原因"}
+                    这一页读不出来：{selected.error?.message || "内核没有返回具体原因"}
                   </p>
                   <p className="action-note">先重试这一页；如果还不行，换一张照片或重新拍。</p>
                 </>
@@ -586,7 +586,7 @@ export function DocScanV17Page() {
                 </p>
               )}
               {selected.needsReview && selected.reasonDetail ? (
-                <p className="action-note" role="status">{selected.reasonDetail}</p>
+                <p className="action-note" role="status">{humanizeReasonDetail(selected.reasonDetail)}</p>
               ) : null}
               {describeDocscanModels(kernelReport) ? (
                 <p className="action-note" role="note">{describeDocscanModels(kernelReport)}</p>
@@ -657,7 +657,7 @@ export function DocScanV17Page() {
                 >
                   <span>按当前档位重跑拉直</span>
                   <b>{selected.rectified?.dewarped
-                    ? `${selected.rectified.dewarped.method ?? "text"} · ${selected.rectified.dewarped.applied ? "已生效" : "未生效"}`
+                    ? `${selected.rectified.dewarped.method === "uvdoc" ? "模型拉直" : "文本行拉直"} · ${selected.rectified.dewarped.applied ? "已生效" : "未生效"}`
                     : "还没跑过"}</b>
                   <Icon name="i-chev" />
                 </button>
@@ -668,8 +668,11 @@ export function DocScanV17Page() {
                     : selected.rectified?.skewReason ?? "裁切后自动判断"}</b>
                 </div>
               </div>
+              {describeDewarp(kernelReport).state === "not_available" ? (
+                <p className="action-note" role="note">本版本不含此功能。</p>
+              ) : null}
               <p className="action-note">
-                自动：UVDoc 权重在位优先，平纸/无字页落文本行档；文本行：纯几何、随包可用；UVDoc：只走模型（缺权重只做裁切）。切换档位后点「按当前档位重跑拉直」。
+                自动：能用模型时优先走模型，平纸或无字的页面自动改用文本行；文本行：纯按几何做、始终可用；模型拉直：只用模型（本机没装模型时只做裁切）。切换档位后点「按当前档位重跑拉直」。
               </p>
             </V17Fold>
 

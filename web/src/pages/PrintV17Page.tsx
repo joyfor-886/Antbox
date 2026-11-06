@@ -49,6 +49,10 @@ export function PrintV17Page() {
   const [printError, setPrintError] = useState("")
   const [outputError, setOutputError] = useState("")
   const [toast, setToast] = useState("")
+  // C-1（2026-10-18 店主改判）：打印/导出入口**始终可用、不弹二次确认、不禁用、不阻断**。
+  // 有跳过页时用页内非模态的「再点一次确认」代替 window.confirm —— 既不冻结主线程、
+  // 也不把「跳过页」升级成模态阻塞。第一次点只把提示点亮，第二次点真的执行。
+  const [skipArmed, setSkipArmed] = useState(false)
   const toastTimer = useRef<number | null>(null)
   const dragIndex = useRef<number | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -117,12 +121,20 @@ export function PrintV17Page() {
     nav: { icon: 68, openMin: 200, snap: 150 },
   })
 
-  /** 有跳过页就先确认，绝不再静默跳页。 */
-  const confirmSkip = (action: "打印" | "导出"): boolean => {
+  /**
+   * C-1：有跳过页时用**页内非模态的二次点击**确认，不弹 window.confirm。
+   * 返回 true 表示「这次可以执行」；返回 false 表示「第一次点，已点亮提示，等用户再点一次」。
+   * 入口始终可用、按钮从不 disabled（C-1 前半），也不冻结主线程。
+   */
+  const confirmSkipInline = (action: "打印" | "导出"): boolean => {
     if (skipped.length === 0) return true
-    return window.confirm(
-      `有 ${skipped.length} 页还不能${action}：${skippedText}。\n继续${action}会跳过这些页，只处理 ${ready} / ${total} 页。`,
-    )
+    if (skipArmed) {
+      setSkipArmed(false)
+      return true
+    }
+    setSkipArmed(true)
+    say(`有 ${skipped.length} 页还不能${action}（${skippedText}）。再点一次「${action}」就只输出 ${ready} / ${total} 页，跳过其余。`)
+    return false
   }
 
   const handleExport = () => {
@@ -131,7 +143,7 @@ export function PrintV17Page() {
       setOutputError("没有任何一页完成校正，无法导出。")
       return
     }
-    if (!confirmSkip("导出")) return
+    if (!confirmSkipInline("导出")) return
     ws.exportPdf({ allowSkip: true })
   }
 
@@ -148,7 +160,7 @@ export function PrintV17Page() {
         setPrintError(selected ? `第 ${selectedIndex + 1} 页还没有校正成品，无法只打印当前页。` : "先选择一页再打印。")
         return
       }
-    } else if (!confirmSkip("打印")) {
+    } else if (!confirmSkipInline("打印")) {
       return
     }
 
@@ -246,7 +258,7 @@ export function PrintV17Page() {
                   : review > 0
                     ? `${review} 页待确认，仍可打印`
                     : skipped.length > 0
-                      ? `${skipped.length} 页未完成校正，输出前会确认跳过`
+                      ? `${skipped.length} 页未完成校正，点一次即会跳过`
                       : "全部页面已就绪"}
             </span>
           </div>
@@ -413,7 +425,7 @@ export function PrintV17Page() {
             {ws.lastExport ? null : skipped.length > 0 ? (
               <div className="print-warning">
                 <Icon name="i-info" />
-                <div><b>{skipped.length} 页暂不能输出</b><span>{skippedText}。继续会先确认跳过，只输出 {ready} / {total} 页。</span></div>
+                <div><b>{skipped.length} 页暂不能输出</b><span>{skippedText}。点一次「打印 / 导出」会先提示一次，再点一次即只输出 {ready} / {total} 页、跳过其余。</span></div>
               </div>
             ) : review > 0 ? (
               <div className="print-warning">

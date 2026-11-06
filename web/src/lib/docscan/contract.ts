@@ -43,7 +43,8 @@ export type DewarpMethod = "auto" | "text" | "uvdoc"
 export const DEWARP_LABEL: Record<DewarpMethod, string> = {
   auto: "自动",
   text: "文本行",
-  uvdoc: "UVDoc",
+  // §14.1：界面不出现模型名（UVDoc）。店员只需要知道「走模型」这一档。
+  uvdoc: "模型拉直",
 }
 
 export const DEWARP_CHOICES: ReadonlyArray<DewarpMethod> = ["auto", "text", "uvdoc"]
@@ -412,16 +413,62 @@ export const REASON_HINT: Record<Exclude<DetectReason, null>, string> = {
   GEOMETRY_CHECK: "框看着正，但形状不像一页纸：这一类就是「看起来对、其实裁歪」，请人工确认。",
 }
 
-/** 从 /api/status 的能力表里读 dewarp 的可用性（D-4：缺席要如实显示，不许装看不见）。 */
+/**
+ * §14.1：内核的 `reason_detail` 会带 `degenerate_quad` / `page_out_of_frame` / `MAD` 这类
+ * 下划线内部标识，**不能直接上屏**。这里把已知的几何自检 flag 翻成人话；没登记的新码
+ * 一律回退到一句通用说明，绝不把原始码抛给店员。
+ */
+export const GEOMETRY_FLAG_HINT: Record<string, string> = {
+  degenerate_quad: "四个角几乎连成一条线，框不住整页纸",
+  page_out_of_frame: "有一边超出了照片范围，页面没拍全",
+  target_too_small: "框住的区域太小，可能没对准试卷",
+  nonpaper_target: "框住的东西不像一张纸，可能拍到了桌面或别的东西",
+  crop_line_inside_page: "检测到一条线穿过页面内部，可能裁掉了内容",
+  aspect_ratio_off: "框出来的长宽比不像试卷",
+  too_close_to_edge: "四角太贴近照片边缘，安全边不够",
+}
+
+/** 把内核 reason_detail（内部 flag 串）翻成店员看得懂的一句话。 */
+export function humanizeReasonDetail(detail: string | null | undefined): string | null {
+  if (!detail) return null
+  // reason_detail 可能形如「几何自检判疑：degenerate_quad、page_out_of_frame」，
+  // 逐段把已知 flag 换成人话，未知的丢掉（不暴露原始码）。
+  const parts = detail
+    .split(/[：:、,，\s]+/)
+    .map((tok) => GEOMETRY_FLAG_HINT[tok.trim()])
+    .filter((v): v is string => Boolean(v))
+  if (parts.length) return `自动找边的结果需要你确认：${Array.from(new Set(parts)).join("；")}。`
+  return "自动找边的结果需要你人工确认一下四个角。"
+}
+
+/**
+ * 从 /api/status 的能力表里读「拉直」这一档能不能用（D-4：缺席要如实显示，
+ * 显示成「未随包提供」，绝不显示成「已尝试且无需拉直」）。
+ *
+ * `state` 取值：
+ *  - `ready`          模型档随包可用
+ *  - `fallback`       模型缺席，会回退到文本行档（仍能拉，只是不用模型）
+ *  - `not_available`  这一档根本没有（未随包提供 / 未接线）
+ *  - `unknown`        还没问到 status
+ */
 export function describeDewarp(report: DocscanStatusReport | undefined): {
-  state: "ready" | "not_implemented" | "unknown"
+  state: "ready" | "fallback" | "not_available" | "unknown"
   note: string
 } {
-  const row = report?.capabilities?.find((c) => c.name === "toolbox.docscan.dewarp" || c.ref.startsWith("toolbox.docscan.dewarp"))
-  if (!row) {
-    return { state: "unknown", note: "还没问到处理程序这一档能不能用。" }
+  const row = report?.capabilities?.find(
+    (c) => c.name === "toolbox.docscan.dewarp" || c.ref.startsWith("toolbox.docscan.dewarp"),
+  )
+  if (!row) return { state: "unknown", note: "还没问到处理程序这一档能不能用。" }
+  if (row.state === "not_implemented") {
+    return { state: "not_available", note: "本版本不含此功能" }
   }
-  return { state: row.state === "ready" ? "ready" : "not_implemented", note: row.note ?? "" }
+  const weight = report?.weights?.find(
+    (w) => w.module === "docscan" && ["uvdoc_best_model.onnx", "uvdoc_best_model.pkl"].includes(w.weight),
+  )
+  if (weight && !weight.ready) {
+    return { state: "fallback", note: "拉直模型未随包提供，本机改用文本行拉直" }
+  }
+  return { state: "ready", note: row.note ?? "" }
 }
 
 /**

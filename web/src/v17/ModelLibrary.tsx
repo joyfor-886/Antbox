@@ -215,7 +215,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
           <div>
             <span className="v17-model-kicker">设置 · 本地模型</span>
             <h2>模型库</h2>
-            <p>壳不带权重；从模型页面下载后在这里安装。文件只留在本机，安装前会校验大小和 SHA256。</p>
+            <p>壳不带权重；从模型页面下载后在这里安装。文件只留在本机，安装前会核对文件是否完整。</p>
           </div>
           <button type="button" className="v17-model-close" aria-label="关闭模型库" onClick={onClose}><Icon name="i-close" /></button>
         </header>
@@ -266,7 +266,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
           <section className="v17-model-section">
             <div className="v17-model-section-head">
               <h3>推荐与目录</h3>
-              <span>{report ? `安装目录：${report.root}` : ""}</span>
+              <span>{report ? "安装位置：本机模型文件夹" : ""}</span>
             </div>
             <div className="v17-model-list">
               {catalogRows.map((entry) => (
@@ -286,8 +286,8 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
           <section className="v17-model-section">
             <button type="button" className="v17-model-custom-toggle" onClick={() => setCustomOpen((v) => !v)}>
               <Icon name={customOpen ? "i-chev" : "i-plus"} />
-              <span>安装自定义 ONNX</span>
-              <em>单文件、通用 RGB 放大；兼容性和许可由你负责</em>
+              <span>安装自定义模型</span>
+              <em>单文件模型；兼容性和许可由你负责</em>
             </button>
             {customOpen ? (
               <div className="v17-model-custom">
@@ -315,7 +315,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
                 />
                 <button type="button" className="v17-model-btn" disabled={customBusy} onClick={() => customRef.current?.click()}>
                   <Icon name="i-plus" />
-                  {customBusy ? "安装中…" : "选择 .onnx 安装"}
+                  {customBusy ? "安装中…" : "选择模型文件安装"}
                 </button>
                 {customInstalled.length ? <p className="v17-model-hint">已装的自定义模型可以在上方移除。</p> : null}
               </div>
