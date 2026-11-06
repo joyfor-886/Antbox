@@ -1,6 +1,6 @@
 """无模型找边（classical quad detection）。
 
-DocAligner 的三枚 ONNX 权重因许可未闭环被整体出局（ANTOOLBOX.md §6 C-4，店主 2026-10-17
+DocAligner 的三枚 ONNX 权重因许可未闭环被整体出局（ANTBOX.md §6 C-4，店主 2026-10-17
 裁定「不使用、不询问」），这一路改成**纯几何**：opencv + numpy，不加载任何权重。
 
 思路不是「取最大轮廓」——那条路在真实样张上是 0 命中（`kernel/tests/artifacts/classical_bench.json`），

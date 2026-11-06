@@ -34,10 +34,10 @@ hdiutil create -volname "蚂蚁工具箱" -srcfolder "desktop/release/蚂蚁工�
 内核必须先在 Windows 上构建（PyInstaller 不能跨平台）。本机用 Windows 11 VM 走过一遍：
 
 ```powershell
-# Windows 侧：x64 Python 3.12（ARM64 Windows 上跑 x64 模拟也可以）
-py -3.12 -m pip install numpy pillow opencv-python-headless "rembg[cpu]" pymatting ^
+# Windows 侧：x64 Python 3.13（ARM64 Windows 上跑 x64 模拟也可以）
+py -3.13 -m pip install numpy pillow opencv-python-headless "rembg[cpu]" pymatting ^
   scikit-image scipy numba llvmlite piexif jsonschema platformdirs pooch requests ^
-  packaging pillow-heif pypdfium2 pyinstaller
+  packaging pillow-heif pypdfium2 onnxruntime pyinstaller
 python -m PyInstaller pack\anttoolbox-kernel.spec --noconfirm
 # 产物：dist\anttoolbox-kernel\anttoolbox-kernel.exe（PE32+ x86-64）+ _internal
 ```
@@ -75,5 +75,6 @@ Windows 壳使用无边框窗口 + Web 自绘窗口按钮，保留 Mac 版的全
 - 两端都未做代码签名 / Apple 公证；Windows 首次运行可能出现 SmartScreen「未知发布者」提示，
   需手动允许，这是未签名本地构建的预期行为（Win11 测试机上静默安装与启动均通过）。
 - 随包只有证件照默认权重 `modnet` + `YuNet`；高清重绘模型由用户在 App 内安装（BYOM）。
-- 试卷扫描的 UVDoc 拉直权重按仓库打包纪律不随包发布；扫描仍可裁切。
+- 桌面演示包只拷证件照权重；试卷扫描权重（`docquadnet256.ort` / `uvdoc_best_model.onnx`）
+  未随包携带，扫描仍可用经典找边与文本行拉直；要启用模型档就把权重放进 `models\docscan\`。
 - 内核固定 `127.0.0.1:26791`；App 会先探测已有内核，没有才拉起内置内核。

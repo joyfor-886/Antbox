@@ -9,7 +9,7 @@ PyInstaller **不能跨平台编译**，这份 spec 只在 Windows 上出交付�
 
 入口是 `kernel/cli/__main__.py`，不是任何 app.py：同一个 exe 既能被宿主当本地服务拉起，
 也能脱离宿主单独跑 `anttoolbox-kernel.exe status`（§10「CLI 必须能脱离 UI 与 HTTP 服务跑」）。
-进程/目录名 `anttoolbox-kernel` 由 ANTOOLBOX.md §4.1 定死，不可变。
+进程/目录名 `anttoolbox-kernel` 由 ANTBOX.md §4.1 定死，不可变。
 
 刻意不做的事 —— 四条都是证件照那条线上踩过坑写下的，别当冗余清理掉：
 
@@ -94,11 +94,12 @@ UI_EXCLUDES = [
 ]
 
 # torch 不是 UI 框架，它是一个**体积决策**，所以单独放这里、单独说清楚：
-# `kernel/engine/docscan/uvdoc_net.py` 顶层 import torch，而 `geometry._uvdoc_model()`
-# 把它包在 try/except 里 —— torch 缺席是**设计好的降级**（只裁切、不拉直，如实回 reason），
-# 不是故障。M-1 出口条件里没有 UVDoc 拉直，所以默认包不带 torch（CPU wheel 打进
-# `_internal` 是 700MB～1GB 量级，绿色包直接翻倍，而 §9 的成本线里没有这一笔）。
-# M0 要带拉直档时：构建机上装 torch 并 `set ANTTOOLBOX_PACK_TORCH=1` 再跑，别改代码。
+# UVDoc 拉直**默认走 ONNX**（`uvdoc_best_model.onnx` + onnxruntime，都随包），torch 只服务
+# 开发机的 `.pkl` 回退（`uvdoc_net.py` 顶层 import torch，只有这条回退路需要它）。
+# 所以**默认包不带 torch 不影响拉直**：只要 `models\docscan\uvdoc_best_model.onnx` 在位即可。
+# 摘掉 `uvdoc_net` 只是不想往包里塞一个「顶层 import torch 必然失败」的模块；`geometry`
+# 在函数内懒 import 且整段 try/except，摘掉无副作用。默认包因此少 700MB～1GB。
+# 真要开 pkl 回退：构建机装 torch 并 `set ANTTOOLBOX_PACK_TORCH=1`，别改代码。
 PACK_TORCH = os.environ.get("ANTTOOLBOX_PACK_TORCH", "").strip() in ("1", "true", "yes")
 HEAVY_EXCLUDES = [] if PACK_TORCH else ["torch", "torchvision", "tensorflow", "keras", "jax"]
 
@@ -245,7 +246,7 @@ def _assert_ui_free(analysis):
                 hits.add(f"{coll}:{got}")
     if hits:
         raise SystemExit(f"[{NAME}] 构建中止：依赖图里出现 UI/桌面框架 —— {sorted(hits)}。"
-                         "内核必须零 Qt（ANTOOLBOX.md §10）。查是谁把 UI 拖进来的，"
+                         "内核必须零 Qt（ANTBOX.md §10）。查是谁把 UI 拖进来的，"
                          "别靠加 excludes 蒙过去。")
 
 
@@ -274,6 +275,8 @@ def _assert_engine_present(analysis):
             "kernel.engine.idphoto.blur_check", "kernel.engine.idphoto.swap_bg",
             "kernel.capabilities", "kernel.api", "kernel.api.server", "kernel.api.handlers",
             "kernel.capabilities.registry", "kernel.cli", "kernel.engine.docscan.geometry",
+            "kernel.engine.docscan.classical", "kernel.engine.docscan.quadmodel",
+            "kernel.engine.docscan.textdewarp",
             "onnxruntime", "numpy", "PIL", "cv2"]
     if PACK_REMBG:
         must += ["rembg", "rembg.sessions", "pymatting"]
@@ -287,9 +290,9 @@ def _assert_engine_present(analysis):
 
 _assert_ui_free(a)
 _assert_engine_present(a)
-print(f"[{NAME}] torch 档：" + ("开（UVDoc 拉直可用，包体积翻倍）" if PACK_TORCH else
-      "关（默认）—— docscan 拉直降级为「只裁切」，geometry.dewarp 会如实给 reason；"
-      "M0 要开就在构建机上装 torch 并 set ANTTOOLBOX_PACK_TORCH=1，别改代码"))
+print(f"[{NAME}] torch 档：" + ("开（UVDoc pkl 回退可用，包体积翻倍；ONNX 档不受影响）" if PACK_TORCH else
+      "关（默认）—— UVDoc 拉直仍走 ONNX（需 models\\docscan\\uvdoc_best_model.onnx + onnxruntime），"
+      "只失去 pkl+torch 回退；要开就装 torch 并 set ANTTOOLBOX_PACK_TORCH=1"))
 print(f"[{NAME}] rembg 档：" + ("开（birefnet 自带权重可用，含 numba/llvmlite/scipy/scikit-image）"
       if PACK_REMBG else
       "关（默认）—— birefnet 档缺权重时由 capabilities 直接拒；要恢复就 set "

@@ -12,17 +12,23 @@
 
 ---
 
-## 一、Windows 上的两步
+## 一、Windows 上的步骤
 
 ```bat
 cd anttoolbox
 
+rem 0) 权重不进版本库（kernel\models\** 已被 ignore）：构建机先放好
+rem    kernel\models\docscan\{docquadnet256.ort, uvdoc_best_model.onnx}
+rem    kernel\models\idphoto\{modnet.onnx, face_detection_yunet_2023mar.onnx}
+rem    或在另一处权重目录上 set ANTTOOLBOX_WEIGHT_DIRS=D:\weights
+rem    出包前先确认这两个目录里文件名都在（可选件缺了只会降级，不会拦构建）
+
 rem 1) 干净 venv（别复用证件照那个 .venv，那个装着 PySide6 655MB）
-py -3.12 -m venv .venv
+py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple ^
     numpy pillow opencv-python-headless "rembg[cpu]" pymatting scikit-image scipy ^
     numba llvmlite piexif jsonschema platformdirs pooch requests packaging ^
-    pillow-heif pypdfium2 pyinstaller
+    pillow-heif pypdfium2 onnxruntime pyinstaller
 
 rem 2) 出 exe（产物在 pack\dist\anttoolbox-kernel\）
 .venv\Scripts\pyinstaller.exe pack\anttoolbox-kernel.spec --noconfirm
@@ -34,6 +40,8 @@ rem 3) 拼包 + 压 zip（产物在 pack\release\anttoolbox-kernel.zip）
 `assemble.py` 常用开关：`--weights-dir DIR`（可重复，权重出处）、`--dry-run`（只报告将拷贝/
 删除什么，一个字节不动）、`--skip-zip`、`--allow-missing`（缺必需权重也继续，只用于流程演练，
 **别拿去出货**）、`--no-default-dirs`（只认显式目录，不去 `~/.u2net` 和兄弟仓库里捞遗留文件）。
+`--dry-run` 仍要求 `pack\dist` 已存在（它是拼包演练，不是权重预检）；只想先验权重，直接看
+`kernel\models\docscan` 与 `kernel\models\idphoto` 里的文件名即可。
 
 几个依赖为什么在名单上：
 
@@ -51,7 +59,7 @@ anttoolbox-kernel\
 ├─ _internal\                   Python 与依赖的 dll/pyd；别删、别挪、买家不用管
 ├─ models\
 │  ├─ idphoto\                  modnet / yunet / birefnet-lite + 放这里.txt
-│  ├─ docscan\                  M-1 是空的，只有放这里.txt（目录照样进 zip）
+│  ├─ docscan\                  docquadnet256.ort / uvdoc_best_model.onnx（均 optional）+ 放这里.txt
 │  └─ 平铺文件                  查找链也认（paths.weight_candidates 的第二站）
 ├─ 内核运行.log                 第一次跑之后出现；stdout/stderr 的落盘副本
 ├─ 启动失败.log                 正常情况下没有；出现 = 未捕获异常（hook 写的）
@@ -62,12 +70,16 @@ anttoolbox-kernel\
 权重**永远在 exe 旁边，不在 exe 里，也不在 `_internal` 里**：买家要能自己看见并换 `models\`，
 重打包用不着带上几百 MB，门店补档只拷这个目录。运行时位置由 `kernel/shared/paths.py` 决定。
 
-清单与 `paths.EXPECTED_WEIGHTS` 必须说同一句话。docscan 那四件（DocAligner 的
-`fastvit_sa24_h_e_bifpn_256_fp32.onnx`、`lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx`、
-对照组 `lcnet100_h_e_bifpn_256_fp32.onnx`、UVDoc 的 `uvdoc_best_model.pkl`）现在只是
-`kernel/engine/docscan/geometry.py` 里的本地表，**还没登记进 `paths.EXPECTED_WEIGHTS["docscan"]`**，
-所以 M-1 的包一件不发；登记之后再加进 `assemble.py` 的 `MANIFEST`。在那之前往
-`models\docscan\` 里塞任何权重文件，都会被拼包的第二步删掉。
+清单以 `pack/assemble.py` 的 `MANIFEST` 为准；与 `paths.EXPECTED_WEIGHTS` 只有一处刻意差异：
+`uvdoc_best_model.pkl` 登记在 EXPECTED 里只给开发机回退，**不发包**。docscan 现在实际出货两件，
+都标 optional，缺席时能力层如实降级：
+
+- `docquadnet256.ort` —— DocQuadNet-256 四角初值（Apache-2.0，13MB）。缺席 = 找边只用经典档。
+- `uvdoc_best_model.onnx` —— UVDoc 拉直（MIT，32MB）。缺席 = 拉直只用文本行档，或原样返回。
+
+DocAligner 的三枚找边权重 2026-10-17 已出局，**不进包、也不许作为「等价替代」下载回来**。
+清单内每件权重会连同名 `.provenance.json` 一起拷；往 `models\docscan\` 塞清单外的文件，
+仍会被拼包的第二步删掉。
 
 ## 三、几个决定，改动前请先读这段
 
@@ -92,13 +104,12 @@ anttoolbox-kernel\
 只负责「冻结态下它仍然是这个行为」—— 见第四节第 5 条。宿主按固定端口找它，
 静默换端口等于服务没起而没人知道。
 
-**torch 默认不进包（`ANTTOOLBOX_PACK_TORCH`）。** torch 不是 UI 框架，它是一个体积决策：
-`kernel/engine/docscan/uvdoc_net.py` 顶层 `import torch`，而 `geometry._uvdoc_model()` 把整段
-包在 try/except 里 —— torch 缺席是**设计好的降级**（拉直跳过、只裁切，`reason` 如实写明
-「torch 依赖或权重不在位」），不是故障。CPU torch 打进 `_internal` 是 700MB～1GB 量级，
-绿色包直接翻倍，而 M-1 出口条件里没有 UVDoc 拉直。所以默认排除 torch 并把 `uvdoc_net`
-从收集名单里摘掉（不往包里塞一个必然 import 失败的模块）。**M0 要开拉直档**：构建机上
-`pip install torch` 再 `set ANTTOOLBOX_PACK_TORCH=1` 跑 spec，不用改代码。
+**torch 默认不进包（`ANTTOOLBOX_PACK_TORCH`），但拉直不靠它。** UVDoc 运行态默认走 ONNX
+（`uvdoc_best_model.onnx` + onnxruntime，两者都在包里），torch 只服务开发机的 `.pkl` 回退。
+所以默认包**不带 torch 也能拉直**，前提是 `models\docscan\uvdoc_best_model.onnx` 在位；
+只有想启用 pkl 回退时才 `pip install torch` + `set ANTTOOLBOX_PACK_TORCH=1`（CPU torch 打进
+`_internal` 是 700MB～1GB，绿色包直接翻倍，§9 的成本线里没有这一笔）。`uvdoc_net` 仍从收集
+名单里摘掉——它是「顶层 import torch 必然失败」的模块，只影响 pkl 那条回退路，摘掉无副作用。
 
 **不用 UPX。** 压缩过的 dll 是杀软误报的头号来源，绿色版被人举报「有病毒」最难解释。
 **不打安装器。** 解压即用、不要管理员权限、出事整个文件夹删掉。
@@ -148,8 +159,15 @@ mac 上已验的项在括号里标了「机制已验」，但**产物是 Mach-O�
 - [ ] **BiRefNet 档加载得出来**：放好 `birefnet-general-lite.onnx`，走一次抠图，rembg 不报
       `PackageNotFoundError`（`copy_metadata` 那条坑）、断网也不往 HuggingFace 发请求
       （`U2NET_HOME` 必须在 import rembg 之前生效）。
-- [ ] **torch 缺席的降级如实**：默认包里 `dewarp` 要回「拉直不可用（torch 依赖或权重不在位），
-      已只做裁切」这种可见 reason，而不是抛异常或静默给张歪图；`uvdoc_net` 不在包里属于预期。
+- [ ] **拉直档在无 torch 的默认包里可用**：放好 `models\docscan\uvdoc_best_model.onnx` 后，
+      `dewarp` 必须走 ONNX 路径并真实发生形变（**不要求 torch**）；只有把该权重拿掉时才应回
+      「拉直不可用（权重不在位）…已只做裁切」。`uvdoc_net` 不在包里属于预期（只影响 pkl 回退）。
+- [ ] **包内权重清单核对**：解压 zip 后确认 `models\docscan\` 有 `docquadnet256.ort` 与
+      `uvdoc_best_model.onnx`（各带 `.provenance.json`）、`models\idphoto\` 有两件必需权重；
+      `--json-status` 里它们 `ready=true`。可选件缺失只许降级，不许「以为带了、其实没带」。
+- [ ] **找边 auto 档生效**：跑 3 页 detect，响应 `model=auto` 且 `quad_source` / `quad_model`
+      有值；把 `models\docscan\docquadnet256.ort` 移走再跑，应回 `quad_source=classical`
+      而不是报错或静默变空。
 - [ ] **杀软误报**：Windows Defender + 门店实际装的那款各扫一次 zip 与解压目录；
       SmartScreen「未知发布者」照常出现（无代码签名），确认只是提示、能「仍要运行」。
 - [ ] **零回归**：`tools/check_algo_baseline.py` 在冻结内核上仍零回归（基线那 4 个不同输入
@@ -177,6 +195,7 @@ pure/PySide6、只漏 dll、只漏 datas、gradio 四种情况）；mac 上真�
   LaMa-ONNX 无授权声明、`rvm_mobilenetv3.*` GPL-3.0 且权重无单独授权、`retinaface-resnet50.onnx`
   授权链两跳都断 → 都在 `BANNED` 里，写进清单会当场中止构建）。
 - `pack\dist`、`pack\build`、`pack\release`、`*.log`、`自检结果.txt` 是产物，不进版本库
-  （`.gitignore` 现在只挡了 `*.log`，这三条要补，归 `.gitignore` 的所有者改）。
+  （`.gitignore` 已挡这几条；权重侧 `kernel/models/**` 整目录不进库，后缀含 `.ort`/`.onnx`/
+  `.pkl`，新增权重类型要先补 ignore 规则）。
 - 门店真实样张与 `kernel/tests/actual/` 含未成年人个人信息，不进版本库、不转发。
   `内核运行.log` 的启动行里有 argv（可能是照片文件名），发给外面的人之前先看一眼。

@@ -7,8 +7,9 @@ __pycache__/
 .venv/
 venv/
 
-# 权重外置：绝不进仓库，也绝不打进可执行文件（见 ANTOOLBOX.md「分发」）
+# 权重外置：绝不进仓库，也绝不打进可执行文件（见 ANTBOX.md「分发」）
 kernel/models/**/*.onnx
+kernel/models/**/*.ort
 kernel/models/**/*.tflite
 kernel/models/**/*.ckpt
 kernel/models/**/*.pkl
@@ -59,3 +60,7 @@ desktop/build/icon-1024.png
 .vendor/
 hivision-eval/hiv/.venv-hiv/
 web/prototype-v17/shots/
+.aiyin-shots/
+.scan-ux-shots/
+doubao_pics/
+相片插统计表.xlsx

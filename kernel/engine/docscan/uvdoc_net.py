@@ -1,6 +1,6 @@
 """UVDoc 网络定义（vendored）。
 
-来源：UVDoc 官方仓库 `model.py`（**MIT**，见 ANTOOLBOX.md §8「权重在 git 里、许可最干净」），
+来源：UVDoc 官方仓库 `model.py`（**MIT**，见 ANTBOX.md §8「权重在 git 里、许可最干净」），
 逐行照抄、未改结构 —— 改了 `load_state_dict` 就对不上 `uvdoc_best_model.pkl` 的键。
 之所以 vendored 进来而不是 `sys.path` 去探针目录里 import：内核不能依赖某台机器上的
 外部 checkout，Windows 打包态更没有研究目录。

@@ -708,10 +708,13 @@ def register(reg: Registry) -> None:
     reg.add(name="toolbox.docscan.detect", version="1.0", module=MODULE,
             title="找边 + 四角检出（含几何自检）", handler=detect, weights=(),
             input={"image": "sha256:<64hex>（POST /api/images 的句柄）",
-                   "model": "classical(唯一一档，无模型几何档，实测中位 0.07s)"},
+                   "model": "auto（默认，先跑 DocQuadNet-256 四角模型，过自检且无结构硬伤"
+                            "才采用，否则回经典档）| classical（纯几何档，实测中位 0.07s）"
+                            "| docquadnet256（显式模型档，不可用或被否决同样回经典档）"},
             note="已接线 kernel/engine/docscan/geometry.find_edges：阈值 0.6 + 与置信度无关的"
                  "几何自检（C-4）；判不出四角回 EDGE_NOT_FOUND、自检判疑回 GEOMETRY_CHECK，"
-                 "都是数据不是异常。找边**不加载任何权重**（DocAligner 档 2026-10-17 出局）")
+                 "都是数据不是异常。默认档的四角模型是可选项（Apache-2.0），缺席或被否决时"
+                 "如实落回经典档；DocAligner 三枚权重 2026-10-17 已出局、不再加载")
     reg.add(name="toolbox.docscan.rectify", version="1.0", module=MODULE,
             title="透视校正（自带 2mm 安全边，默认保持纸真实比例）", handler=rectify, weights=(),
             input={"image": "句柄", "quad": "[[x,y]×4] 顺序 左上/右上/右下/左下，像素坐标",

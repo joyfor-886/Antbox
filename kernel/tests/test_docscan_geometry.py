@@ -168,7 +168,7 @@ def test_find_edges_no_candidate_is_edge_not_found(monkeypatch):
 
 
 def test_find_edges_needs_no_weight(monkeypatch):
-    """找边这一路**没有权重可缺**：DocAligner 出局后不许再留「缺权重」这条假告警。"""
+    """找边**不依赖必需权重**：模型档不可用时回经典档，不许留「缺权重」这条假告警。"""
     rgb, q = make_page()
     from kernel.shared import paths
     monkeypatch.setattr(paths, "weight_path", lambda name, module=None: None)
@@ -177,7 +177,7 @@ def test_find_edges_needs_no_weight(monkeypatch):
     assert "weight_missing" not in res["flags"], res["flags"]
     assert res["weight"] is None and res["needs_review"] is False
     assert set(G.describe()) >= {"edge", "dewarp"}
-    assert G.describe()["edge"]["weights"] == []
+    assert G.describe()["edge"]["weights"] == ["docquadnet256.ort"]
 
 
 def test_find_edges_swallows_detector_error(monkeypatch):
@@ -403,7 +403,7 @@ def test_naive_resize_upsample_is_the_wrong_convention():
 def test_describe_reports_weights_without_loading():
     d = G.describe()
     assert d["conf_threshold"] == 0.6 and d["safety_px"] == 24
-    assert d["edge"]["weights"] == [] and d["edge"]["model"] == "classical"
+    assert d["edge"]["weights"] == ["docquadnet256.ort"] and d["edge"]["model"] == G.EDGE_MODEL
     assert "weight" in d["dewarp"]
     assert d["a4_portrait"] == [2480, 3508]
 

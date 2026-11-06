@@ -5,7 +5,7 @@
     .venv\\Scripts\\python.exe  pack\\assemble.py
 
 权重不进 exe、不进 `_internal`，而是和 exe 同级，且**按模块分子目录**
-（`models\\idphoto\\`、`models\\docscan\\`，ANTOOLBOX.md §10）：买家要能自己看见 models、
+（`models\\idphoto\\`、`models\\docscan\\`，ANTBOX.md §10）：买家要能自己看见 models、
 换权重也用不着找我重打包，门店补档只拷这个目录就行。
 
 两步走，一步都不能省（证件照那条线上是为了下架一个无授权权重才补的第二步）：
@@ -42,7 +42,7 @@ MANIFEST = {
     ],
     # docscan 的权重都在 paths.EXPECTED_WEIGHTS["docscan"] 有登记（geometry/quadmodel 自己
     # 调 register_expected_weights），清单与 status 端点说同一句话。
-    # DocAligner 四件（fastvit / lcnet050 / lcnet100）2026-10-17 出局，不进包；
+    # DocAligner 三枚（fastvit / lcnet050 / lcnet100）2026-10-17 出局，不进包；
     # UVDoc 运行态用 ONNX（onnxruntime 随包），原始 pkl 不发放、不给 torch 加体积。
     "docscan": [
         {"name": "docquadnet256.ort", "required": False,
@@ -62,7 +62,7 @@ BANNED = {
     "rvm_mobilenetv3.onnx": "RobustVideoMatting 仓库通篇没有 License 章节，唯一声明是 "
                             "GPL-3.0 且权重无单独授权 —— 下架不发（见 idphoto/pack/assemble.py 同注）",
     "big-lama.pt": "LaMa / IOPaint 的 big-lama.pt 与 LaMa-ONNX 权重均无授权声明，法务未闭环"
-                   "（ANTOOLBOX.md §8）—— 闭环之前不进包",
+                   "（ANTBOX.md §8）—— 闭环之前不进包",
     "lama-fp32.onnx": "同上：LaMa 系 ONNX 转换件同样没有授权声明",
 }
 
@@ -218,7 +218,7 @@ def write_module_notes(models, dry):
                 lines.append("  [%s] %-28s %s" % ("必需" if w["required"] else "可选",
                                                   w["name"], w["why"]))
         else:
-            lines.append("  （M-1 阶段此模块没有权重：docscan 是空壳，选型与许可见 ANTOOLBOX.md §8）")
+            lines.append("  （M-1 阶段此模块没有权重；选型与许可见 ANTBOX.md §8）")
         lines += ["", "下架清单 —— 这些文件即使放到这里也会被打包脚本删掉："]
         for name, why in sorted(BANNED.items()):
             lines.append("  %s —— %s" % (name, why))

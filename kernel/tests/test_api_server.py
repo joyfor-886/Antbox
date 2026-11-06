@@ -60,7 +60,7 @@ def request(url, body, headers=None, method="POST"):
 # ── 只绑回环 ────────────────────────────────────────────────────────────────
 def test_default_bind_is_the_contract_address():
     assert server.DEFAULT_HOST == "127.0.0.1"
-    assert server.DEFAULT_PORT == 26791          # ANTOOLBOX.md §4.1，不撞宿主 26789
+    assert server.DEFAULT_PORT == 26791          # ANTBOX.md §4.1，不撞宿主 26789
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.20", "localhost", ""])

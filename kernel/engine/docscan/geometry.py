@@ -1,6 +1,6 @@
 """试卷扫描 · 几何段引擎（找边 / 几何自检 / 裁切 / 拉直）。
 
-对应 ANTOOLBOX.md §6 **C-4**（找边不训练：几何自检 + 手动四角是主路径）与 **C-1**（打印门禁
+对应 ANTBOX.md §6 **C-4**（找边不训练：几何自检 + 手动四角是主路径）与 **C-1**（打印门禁
 据 `needs_review` 阻断）。
 
 * DocAligner 现成件在 25 张真实样张上返回满四角 **11/25 = 44%**，角点误差中位 **127.6px**，
@@ -20,7 +20,10 @@ UI 侧拖出来的**手动四角**走同一个 `check_quad` —— 它是主路�
 
 **2026-10-17 之后的找边实现**：DocAligner 的三枚 ONNX 权重因许可未闭环整体出局（§6 C-4，
 店主裁定「不使用、不询问、不下载替代模型」），`find_edges` 改走 `classical.py` 的**纯几何**
-三路候选 + 像素证据打分，运行时不加载任何找边权重。同一批 25 张真实样张、同一份 GT、
+三路候选 + 像素证据打分。**2026-11-06 起**默认档 `auto` 会先跑可选的 DocQuadNet-256 四角模型
+（Apache-2.0，见 `quadmodel.py`），只当它过自检且没有结构硬伤时采用，否则回经典档；缺权重或
+缺 onnxruntime 时行为与纯几何档相同。下面的数字是**纯几何档**的基线，不含模型档。
+同一批 25 张真实样张、同一份 GT、
 同一个角点误差口径（4 个规范角到 GT 的欧氏距离取均值）的实测，数快照在
 `kernel/tests/artifacts/classical_bench.json`：
 
@@ -55,8 +58,9 @@ from kernel.shared import inference, paths
 MODULE = "docscan"
 
 # ---------- 权重（文件名即 key，位置交给 paths 的查找链）----------
-# 找边**不再有权重**：DocAligner 三枚 ONNX 于 2026-10-17 因许可未闭环出局，已隔离到仓库外，
-# 不许回来、也不许被任何「等价替代」下载回来。这里只剩拉直一条。
+# 找边权重：DocAligner 三枚 ONNX 于 2026-10-17 因许可未闭环出局，已隔离到仓库外，不许回来。
+# 2026-11-06 增补可选的 DocQuadNet-256（Apache-2.0）只做四角初值，登记在 `quadmodel.py`；
+# 它缺席时 `find_edges` 照常走纯几何档。这里只登记拉直那两条。
 # 运行态只认 ONNX（onnxruntime 随包已有，不再要求 torch）；`.pkl` 只给开发机回退。
 UVDOC_WEIGHT = "uvdoc_best_model.onnx"                   # MIT，32MB（由官方 pkl 等价导出）
 UVDOC_TORCH_WEIGHT = "uvdoc_best_model.pkl"              # 32MB，仅开发态回退
@@ -79,7 +83,7 @@ def register_expected_weights() -> None:
             table.append(row)
 
 
-# ---------- 找边参数（无模型档）----------
+# ---------- 找边参数（经典档与模型档共用门限）----------
 EDGE_MODEL = "classical"       # 引擎默认档（测试/老调用方不用显式传参）
 MODEL_EDGE_MODEL = "docquadnet256"
 EDGE_MODELS = ("auto", "classical", MODEL_EDGE_MODEL)
@@ -395,7 +399,7 @@ def find_edges(rgb, *, model: str = EDGE_MODEL, confidence: float = CONF_THRESHO
       （`HARD_QUAD_FLAGS`）就采用，置信度用 `classical.score_quad` 按同一套像素证据复算
       （没有跨尺度稳定性项，权重按 0.45/0.35 归一，见该函数 docstring）。
       模型不可用 / 四角被否决时**如实记 `quad_model`** 再落回经典档。
-    * `auto`：能力层把 auto 解析成上述两档之一后传入；引擎这里按 model 值执行。
+    * `auto`：引擎按「先模型档、不过则回经典档」执行，不需要调用方先解析成两档。
 
     返回里新增 `quad_source`（"model"|"classical"）与 `quad_model`（模型四角的可用性与
     否决原因），给界面显示「这次是谁给的四角」，字段只加不减。
@@ -910,8 +914,12 @@ def describe() -> dict:
         return str(p) if p else None
 
     return {
-        "edge": {"model": "classical", "weights": [], "path": None,
-                 "note": "无模型档：不加载任何找边权重（DocAligner 权重 2026-10-17 出局）"},
+        "edge": {"model": EDGE_MODEL, "models": list(EDGE_MODELS),
+                 "weight": quadmodel.WEIGHT_NAMES[0],
+                 "path": _found(quadmodel.WEIGHT_NAMES[0]),
+                 "weights": [quadmodel.WEIGHT_NAMES[0]],
+                 "note": "auto 先跑 DocQuadNet-256 四角模型，过自检且无结构硬伤才采用，"
+                         "否则回纯几何档；模型缺席时与 classical 相同（DocAligner 2026-10-17 出局）"},
         "dewarp": {"weight": UVDOC_WEIGHT, "path": _found(UVDOC_WEIGHT),
                    "ready": _uvdoc_available(),
                    "torch_fallback": _found(UVDOC_TORCH_WEIGHT)},
