@@ -1,4 +1,4 @@
-"""试卷扫描能力：几何段三条已在 M0 接线，其余仍是桩。
+"""试卷扫描能力：几何段三条 + 增强 + 手写擦除已接线，整页编排仍是桩。
 
 冻结契约（web 泳道据此并行开发；字段名与形状不许改，只允许**加键**）：
 
@@ -540,7 +540,132 @@ def classify_enhance(ctx, input: dict) -> dict:
     }
 
 
-# ── 5. 版面归一 + PDF 导出 ─────────────────────────────────────────────────
+# ── 5. 手写擦除（半自动档）────────────────────────────────────────────────
+DEFAULT_BRUSH_RADIUS_PX = 12
+MAX_BRUSH_STROKES = 256
+
+
+def _brush_mask(input: dict, shape) -> tuple:
+    """把页面笔刷光栅成 uint8 掩码；坐标与 `image` 同口径（EXIF 归正像素）。
+
+    这里是**用户意图**，不做任何自动识别（C-2）：页面画到哪儿就擦到哪儿，
+    只有 engine 的 7px 外扩（墨晕在框外，紧掩码实测填补失效，见 erase.py）。
+    """
+    import cv2
+
+    raw = input.get("brush")
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        raise KernelError("BAD_REQUEST",
+                          "`brush` 必须是笔画数组：[{points: [[x,y], …], radius: 像素}, …]",
+                          retryable=False, details={"got": type(raw).__name__})
+    if len(raw) > MAX_BRUSH_STROKES:
+        raise KernelError("BAD_REQUEST",
+                          f"一次最多 {MAX_BRUSH_STROKES} 笔，收到 {len(raw)}",
+                          retryable=False)
+    h, w = int(shape[0]), int(shape[1])
+    mask = np.zeros((h, w), np.uint8)
+    for idx, stroke in enumerate(raw):
+        if not isinstance(stroke, dict):
+            raise KernelError("BAD_REQUEST",
+                              f"brush[{idx}] 必须是对象 {{points: [[x,y], …], radius: 像素}}",
+                              retryable=False)
+        pts_raw = stroke.get("points")
+        if not isinstance(pts_raw, list) or not pts_raw:
+            raise KernelError("BAD_REQUEST",
+                              f"brush[{idx}].points 必须是非空 [[x,y], …]", retryable=False)
+        try:
+            pts = np.asarray(pts_raw, np.float64)
+        except (TypeError, ValueError):
+            pts = np.empty((0, 0))
+        if pts.ndim != 2 or pts.shape[1] != 2 or not np.isfinite(pts).all():
+            raise KernelError("BAD_REQUEST",
+                              f"brush[{idx}].points 必须是 [[x,y], …]（有限数值）",
+                              retryable=False)
+        radius = stroke.get("radius", DEFAULT_BRUSH_RADIUS_PX)
+        try:
+            r = float(radius)
+        except (TypeError, ValueError):
+            raise KernelError("BAD_REQUEST",
+                              f"brush[{idx}].radius 要一个正数像素值，收到 {radius!r}",
+                              retryable=False) from None
+        if not np.isfinite(r) or r <= 0:
+            raise KernelError("BAD_REQUEST",
+                              f"brush[{idx}].radius 要一个正数像素值，收到 {radius!r}",
+                              retryable=False)
+        r = max(1, int(round(r)))
+        # 越界点夹回画幅：页面缩放/取整偶尔会多出半像素，不值得整笔拒收。
+        pts = np.clip(np.round(pts), [0.0, 0.0], [w - 1.0, h - 1.0]).astype(np.int32)
+        if len(pts) == 1:
+            cv2.circle(mask, (int(pts[0][0]), int(pts[0][1])), r, 255, -1)
+            continue
+        cv2.polylines(mask, [pts.reshape(-1, 1, 2)], False, 255, thickness=max(2 * r, 1))
+        for x, y in pts:                       # 圆头，折线端不留方角
+            cv2.circle(mask, (int(x), int(y)), r, 255, -1)
+    return mask, len(raw)
+
+
+def erase_handwriting(ctx, input: dict) -> dict:
+    """`toolbox.docscan.erase_handwriting@1.0`：笔刷 → 7px 外扩 → NS 填补。
+
+    `avoid_printed_lines` **默认关**是量出来的（probe `results/protect_v1`）：开启后
+    印刷线断口 9 处/187px → 0，但手写残留 4.0% → 16.9%，越过「残留 ≤10%」验收线。
+    所以内核不替用户默认开，页面要以显式开关暴露（店员主动保线时才打开）。
+    """
+    from kernel.engine.docscan import erase as engine_erase
+
+    ref = ctx.image_from(input)
+    avoid = bool(input.get("avoid_printed_lines"))
+    mask, n_strokes = _brush_mask(input, ref.rgb.shape[:2])
+
+    t0 = time.perf_counter()
+    res = engine_erase.erase(ref.rgb, mask, protect_enabled=avoid)
+    arr = res["rgb"]
+    h, w = int(arr.shape[0]), int(arr.shape[1])
+    # D-1：物理 DPI 一律走几何口径（长边铺满 A4 长边 11.69in）。这里曾用
+    # `printable_dpi`（文档旧口径 long_side/8.27in），同一张 2480×3508 成品会被
+    # 盖成 424dpi 而不是 300dpi，按实际大小送印时页宽从 8.27in 缩到 5.85in。
+    # 其它能力都用 conservative_dpi / geometry.estimate_dpi，擦除不能另立一套。
+    dpi = int(getattr(ref.result.estimate, "conservative_dpi", 0) or 300)
+
+    # 擦除是可反复叠加的动作，用 PNG 无损，别每刷一笔再压一次 JPEG。
+    dst_file = _tmp_path(".png")
+    try:
+        imageio.save_image(arr, dst_file, dpi=dpi)
+        handle = ctx.put_artifact(dst_file, filename=f"docscan-erase-{w}x{h}.png",
+                                  mime="image/png", module=MODULE)
+    except Exception:
+        dst_file.unlink(missing_ok=True)
+        raise
+
+    applied = n_strokes > 0 and int((mask > 0).sum()) > 0
+    prot, fill = res["protection"], res["fill"]
+    return {
+        "result": handle, "width": w, "height": h,
+        "applied": bool(applied),
+        "reason": None if applied else "BRUSH_EMPTY",
+        "strokes": n_strokes,
+        "brush_px": int((mask > 0).sum()),
+        "dilate_px": engine_erase.BRUSH_DILATE_PX,
+        # 只回给界面能看懂的标量/列表，掩码数组不外传（响应必须是可序列化 JSON）。
+        "protection": {"enabled": avoid,
+                       "n_rules": int(prot["n_rules"]),
+                       "protected_px": int(prot["protected_px"]),
+                       "removed_px": int(prot["removed_px"]),
+                       "components": prot["components"]},
+        "fill": {"method": fill["method"], "radius": int(fill["radius"]),
+                 "n_regions": int(fill["n_regions"]), "ms": float(fill["ms"])},
+        "dpi": dpi,
+        "source": _image_block(ref),
+        "timings": {"erase_ms": _ms(time.perf_counter() - t0)},
+        "note": "笔刷先外扩 %dpx 再填补（墨晕在框外，紧掩码实测无效）；"
+                "avoid_printed_lines=false 时不碰印刷规则线，开启后实测残留升到约 17%%"
+                % engine_erase.BRUSH_DILATE_PX,
+    }
+
+
+# ── 6. 版面归一 + PDF 导出 ─────────────────────────────────────────────────
 def _handles(input: dict) -> list:
     raw = input.get("images")
     if isinstance(raw, str):
@@ -779,10 +904,24 @@ def register(reg: Registry) -> None:
                  "auto 只在彩色/灰度分路，bw 必须显式选择（C-3）；white=灰世界白平衡、"
                  "shadow=强去阴影、contrast=高对比，三档都是显式预设；无模型（§6.8）")
 
+    # state=partial：内核已接线、可调，但 C-2「配套必须有涂抹笔刷 / 恢复笔刷 / 单页撤销
+    # ≥3 步 / 擦除前后单独导出」这四项 web 侧只做出四角手柄，按 C-2「缺任何一条按不可交付
+    # 处理」判**未交付**。故不能标 ready（会误导验收以为 M2 已出口）；也不标 not_implemented
+    # （那会连内核都调不了）。见 ANTBOX.md §14.2 台账 Q7。
+    reg.add(name="toolbox.docscan.erase_handwriting", version="1.0", module=MODULE,
+            title="手写擦除（半自动档：笔刷 + NS 填补；界面配套未集齐）", handler=erase_handwriting,
+            weights=(), state="partial",
+            input={"image": "句柄（笔刷坐标与它同一像素口径）",
+                   "brush": "[{points: [[x,y], …], radius: px}]；半径默认 12",
+                   "avoid_printed_lines": "bool（默认 false；开启后剔除印刷规则线，残留约 17%）"},
+            note="【partial：内核可用、界面配套未集齐，按 C-2 未交付】已接线 "
+                 "kernel/engine/docscan/erase.py：笔刷先 7px 外扩（紧掩码实测失效），"
+                 "再 cv2.inpaint NS r1（LaMa 2026-10-17 已出局）；avoid_printed_lines "
+                 "默认关（开启后印刷线断口 9→0，但手写残留 4.0%→16.9%）；"
+                 "SAM2 吸附未接，v1 不做自动手写检测（C-2）。web 侧缺涂抹/恢复笔刷、"
+                 "擦除前后对比、单页撤销，故 state=partial")
+
     for name, title, note in (
-        ("toolbox.docscan.erase_handwriting", "手写擦除（半自动档）",
-         "笔刷掩码 + SAM2 吸附 + LaMa 修补；v1 不做自动检测（C-2），"
-         "质检不合格必须停下来等人工，不许整批静默通过"),
         ("toolbox.docscan.scan", "整页流水线（找边→校正→增强→导出）",
          "编排层，M0 之后再定：要么前端串、要么后端串，只允许一种形状"),
     ):

@@ -98,11 +98,11 @@ def test_input_must_be_an_object(ctx):
 
 
 # ── docscan 桩：注册了，但明说没实现 ────────────────────────────────────────
-DOCSCAN_STUBS = ("toolbox.docscan.erase_handwriting@1", "toolbox.docscan.scan@1")
+DOCSCAN_STUBS = ("toolbox.docscan.scan@1",)
 
 
 def test_docscan_stubs_are_registered_and_say_not_implemented(ctx):
-    """几何段与增强段接线之后，仍是桩的两条：擦除/整页流水线（擦除归 M2，C-2）。"""
+    """几何段、增强段与手写擦除接线之后，仍是桩的只有整页流水线（编排层尚未定形状）。"""
     stubs = [c for c in REGISTRY.by_module("docscan") if c.state == "not_implemented"]
     assert {c.ref for c in stubs} <= set(DOCSCAN_STUBS)
     for cap in stubs:
@@ -126,7 +126,13 @@ def test_wired_docscan_capabilities_have_handlers():
             "toolbox.docscan.dewarp_curves@1.0"} <= {c.ref for c in ready}
     for cap in ready:
         assert callable(cap.handler), f"{cap.ref} 标了 ready 却没接线"
-        assert "geometry" in cap.note or "shared/pdf" in cap.note or "color" in cap.note
+        assert any(k in cap.note for k in ("geometry", "shared/pdf", "color", "erase"))
+
+    # 擦除：内核接线了但 C-2 配套 UI 未集齐 → partial，必须可调（有 handler）但不算 ready。
+    partial = [c for c in REGISTRY.by_module("docscan") if c.state == "partial"]
+    by_ref = {c.ref: c for c in partial}
+    assert "toolbox.docscan.erase_handwriting@1.0" in by_ref
+    assert callable(by_ref["toolbox.docscan.erase_handwriting@1.0"].handler)
 
 
 def test_docscan_weight_table_is_registered_at_wiring_time():
@@ -204,5 +210,6 @@ def test_status_reports_the_capability_table(tmp_path):
     refs = {c["ref"] for c in report["capabilities"]}
     assert "toolbox.docscan.detect@1.0" in refs
     assert "toolbox.docscan.export_pdf@1.0" in refs
-    assert report["capability_count"]["not_implemented"] >= 3
+    assert report["capability_count"]["not_implemented"] >= 2
     assert report["capability_count"]["ready"] >= 7
+    assert report["capability_count"]["partial"] >= 1      # 擦除：内核可用、配套未集齐

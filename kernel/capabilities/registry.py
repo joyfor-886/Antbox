@@ -33,7 +33,11 @@ class Capability:
     module: str                    # idphoto / docscan / print / kernel
     handler: Callable | None = None
     weights: tuple[str, ...] = ()  # 需要的权重文件名（交给 shared.paths 查，别在这拼路径）
-    state: str = "ready"           # ready / not_implemented
+    # ready / partial / not_implemented
+    #   ready           内核+契约都齐，可交付
+    #   partial         内核已接线、可调，但交付标准（如 C-2 的配套控件）未集齐 → **不算可交付**
+    #   not_implemented 桩，调用直接回 CAPABILITY_NOT_IMPLEMENTED
+    state: str = "ready"
     note: str = ""
     input_shape: dict = field(default_factory=dict)
 
@@ -141,6 +145,9 @@ class Registry:
                 cap.note or f"{cap.ref} 尚未实现", retryable=False,
                 details={"capability": cap.ref, "state": cap.state,
                          "wired_by": "kernel/engine/docscan/（另一条泳道在写，函数签名归主线定）"})
+        # partial 是「内核可用、但按交付标准未集齐」：这里**允许调用**（CLI/开发/单测要能测），
+        # 但 /api/status 会如实标 partial，界面据此不得把整条工作流当可交付。
+        # 不在这里拦，是因为拦截会让「能跑、只是缺 UI 配套」变成「内核也跑不了」，那是另一种谎。
         _check_weights(cap)
         if input is not None and not isinstance(input, dict):
             raise KernelError("BAD_REQUEST",

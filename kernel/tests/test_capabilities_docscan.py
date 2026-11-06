@@ -697,6 +697,95 @@ def test_snap_curves_is_honest_on_a_featureless_image(ctx):
                            np.asarray(curves[key], dtype=float), atol=0.05)
 
 
+# ═══════════════════════════ 手写擦除（半自动档） ═══════════════════════════
+ERASE = "toolbox.docscan.erase_handwriting@1.0"
+ERASE_KEYS = {"result", "width", "height", "applied", "reason", "strokes", "brush_px",
+              "dilate_px", "protection", "fill", "dpi", "source", "timings", "note"}
+
+
+def erase_page():
+    """与 engine 台架同一张合成页（缩小的 control_fx）：印刷下划线 + 压线手写 + 离线手写团。"""
+    from kernel.tests.test_docscan_erase import make_page as _make
+    rgb, printed, gt, _brush = _make()
+    buf = BytesIO()
+    Image.fromarray(rgb).save(buf, format="PNG")
+    return buf.getvalue(), printed, gt
+
+
+def pen_strokes():
+    """店员照着笔迹刷：压线一笔 + 离线手写团（半径 8/14，语义同 engine 的 16px 笔刷）。"""
+    return [{"points": [[20, 180], [120, 85]], "radius": 8},
+            {"points": [[430, 40], [500, 25]], "radius": 8},
+            {"points": [[470, 55]], "radius": 14}]
+
+
+def test_erase_contract_shape_and_really_removes_pen(ctx):
+    data, printed, gt = erase_page()
+    stored = upload(ctx, data)
+    out = call(ctx, ERASE, {"image": stored.id, "brush": pen_strokes()})
+    assert ERASE_KEYS <= set(out), sorted(ERASE_KEYS - set(out))
+    assert out["applied"] is True and out["reason"] is None and out["strokes"] == 3
+    assert (out["width"], out["height"]) == (640, 240)
+    got = ctx.staging.resolve(out["result"]["id"])
+    with Image.open(got.path) as im:
+        assert im.format == "PNG" and im.size == (out["width"], out["height"])
+        arr = np.asarray(im.convert("RGB"))
+    d = np.abs(arr.astype(int) - printed.astype(int)).max(2)
+    far = (gt > 0) & (np.arange(240)[:, None] < 110)      # 远离下划线的手写团
+    assert (d[far] <= 40).mean() > 0.97, "笔刷内的手写没被擦净"
+
+
+def test_erase_protection_is_opt_in_and_defaults_off(ctx):
+    """避开印刷线是**显式开关**：默认关（实测开机残留 16.9%），不许替用户默认打开。"""
+    data, _printed, _gt = erase_page()
+    stored = upload(ctx, data)
+    off = call(ctx, ERASE, {"image": stored.id, "brush": pen_strokes()})
+    assert off["protection"]["enabled"] is False and off["protection"]["n_rules"] == 0
+    on = call(ctx, ERASE, {"image": stored.id, "brush": pen_strokes(),
+                           "avoid_printed_lines": True})
+    assert on["protection"]["enabled"] is True and on["protection"]["n_rules"] >= 1
+    assert on["protection"]["removed_px"] > 0
+    from kernel.engine.docscan import erase as E
+    assert on["protection"]["components"][0]["rule"] in E._PROTECTS
+
+
+def test_erase_empty_brush_is_a_noop_not_an_error(ctx):
+    data, _printed, _gt = erase_page()
+    stored = upload(ctx, data)
+    out = call(ctx, ERASE, {"image": stored.id})
+    assert out["applied"] is False and out["reason"] == "BRUSH_EMPTY"
+    got = np.asarray(Image.open(ctx.staging.resolve(out["result"]["id"]).path).convert("RGB"))
+    src = np.asarray(Image.open(stored.path).convert("RGB"))
+    assert np.array_equal(got, src), "空笔刷必须原样直通"
+
+
+def test_erase_is_registered_as_partial():
+    """内核已接线（handler 可调），但 C-2 的配套 UI 未集齐 → state=partial，不是 ready。
+
+    标 ready 会让验收误以为 M2 已出口；标 not_implemented 会让内核本身都调不了。两者都不对。
+    """
+    cap = [c for c in handlers.status_report()["capabilities"]
+           if c["ref"] == "toolbox.docscan.erase_handwriting@1.0"]
+    assert len(cap) == 1 and cap[0]["state"] == "partial"
+    assert "笔刷" in cap[0]["note"] and "SAM2 吸附未接" in cap[0]["note"]
+
+
+@pytest.mark.parametrize("brush", [
+    "oops",
+    [{}],
+    [{"points": []}],
+    [{"points": [[1, 2, 3]]}],
+    [{"points": [[1, "a"]]}],
+    [{"points": [[1, 2]], "radius": 0}],
+    [{"points": [[1, 2]], "radius": "粗"}],
+])
+def test_erase_rejects_malformed_brush_as_bad_request(ctx, brush):
+    data, _printed, _gt = erase_page()
+    stored = upload(ctx, data)
+    err = expect_error(ctx, ERASE, {"image": stored.id, "brush": brush})
+    assert err.code == "BAD_REQUEST"
+
+
 # ═══════════════════════════ 端点级：整条链路 ═════════════════════════════
 def test_detect_then_rectify_then_pdf_over_http(live):
     """上传→找边→校正→PDF，全程只走三个端点、只传引用（§4.2）。"""
