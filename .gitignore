@@ -8,11 +8,20 @@ __pycache__/
 venv/
 
 # 权重外置：绝不进仓库，也绝不打进可执行文件（见 ANTBOX.md「分发」）
+# 后缀集合与 pack/assemble.py 的 WEIGHT_SUFFIXES 对齐：漏一个后缀，下架权重就能被误提交。
 kernel/models/**/*.onnx
 kernel/models/**/*.ort
 kernel/models/**/*.tflite
 kernel/models/**/*.ckpt
 kernel/models/**/*.pkl
+kernel/models/**/*.pickle
+kernel/models/**/*.pt
+kernel/models/**/*.pth
+kernel/models/**/*.bin
+kernel/models/**/*.ngc
+kernel/models/**/*.h5
+kernel/models/**/*.pb
+kernel/models/**/*.safetensors
 
 # 门店真实样张含未成年人个人信息，只留本地，不进版本库
 _samples/
@@ -62,5 +71,6 @@ hivision-eval/hiv/.venv-hiv/
 web/prototype-v17/shots/
 .aiyin-shots/
 .scan-ux-shots/
+.screenshots/
 doubao_pics/
 相片插统计表.xlsx

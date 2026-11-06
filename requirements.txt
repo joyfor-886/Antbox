@@ -17,7 +17,7 @@ pillow==12.3.0
 opencv-python-headless==5.0.0.93   # 找边/自检/增强全靠 cv2；要 headless 版，别装 opencv-python
 onnxruntime==1.31.0                # 找边与抠图都直推 ONNX；rembg 不代装，必须显式列
 piexif==1.1.3                      # 只写 EXIF 的 dpi 字段
-pytest==8.3.4                      # kernel/tests（当前 448 项）
+pytest==8.3.4                      # kernel/tests（最近一次实跑 2026-11-06：461 collected / 458 passed / 3 skipped；skip=几何样张目录缺失 / GEO_BENCH 未开 / qlmanage 缺席，会随机器变化，别当固定值用）
 
 # ---- 可选档，默认不装 ----
 # rembg==2.0.85      —— 只为 birefnet-general-lite 这一个 session（单张精修档，224MB、慢 30–70 倍）。
