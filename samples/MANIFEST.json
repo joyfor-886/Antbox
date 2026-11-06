@@ -24,7 +24,8 @@
         "微信压缩图"
       ],
       "has_handwriting": true,
-      "note": "手机拍波斯语数学教辅内页，红毯背景，页面大幅倾斜、顶部暗阴影，页边有黑笔手写解题笔记压在印刷内容上；长边1280，尺寸特征与聊天软件压缩一致（未证实微信）"
+      "note": "手机拍波斯语数学教辅内页，红毯背景，页面大幅倾斜、顶部暗阴影，页边有黑笔手写解题笔记压在印刷内容上；长边1280，尺寸特征与聊天软件压缩一致（未证实微信）",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/own_img4.jpg",
@@ -45,7 +46,8 @@
         "微信压缩图"
       ],
       "has_handwriting": false,
-      "note": "暗色桌面拍摄 refactoring.guru 设计模式书摊开页，左页背面文字透印可见，左边缘被裁，强阴影；长边1112"
+      "note": "暗色桌面拍摄 refactoring.guru 设计模式书摊开页，左页背面文字透印可见，左边缘被裁，强阴影；长边1112",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/own_img10.jpg",
@@ -65,7 +67,8 @@
         "微信压缩图"
       ],
       "has_handwriting": true,
-      "note": "波斯语计算机教材（CPU/总线框图、密集印刷表格），蓝笔手写批注直接压在印刷文字和表格上，地毯背景，画面裁掉多角；长边805"
+      "note": "波斯语计算机教材（CPU/总线框图、密集印刷表格），蓝笔手写批注直接压在印刷文字和表格上，地毯背景，画面裁掉多角；长边805",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/own_img14.jpg",
@@ -83,7 +86,8 @@
         "微信压缩图"
       ],
       "has_handwriting": true,
-      "note": "红毯上两页散纸的手写波斯语笔记（蓝/黑笔），构图严重歪斜，四角出画；长边900"
+      "note": "红毯上两页散纸的手写波斯语笔记（蓝/黑笔），构图严重歪斜，四角出画；长边900",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/own_img18.jpg",
@@ -103,7 +107,8 @@
         "微信压缩图"
       ],
       "has_handwriting": true,
-      "note": "暗光+RGB键盘灯环境下拍的螺旋笔记本，蓝笔英文手写（软件工程笔记），页面倾斜、左下被裁；长边877"
+      "note": "暗光+RGB键盘灯环境下拍的螺旋笔记本，蓝笔英文手写（软件工程笔记），页面倾斜、左下被裁；长边877",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/own_img21.jpg",
@@ -124,7 +129,8 @@
         "微信压缩图"
       ],
       "has_handwriting": true,
-      "note": "Clean Code 书摊开页拍于地毯，蓝笔手写 'programming is more ... class' 压在印刷正文上，页面弯曲、阴影重，多角出画；长边887"
+      "note": "Clean Code 书摊开页拍于地毯，蓝笔手写 'programming is more ... class' 压在印刷正文上，页面弯曲、阴影重，多角出画；长边887",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/own_img24.jpg",
@@ -144,7 +150,8 @@
         "微信压缩图"
       ],
       "has_handwriting": true,
-      "note": "暗桌面+键盘旁拍螺旋本，蓝笔英文手写（安全笔记），光照不均、阴影重；长边822"
+      "note": "暗桌面+键盘旁拍螺旋本，蓝笔英文手写（安全笔记），光照不均、阴影重；长边822",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/own_img26.jpg",
@@ -168,7 +175,8 @@
         "微信压缩图"
       ],
       "has_handwriting": true,
-      "note": "English File 练习册（彩色插图+GLOSSARY表格+填空下划线），蓝笔手写答案填在印刷下划线上（Exercise 3/4），左页透印、螺旋装订、地毯背景；最贴近'手写答案试卷'场景，长边1222"
+      "note": "English File 练习册（彩色插图+GLOSSARY表格+填空下划线），蓝笔手写答案填在印刷下划线上（Exercise 3/4），左页透印、螺旋装订、地毯背景；最贴近'手写答案试卷'场景，长边1222",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/course_notes_1.jpg",
@@ -186,7 +194,8 @@
         "灰底"
       ],
       "has_handwriting": true,
-      "note": "英文手写课程笔记（图着色/邻域），蓝黑红青多色圆珠笔，手绘红蓝网格表格密集，纸放灰桌面拍，顶部阴影条；长边3521"
+      "note": "英文手写课程笔记（图着色/邻域），蓝黑红青多色圆珠笔，手绘红蓝网格表格密集，纸放灰桌面拍，顶部阴影条；长边3521",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/course_notes_9.jpg",
@@ -204,7 +213,8 @@
         "灰底"
       ],
       "has_handwriting": true,
-      "note": "英文手写笔记（IRLS/加权最小二乘），黑笔公式为主+红框+蓝号，灰桌面背景；长边3617"
+      "note": "英文手写笔记（IRLS/加权最小二乘），黑笔公式为主+红框+蓝号，灰桌面背景；长边3617",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/course_notes_25.jpg",
@@ -220,7 +230,8 @@
         "灰底"
       ],
       "has_handwriting": true,
-      "note": "英文手写笔记（相机矩阵P=K[R,t]），几乎纯黑笔，灰桌面背景；长边3504"
+      "note": "英文手写笔记（相机矩阵P=K[R,t]），几乎纯黑笔，灰桌面背景；长边3504",
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/pagedewarp_boston_a.jpg",
@@ -453,7 +464,8 @@
       ],
       "has_handwriting": true,
       "note": "模拟件：由 course_notes_9 重采样到长边1280+JPEG q72 重编码，模拟微信传输压缩，不冒充真实微信图",
-      "synthetic_downscale": true
+      "synthetic_downscale": true,
+      "relocated_2026_11_06": "已移出仓库到 _samples/untraceable/（gitignored），源码库不再分发；仅供本机测试"
     },
     {
       "file": "real/wechat_synth_pagedewarp_ling_a.jpg",
@@ -474,5 +486,6 @@
       "note": "模拟件：由 pagedewarp_ling_a 重采样到长边1280+JPEG q72，模拟聊天软件压缩",
       "synthetic_downscale": true
     }
-  ]
+  ],
+  "relocation_note": "2026-11-06：12 张来源不可溯源/许可未声明样张已移出仓库（挪至 _samples/untraceable/，不进版本库），以解除再分发风险（§7）。请勿把该目录并入产品资产或对外分发。"
 }

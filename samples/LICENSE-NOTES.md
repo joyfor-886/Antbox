@@ -57,3 +57,13 @@
 
 ## 缺失桶说明
 - 「铅笔」「红笔批改」两桶在公开可溯源素材中未命中（红笔仅见手写标注色，未见教师批改痕迹）。
+
+## 2026-11-06 处置：不可溯源样张移出仓库
+
+`real/own_img*.jpg`（8 张）与 `real/course_notes_*.jpg`（3 张）、`real/wechat_synth_course_notes_9.jpg`
+（由 own/course 母图派生的模拟件）共 12 张，来源仓库与许可**无法溯源**（见第 10 条），
+已按「不予对外再分发」从版本库移出，挪到本机 gitignored 的 `_samples/untraceable/` 目录，
+仅保留在本机做算法测试。仓库内 `samples/real/` 现只留 13 张可溯源样张
+（page_dewarp / DewarpNet / DocUNet 三族 + 其派生模拟件）。
+`kernel/tests/artifacts/classical_bench.json` 仍保留这 12 张的历史判决记录，但对应闸门
+只在样张被放回 `samples/real/` 时才活跑。
