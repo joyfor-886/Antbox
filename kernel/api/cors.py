@@ -66,10 +66,16 @@ def is_loopback_origin(origin: str | None) -> bool:
         return True
     if not origin or origin == "null":
         return False        # 沙箱 iframe / file:// 的 null 源不是「本机页面」，拒
-    parts = urlsplit(origin)
+    try:
+        parts = urlsplit(origin)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        # `ANTTOOLBOX_ALLOW_ORIGINS` 里写错一个 IPv6 源（如 `http://[::1`）会让
+        # urlsplit/parts.hostname 抛 ValueError。这条判据会被 /api/status 的
+        # cors.describe() 调到，未捕获就是状态端点整份 500（§4.3 不许抛）。
+        return False
     if parts.scheme not in ("http", "https"):
         return False
-    host = (parts.hostname or "").lower()
     if host in LOOPBACK_HOSTS:
         return True
     try:                                   # 127.0.0.2 / 127.1 之类同样是回环

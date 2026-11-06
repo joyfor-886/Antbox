@@ -39,6 +39,14 @@ STAGED_PREFIX = "/api/staged/"
 #: 而是「每隔 ≥60s 的第一条请求顺手清一次」。没人访问就不清，重启也会清。
 SWEEP_INTERVAL_SECONDS = 60.0
 
+#: 单条连接的 socket 读写超时（秒）。只挡「连上了却不发/不发完 body」的连接，
+#: 不打断能力里的 CPU 推理 —— 推理期间没有 socket I/O，计时器不会走。
+REQUEST_SOCKET_TIMEOUT_SECONDS = 30
+
+#: POST 的 Host 头白名单（防 DNS rebinding）。浏览器一定带 Host；curl/CLI 带的也是
+#: 回环地址。加上可选端口，IPv6 写 `[::1]:port`。
+LOOPBACK_HOST_HEADERS = frozenset({"localhost", "127.0.0.1", "[::1]", "::1"})
+
 
 class BindFailedError(RuntimeError):
     """端口/地址绑不上。文案是给店员看的，必须带「谁来占着」和「怎么看」。"""
@@ -75,6 +83,11 @@ class KernelHandler(BaseHTTPRequestHandler):
     _sweep_lock = threading.Lock()
     _last_sweep = 0.0
 
+    def setup(self) -> None:
+        """给 socket 读写加超时：慢速/半截请求不能再永久占住一条 daemon 线程。"""
+        super().setup()
+        self.connection.settimeout(REQUEST_SOCKET_TIMEOUT_SECONDS)
+
     # ── 出 ─────────────────────────────────────────────────────────────────
     def _write(self, status: int, payload: dict, *, code_header: str | None = None) -> None:
         body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
@@ -93,6 +106,10 @@ class KernelHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+        # 文件头承诺「每个响应都带 Connection: close」：光发响应头不会改
+        # BaseHTTPRequestHandler 的 self.close_connection，HTTP/1.1 下线程会
+        # 回到 handle() 继续等下一条请求，把空闲连接挂在线程池里。
+        self.close_connection = True
 
     def _send_error_envelope(self, err: KernelError) -> None:
         status = err.status if err.domain == "transport" or err.code == "INTERNAL_ERROR" else 200
@@ -191,6 +208,21 @@ class KernelHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:                         # noqa: N802
         self._maybe_sweep()
+        # 写操作（上传 / 调能力 / 装删模型）必须先过来源门禁。CORS 只挡浏览器
+        # 「读响应」，挡不住简单请求（text/plain、multipart/form-data）造成的副作用，
+        # 所以这里不能只依赖预检。Host 另判一次是防 DNS rebinding：把 evil.com
+        # 的 DNS 指到 127.0.0.1 后，Origin/Host 都会是 evil.com。
+        # 无 Origin 的 curl/CLI/宿主进程按 is_loopback_origin(None)=True 放行。
+        origin = self.headers.get("Origin")
+        host = self.headers.get("Host")
+        if not cors.is_allowed_origin(origin) or not self._host_is_loopback():
+            self._send_error_envelope(KernelError(
+                "ORIGIN_DENIED",
+                f"POST 被拒：来源 {origin!r} / Host {host!r} 不在本机放行名单。"
+                "只有本机页面 + 本机 Host 可以调用内核（防跨站写与 DNS rebinding）",
+                retryable=False,
+                details={"origin": origin, "host": host, "policy": cors.describe()}))
+            return
         path = urlsplit(self.path).path
         try:
             if path == "/api/images":
@@ -219,32 +251,83 @@ class KernelHandler(BaseHTTPRequestHandler):
             self._fail_internal(ex)
 
     # ── 内部 ───────────────────────────────────────────────────────────────
-    def _body(self, *, limit: int | None = None, what: str = "图片") -> bytes:
+    def _host_is_loopback(self) -> bool:
+        """Host 头必须是回环主机名/地址 + 可选端口。浏览器发的 Host 是按目标 URL
+        填的，DNS rebinding 到 127.0.0.1 时 Host 仍是攻击者域名，这里就拦得住。"""
+        raw = (self.headers.get("Host") or "").strip()
+        if not raw:
+            # HTTP/1.0 / 非浏览器客户端可能不带 Host。浏览器一定带，所以放行
+            # 缺席不会削弱上面的判据；且与「无 Origin 放行 curl/CLI」口径一致。
+            return True
+        if raw.startswith("["):                    # [::1] 或 [::1]:26791
+            end = raw.find("]")
+            if end < 0:
+                return False
+            host, rest = raw[1:end].lower(), raw[end + 1:]
+            if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+                return False
+        elif raw.count(":") == 1:                 # host:port
+            host, _, port = raw.rpartition(":")
+            if not port.isdigit():
+                return False
+            host = host.lower()
+        else:
+            host = raw.lower()                    # 裸主机名 / 裸 IPv6
+        if host in LOOPBACK_HOST_HEADERS:
+            return True
+        try:                                      # 127.0.0.7 之类同样是回环
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    def _checked_length(self, *, limit: int | None = None) -> int:
+        """解析并校验 Content-Length，**不读 body** —— `_body` / `_json_body`
+        各自只读一次，不能读两次，也不能把超限的 body 留在连接里。"""
         length = self.headers.get("Content-Length")
         try:
             n = int(length) if length else 0
         except ValueError:
             raise KernelError("BAD_REQUEST", f"Content-Length 不是数字：{length!r}",
                               retryable=False) from None
-        if n <= 0:
-            raise KernelError("BAD_REQUEST", f"请求体是空的；{what}要以 multipart/form-data "
-                              "发送（字段名 file）", retryable=False)
         cap = int(limit or self.staging.max_bytes)
         if n > cap:
+            # 不读 body 就拒，所以连接必须关掉：否则未读字节会被 HTTP/1.1 当成
+            # 下一条请求解析，污染同一条连接。
+            self.close_connection = True
             raise KernelError(
                 "PAYLOAD_TOO_LARGE",
                 f"请求体 {n / 1048576:.1f}MiB 超过上限 {cap // 1048576}MiB", retryable=True,
                 details={"bytes": n, "limit": cap})
-        return self.rfile.read(n)
+        return n
+
+    def _read_body(self, n: int) -> bytes:
+        try:
+            raw = self.rfile.read(n)
+        except TimeoutError as ex:
+            self.close_connection = True
+            raise KernelError("BAD_REQUEST", f"读取请求体超时（{n} 字节没读全）",
+                              retryable=False) from ex
+        if len(raw) != n:
+            self.close_connection = True
+            raise KernelError("BAD_REQUEST",
+                              f"请求体只收到 {len(raw)}/{n} 字节（连接提前关闭）",
+                              retryable=False)
+        return raw
+
+    def _body(self, *, limit: int | None = None, what: str = "图片") -> bytes:
+        n = self._checked_length(limit=limit)
+        if n <= 0:
+            raise KernelError("BAD_REQUEST", f"请求体是空的；{what}要以 multipart/form-data "
+                              "发送（字段名 file）", retryable=False)
+        return self._read_body(n)
 
     def _json_body(self) -> dict:
-        length = self.headers.get("Content-Length")
-        n = int(length) if length else 0
+        n = self._checked_length()
         if n <= 0:
             raise KernelError("BAD_REQUEST",
                               "POST /api/v1/tasks 要带 JSON 体：{\"capability\": \"name@1\", "
                               "\"input\": {...}}", retryable=False)
-        raw = self.rfile.read(min(n, self.staging.max_bytes))
+        raw = self._read_body(n)
         try:
             data = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as ex:

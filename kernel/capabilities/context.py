@@ -139,11 +139,19 @@ def preview_data_url(path: Path, max_side: int = 256) -> str | None:
     需要原图请再走一次句柄引用。"""
     from PIL import Image
 
-    Image.MAX_IMAGE_PIXELS = None
+    # 不再在这里改 `Image.MAX_IMAGE_PIXELS`：全局上限由 shared/imageio.py 统一设，
+    # 而且旧写法是在**全分辨率**上先 convert("RGB") 再缩略 —— 12000×12000 的图
+    # 光这一步就要分配 ~432MB，并发上传直接把门店弱机打挂。
     try:
         with Image.open(path) as im:
+            try:
+                # draft() 让 JPEG 在解码阶段就按 1/2、1/4、1/8 降采样；PNG 等
+                # 不支持的格式会原样返回（或抛），都不影响后面的 thumbnail。
+                im.draft("RGB", (max_side, max_side))
+            except (AttributeError, OSError, ValueError, TypeError):
+                pass
+            im.thumbnail((max_side, max_side))   # 先缩小，再分配 RGB
             im = im.convert("RGB")
-            im.thumbnail((max_side, max_side))
             import io
             buf = io.BytesIO()
             im.save(buf, format="JPEG", quality=80)

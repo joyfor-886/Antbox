@@ -36,6 +36,17 @@ TTL_SECONDS = 900                       # 滑动续期；够店员传完再调�
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024     # 与 AntMate SceneAssetStaging 同口径
 HANDLE_RE = re.compile(r"^(?:sha256:)?([0-9a-f]{64})$")
 
+#: 滑动续期的**总寿命上限**：命中可以把 900s 往后推，但不能靠轮询让一张含
+#: 未成年人信息的试卷在盘上永生。到点后 resolve 直接判过期并物理删除。
+MAX_LIFETIME_SECONDS = 24 * 3600
+#: 暂存区整体配额：单件 32MiB 之外再挡「无限次上传把磁盘写满」。
+MAX_STAGED_OBJECTS = 512
+MAX_STAGED_BYTES = 512 * 1024 * 1024
+
+#: 数据文件后缀黑名单：这些名字是元数据/临时/溯源文件的路径，落上去就会把
+#: 原始字节写进 `<digest>.json` 再被 `_write_meta` 覆盖，句柄当场失效。
+RESERVED_SUFFIXES = frozenset({"json", "tmp", "meta", "provenance"})
+
 KIND_SOURCE = "source"      # 店员导入的原图
 KIND_ARTIFACT = "artifact"  # 能力产物（alpha、换底成品），同样只回引用
 
@@ -74,7 +85,11 @@ class Staging:
         self.root = Path(root) if root else default_root()
         self.ttl = int(os.environ.get(ENV_STAGING_TTL) or 0) or (ttl or TTL_SECONDS)
         self.max_bytes = max_bytes
-        self._lock = threading.Lock()
+        # RLock：resolve() 会整段持锁，并在过期分支里调同样持锁的 _drop()。
+        # 换成 RLock 才不会自死锁。
+        self._lock = threading.RLock()
+        self.max_objects = MAX_STAGED_OBJECTS
+        self.max_total_bytes = max(MAX_STAGED_BYTES, 8 * self.max_bytes)
         self._dropped = 0
         self.root.mkdir(parents=True, exist_ok=True)
 
@@ -96,15 +111,36 @@ class Staging:
         digest = hashlib.sha256(data).hexdigest()
         sid = f"sha256:{digest}"
         path = self._bin_path(digest, _suffix_of(filename, mime))
+        # 双保险：数据文件绝不能与元数据同名。上传 `a.json` 曾让 `write_bytes`
+        # 把原始字节写进 `<digest>.json`，紧接着 `_write_meta` 又把它替换成元数据，
+        # 结果返回一个 resolve 不到的 ok 句柄（静默丢数据）。
+        if path == self._meta_path(digest):
+            path = self._bin_path(digest, ".bin")
+        assert path != self._meta_path(digest), "暂存数据文件不能落在元数据路径上"
         with self._lock:
             existed = self._locate(digest) is not None
+            if not existed:
+                live = self._live_stats()
+                if (live["objects"] >= self.max_objects
+                        or live["bytes"] + len(data) > self.max_total_bytes):
+                    raise KernelError(
+                        "PAYLOAD_TOO_LARGE",
+                        f"暂存区已满（{live['objects']} 个对象 / "
+                        f"{live['bytes'] / 1048576:.1f}MiB）：请先导出并清空，"
+                        "或等过期对象被清扫后再传", retryable=True,
+                        details={"objects": live["objects"], "live_bytes": live["bytes"],
+                                 "max_objects": self.max_objects,
+                                 "max_total_bytes": self.max_total_bytes})
             path.write_bytes(data)
+            created = time.time()
             meta = {
                 "id": sid, "sha256": digest, "bytes": len(data), "mime": mime,
                 "filename": filename, "kind": kind, "module": module,
                 "path": str(path),
-                "created_at": time.time(), "expires_at": time.time() + self.ttl,
-                "hits": 0 if not existed else int(self._read_meta(digest).get("hits", 0)) + 1,
+                "created_at": created, "expires_at": created + self.ttl,
+                "max_expires_at": created + MAX_LIFETIME_SECONDS,
+                "hits": 0 if not existed else
+                        int((self._read_meta(digest) or {}).get("hits", 0)) + 1,
             }
             if describe is not None:
                 meta.update(describe(path) or {})
@@ -130,25 +166,33 @@ class Staging:
                 "`sha256:<64hex>`，能力调用只传这个 id，不要传路径、不要传 base64 像素",
                 retryable=False, details={"handle": handle_id})
         digest = m.group(1)
-        path = self._locate(digest)
-        meta = self._read_meta(digest)
-        if path is None or not path.is_file() or meta is None:
-            raise KernelError(
-                "HANDLE_NOT_FOUND",
-                f"句柄 {handle_id} 不在暂存区里（没传过、或已被 TTL 清掉）。"
-                "重新走一次 POST /api/images 拿新句柄；这条走 200 信封不走 404，"
-                "因为 404 会让页面丢掉「重新上传」这句话", retryable=True,
-                details={"handle": handle_id, "ttl_seconds": self.ttl})
-        if meta["expires_at"] < time.time():
-            self._drop(digest)
-            raise KernelError("HANDLE_NOT_FOUND",
-                              f"句柄已过期（TTL {self.ttl}s）。重新上传即可",
-                              retryable=True, details={"handle": handle_id})
-        if refresh:
-            meta["expires_at"] = time.time() + self.ttl
-            meta["hits"] = int(meta.get("hits", 0)) + 1
-            self._write_meta(digest, meta)
-        return Stored(id=f"sha256:{digest}", path=path, meta=meta)
+        # 整段持锁：原先 _locate/_read_meta/_drop/_write_meta 都是裸调用，
+        # 与 sweep()/put() 并发时会出现「删了文件却复活一份没有数据的 meta」。
+        with self._lock:
+            path = self._locate(digest)
+            meta = self._read_meta(digest)
+            if path is None or not path.is_file() or meta is None:
+                raise KernelError(
+                    "HANDLE_NOT_FOUND",
+                    f"句柄 {handle_id} 不在暂存区里（没传过、或已被 TTL 清掉）。"
+                    "重新走一次 POST /api/images 拿新句柄；这条走 200 信封不走 404，"
+                    "因为 404 会让页面丢掉「重新上传」这句话", retryable=True,
+                    details={"handle": handle_id, "ttl_seconds": self.ttl})
+            now = time.time()
+            created = float(meta.get("created_at", 0)) or now
+            hard_limit = float(meta.get("max_expires_at", 0) or
+                               created + MAX_LIFETIME_SECONDS)
+            if float(meta.get("expires_at", 0)) < now or now >= hard_limit:
+                self._drop(digest)
+                raise KernelError("HANDLE_NOT_FOUND",
+                                  f"句柄已过期（TTL {self.ttl}s）。重新上传即可",
+                                  retryable=True, details={"handle": handle_id})
+            if refresh:
+                # 滑动续期保留，但夹在总寿命上限里：轮询不能让对象永生。
+                meta["expires_at"] = min(now + self.ttl, hard_limit)
+                meta["hits"] = int(meta.get("hits", 0)) + 1
+                self._write_meta(digest, meta)
+            return Stored(id=f"sha256:{digest}", path=path, meta=meta)
 
     # ── 清理 ──────────────────────────────────────────────────────────────
     def sweep(self, *, all_: bool = False) -> dict:
@@ -158,14 +202,20 @@ class Staging:
         now = time.time()
         with self._lock:
             for meta_file in sorted(self.root.glob("*.json")):
-                digest = meta_file.stem
+                # stem 来自盘上文件名，拼进 glob 前先确认它就是 64hex —— 否则
+                # 一个含 `*`/`[` 的 .json 文件名会把删除范围放大到别的文件。
+                m = HANDLE_RE.match(meta_file.stem)
+                if not m:
+                    continue
+                digest = m.group(1)
                 meta = self._read_meta(digest) or {}
                 if all_ or float(meta.get("expires_at", 0)) < now:
                     freed += int(meta.get("bytes", 0))
                     removed += 1
-                    found = self._locate(digest)
-                    if found:
-                        found.unlink(missing_ok=True)
+                    # 删**同 digest 的全部后缀**：同一份字节换扩展名再传会留下
+                    # 第二个数据文件，只删 _locate() 返回的那个就永远清不掉。
+                    for p in sorted(self.root.glob(f"{digest}.*")):
+                        p.unlink(missing_ok=True)
                     meta_file.unlink(missing_ok=True)
         self._dropped += removed
         return {"removed": removed, "freed_bytes": freed, "all": all_, "at": now}
@@ -174,20 +224,30 @@ class Staging:
         return self.sweep(all_=True)
 
     def info(self) -> dict:
-        live = 0
-        live_bytes = 0
-        for meta_file in self.root.glob("*.json"):
-            meta = self._read_meta(meta_file.stem) or {}
-            if float(meta.get("expires_at", 0)) >= time.time():
-                live += 1
-                live_bytes += int(meta.get("bytes", 0))
+        with self._lock:
+            live = self._live_stats()
+            dropped = self._dropped
         return {"root": str(self.root), "ttl_seconds": self.ttl,
                 "max_bytes": self.max_bytes, "max_mib": round(self.max_bytes / 1048576, 1),
-                "live_objects": live, "live_bytes": live_bytes,
-                "dropped_total": self._dropped, "handle_shape": "sha256:<64hex>",
+                "live_objects": live["objects"], "live_bytes": live["bytes"],
+                "max_objects": self.max_objects, "max_total_bytes": self.max_total_bytes,
+                "max_lifetime_seconds": MAX_LIFETIME_SECONDS,
+                "dropped_total": dropped, "handle_shape": "sha256:<64hex>",
                 "why": "大图传引用不传内联（§4.2）；默认落临时目录，避免真实样张进版本库"}
 
     # ── 内部 ──────────────────────────────────────────────────────────────
+    def _live_stats(self) -> dict:
+        """当前未过期对象数与总字节。**调用方须持有 self._lock**。"""
+        objects = 0
+        total = 0
+        now = time.time()
+        for meta_file in self.root.glob("*.json"):
+            meta = self._read_meta(meta_file.stem) or {}
+            if float(meta.get("expires_at", 0)) >= now:
+                objects += 1
+                total += int(meta.get("bytes", 0))
+        return {"objects": objects, "bytes": total}
+
     def _locate(self, digest: str) -> Path | None:
         """按内容哈希找落盘文件（扩展名跟着原文件走，所以得 glob）。"""
         for p in sorted(self.root.glob(f"{digest}.*")):
@@ -240,11 +300,16 @@ def looks_like_handle(value) -> bool:
 
 
 def _suffix_of(filename: str, mime: str) -> str:
-    """把上传文件名归一成**安全扩展名**：只留 `[a-z0-9]{1,5}`，其余一律 `.bin`。
+    """把上传文件名归一成**安全扩展名**：只留 ASCII `[a-z0-9]{1,5}`，其余一律 `.bin`。
     绝不能用 `Path(filename).with_name(...)` 之类直接拼 —— 文件名来自页面，
-    `../../x.jpg` 这种东西一旦参与路径拼接就是目录穿越。"""
+    `../../x.jpg` 这种东西一旦参与路径拼接就是目录穿越。
+
+    还要排除 `json`/`tmp`/`meta`/`provenance`：这些是元数据/溯源文件的后缀，
+    数据文件落上去会与 `<digest>.json` 撞名（见 put() 的双保险注释）。
+    """
     ext = Path(filename or "").suffix.lower().lstrip(".")
-    if ext and len(ext) <= 5 and all(c.isalnum() for c in ext):
+    if (ext and len(ext) <= 5 and ext not in RESERVED_SUFFIXES
+            and all(c.isascii() and c.isalnum() for c in ext)):
         return f".{ext}"
     return ".bin"
 

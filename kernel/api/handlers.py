@@ -74,6 +74,28 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
     for p in provenance_report.get("problems", []):
         problems.append(p)
 
+    # 下面三项原先裸在 return 字典里：任何一处抛异常都会让 /api/status 整份 500，
+    # 与文件头「这条函数不许抛异常」相违（畸形 ANTTOOLBOX_ALLOW_ORIGINS 曾让
+    # cors.describe() 抛 ValueError）。统一降成一条 problems，报告照常回。
+    try:
+        cors_report = cors.describe()
+    except Exception as ex:  # noqa: BLE001
+        problems.append(f"来源策略探测失败：{type(ex).__name__}: {ex}")
+        cors_report = {"policy": "loopback-only",
+                       "error": f"{type(ex).__name__}: {ex}"}
+    try:
+        weight_dirs = _weight_dirs()
+    except Exception as ex:  # noqa: BLE001
+        problems.append(f"权重目录探测失败：{type(ex).__name__}: {ex}")
+        weight_dirs = {}
+    try:
+        staging_info = (staging.info() if staging else
+                        {"root": str(staging_mod.default_root()), "serving_default": True})
+    except Exception as ex:  # noqa: BLE001
+        problems.append(f"暂存区探测失败：{type(ex).__name__}: {ex}")
+        staging_info = {"root": str(staging_mod.default_root()), "serving_default": True,
+                        "error": f"{type(ex).__name__}: {ex}"}
+
     plan = (inference_status.get("plan") or {})
     return {
         "ok": not problems,
@@ -81,10 +103,10 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
                    "machine": platform.platform(), "frozen": paths.IS_FROZEN,
                    "process": "anttoolbox-kernel"},
         "serving": serving or {"host": "127.0.0.1", "port": 26791, "loopback_only": True},
-        "cors": cors.describe(),
+        "cors": cors_report,
         "weights": weights,
         "missing": missing,
-        "weight_dirs": _weight_dirs(),
+        "weight_dirs": weight_dirs,
         "weight_provenance": provenance_report,
         "algo_freeze": algo,
         "inference": {"plan": plan, "default_prefer": inference.DEFAULT_PREFER,
@@ -93,11 +115,11 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
         "provider_fell_back": bool(plan.get("fell_back")),
         "capabilities": capabilities,
         "capability_count": {"ready": sum(1 for c in capabilities if c["state"] == "ready"),
+                             "partial": sum(1 for c in capabilities if c["state"] == "partial"),
                              "not_implemented": sum(1 for c in capabilities
                                                     if c["state"] == "not_implemented")},
         "image_formats": formats,
-        "staging": staging.info() if staging else {"root": str(staging_mod.default_root()),
-                                                   "serving_default": True},
+        "staging": staging_info,
         "layout": layout,
         "ui_free": _ui_free(),
         "offline": {"outbound_allowed": False,
@@ -232,7 +254,8 @@ def upload(store: "staging_mod.Staging", body: bytes, content_type: str) -> dict
                           f"整个请求体 {len(body) / 1048576:.1f}MiB 超过单件上限 "
                           f"{store.max_bytes // 1048576}MiB", retryable=True,
                           details={"bytes": len(body), "limit": store.max_bytes})
-    parts, problems = multipart.parse(body, content_type)
+    parts, problems = multipart.parse(body, content_type,
+                                      max_part_bytes=store.max_bytes)
     file_parts = [p for p in parts if p.is_file and p.name == "file"]
     if not file_parts:
         file_parts = [p for p in parts if p.is_file]
@@ -281,7 +304,8 @@ def install_model(body: bytes, content_type: str) -> dict:
     from kernel.api import multipart
     from kernel.shared import model_registry
 
-    parts, problems = multipart.parse(body, content_type)
+    parts, problems = multipart.parse(body, content_type,
+                                      max_part_bytes=model_registry.MAX_MODEL_BYTES)
     file_parts = [p for p in parts if p.is_file and p.name == "file"]
     if not file_parts:
         raise KernelError(

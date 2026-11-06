@@ -332,3 +332,64 @@ def test_staged_filename_header_cannot_be_injected(live):
     assert "X-Injected" not in hdr
     disp = hdr["Content-Disposition"]
     assert "\r\n" not in disp and '"' not in disp
+
+
+# ── POST 来源门禁（2026-11-06 安全修复回归）───────────────────────────────────
+# CORS 只挡浏览器「读响应」，挡不住 text/plain、multipart/form-data 这类**简单请求**
+# 造成的副作用（调能力 / 装删模型 / 写盘）。所以 POST 必须在服务端自己校验 Origin + Host。
+# 无 Origin 的 curl / CLI / 宿主进程按 cors.is_loopback_origin(None)=True 的既有语义放行。
+
+TASK_BODY = json.dumps({"capability": "toolbox.docscan.detect@1.0", "input": {}})
+JSON_HDR = {"Content-Type": "application/json"}
+
+
+def test_post_rejects_cross_site_origin(live):
+    """任意网页带 evil Origin 发简单 POST，必须 403 ORIGIN_DENIED，不能触发能力。"""
+    base, _st, _srv = live
+    status, hdr, body = request(f"{base}/api/v1/tasks", TASK_BODY.encode(),
+                                {**JSON_HDR, "Origin": "http://evil.example.com"})
+    assert status == 403
+    assert hdr.get("X-Anttoolbox-Error") == "ORIGIN_DENIED"
+    assert b"ORIGIN_DENIED" in body
+
+
+def test_post_rejects_dns_rebinding_host(live):
+    """DNS rebinding：Origin 看着是本机、但 Host 是攻击者域名，也要拒。"""
+    base, _st, _srv = live
+    status, hdr, body = request(
+        f"{base}/api/v1/tasks", TASK_BODY.encode(),
+        {**JSON_HDR, "Origin": "http://localhost:5173", "Host": "evil.example.com"})
+    assert status == 403
+    assert hdr.get("X-Anttoolbox-Error") == "ORIGIN_DENIED"
+
+
+def test_post_allows_loopback_origin(live):
+    """本机页面（回环 Origin + 回环 Host）必须能过门禁，只按业务逻辑回 400。"""
+    base, _st, _srv = live
+    status, hdr, body = request(f"{base}/api/v1/tasks", TASK_BODY.encode(),
+                                {**JSON_HDR, "Origin": "http://127.0.0.1:5173"})
+    assert status == 400                              # 空 input → BAD_REQUEST，不是被门禁挡
+    assert hdr.get("X-Anttoolbox-Error") != "ORIGIN_DENIED"
+
+
+def test_post_allows_no_origin_client(live):
+    """curl / CLI / 宿主无 Origin：按既有语义放行，不被来源门禁误伤。"""
+    base, _st, _srv = live
+    status, hdr, _body = request(f"{base}/api/v1/tasks", TASK_BODY.encode(), JSON_HDR)
+    assert status == 400                              # 业务回 400，不是 403
+    assert hdr.get("X-Anttoolbox-Error") != "ORIGIN_DENIED"
+
+
+def test_json_body_over_limit_is_rejected_not_truncated(live):
+    """超长任务体要显式 PAYLOAD_TOO_LARGE，不能静默截断（截断的 JSON 会报成「非法 JSON」）。"""
+    base, st, _srv = live
+    huge = b"x" * (st.max_bytes + 1024)
+    try:
+        status, hdr, _body = request(f"{base}/api/v1/tasks", huge,
+                                     {**JSON_HDR, "Content-Length": str(len(huge))})
+    except (urllib.error.URLError, ConnectionError, OSError):
+        # 服务端不读 body 就拒绝并关连接，客户端写 body 时可能先撞到 broken pipe；
+        # 这本身就是「没被静默接受」的证据，放行。
+        return
+    assert status == 413
+    assert hdr.get("X-Anttoolbox-Error") == "PAYLOAD_TOO_LARGE"

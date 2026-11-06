@@ -211,7 +211,14 @@ function mimeOf(ext) {
 function startStaticServer(root) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      console.log('[web]', req.method, req.url);
+      // 请求 URL 可能带照片文件名/学生姓名，不落原始串：只打方法 + 去查询串与文件名的目录前缀。
+      let logPath = '';
+      try {
+        logPath = new URL(req.url, 'http://127.0.0.1').pathname.replace(/[^/]*$/, '');
+      } catch (error) {
+        logPath = '';
+      }
+      console.log('[web]', req.method, logPath);
       try {
         const pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
         const relative = path.normalize(pathname).replace(/^([/\\]|\.\.([/\\]|$))+/, '');
@@ -336,6 +343,15 @@ function createWindow(url) {
     mainWindow = null;
   });
 
+  // 主窗只允许导航回本 App 的静态服务器源；打印预览/打印排版是独立 BrowserWindow，
+  // 走各自的 webContents，不受这条限制（blob:/data: 开窗也不受影响）。
+  let allowedOrigin = null;
+  try {
+    allowedOrigin = new URL(url).origin;
+  } catch (error) {
+    console.error('[window] 启动 URL 不合法，禁止一切跳转');
+  }
+
   mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
     if (target === 'about:blank' || target.startsWith('blob:') || target.startsWith('data:')) {
       return {
@@ -348,8 +364,30 @@ function createWindow(url) {
         },
       };
     }
-    shell.openExternal(target);
+    // 只放行 http(s) 外链：file:// / smb:// / 自定义协议一律拒绝，避免把本地文件
+    // 或任意协议交给系统默认程序（渲染层被 XSS 时这是最容易被借用的出口）。
+    // 畸形 URL 直接 deny，不把异常抛回渲染层。
+    try {
+      const parsed = new URL(target);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        shell.openExternal(target);
+      }
+    } catch (error) {
+      // 解析失败即拒绝，无需额外处理。
+    }
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, target) => {
+    let sameOrigin = false;
+    if (allowedOrigin) {
+      try {
+        sameOrigin = new URL(target, allowedOrigin).origin === allowedOrigin;
+      } catch (error) {
+        sameOrigin = false;
+      }
+    }
+    if (!sameOrigin) event.preventDefault();
   });
 
   mainWindow.webContents.on('did-fail-load', (_event, code, description, failedUrl) => {

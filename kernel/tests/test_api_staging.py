@@ -208,3 +208,55 @@ def test_staging_defaults_live_outside_the_repo():
 def test_staging_env_override(tmp_path, monkeypatch):
     monkeypatch.setenv(staging_mod.ENV_STAGING_DIR, str(tmp_path / "from-env"))
     assert staging_mod.default_root() == (tmp_path / "from-env")
+
+
+# ── 暂存区三个真 bug 的回归（2026-11-06 修复）───────────────────────────────
+
+def test_json_like_filename_does_not_destroy_handle(tmp_path):
+    """上传 `a.json` 曾把原始字节写进 `<digest>.json` 元数据路径 → 句柄当场失效、数据丢失。
+
+    修复后数据一律存 `<digest>.bin`，元数据另存 `.json`，两者身份分开。
+    """
+    st = Staging(tmp_path / "st", ttl=60)
+    payload = b'{"raw":"bytes that must survive"}'
+    stored = st.put(payload, filename="a.json", mime="application/json",
+                    module="docscan", kind=staging_mod.KIND_SOURCE)
+    assert stored.path.suffix == ".bin"                      # 数据文件不是 .json
+    got = st.resolve(stored.id)                              # 能按句柄取回
+    assert got is not None
+    assert got.path.read_bytes() == payload                  # 字节完好，未被元数据覆盖
+
+
+def test_reserved_suffixes_never_used_for_data(tmp_path):
+    for name in ("x.tmp", "y.meta", "z.provenance"):
+        st = Staging(tmp_path / ("st_" + name.replace(".", "_")), ttl=60)
+        stored = st.put(b"data", filename=name, mime="application/octet-stream",
+                        module=None, kind=staging_mod.KIND_SOURCE)
+        assert stored.path.suffix in (".bin", ""), f"{name} 落成了 {stored.path.suffix}"
+
+
+def test_sweep_removes_all_files_of_same_digest(tmp_path):
+    """同内容不同扩展名会落多个文件；sweep 必须按 digest 前缀全删，不能只删第一个。"""
+    st = Staging(tmp_path / "st", ttl=1)
+    data = b"same bytes"
+    st.put(data, filename="a.jpg", mime="image/jpeg", module="docscan",
+           kind=staging_mod.KIND_SOURCE)
+    st.put(data, filename="a.png", mime="image/png", module="docscan",
+           kind=staging_mod.KIND_SOURCE)
+    assert len(list(st.root.iterdir())) >= 3                 # bin + 两个后缀 + 1 meta
+    st.sweep(all_=True)
+    assert list(st.root.iterdir()) == [], "sweep 后不该有残留文件"
+
+
+def test_staging_total_objects_capped(tmp_path):
+    """暂存区无上限会被反复上传撑爆磁盘；超过对象数上限要拒绝。"""
+    st = Staging(tmp_path / "st", ttl=60)
+    if not hasattr(st, "max_objects"):
+        pytest.skip("该实现没有对象数上限")
+    for i in range(st.max_objects):
+        st.put(f"obj-{i}".encode(), filename=f"{i}.bin", mime="application/octet-stream",
+               module=None, kind=staging_mod.KIND_SOURCE)
+    with pytest.raises(KernelError) as ex:
+        st.put(b"one-too-many", filename="over.bin", mime="application/octet-stream",
+               module=None, kind=staging_mod.KIND_SOURCE)
+    assert ex.value.code == "PAYLOAD_TOO_LARGE"
