@@ -6,7 +6,7 @@ import { useFileDrop } from "@/lib/file-drop"
 import { originBadgeText } from "@/lib/idphoto/constraints"
 import { type QueueItem } from "@/lib/workbench"
 import { kernelClient, kernelStagedUrl } from "@/lib/kernel-client"
-import { evaluateResult, percent, type PreflightData } from "@/lib/idphoto/framing"
+import { evaluateResult, HEAD_BAND, percent, TOP_BAND, type PreflightData } from "@/lib/idphoto/framing"
 import {
   AUTO_HEAD,
   DEFAULT_ADJUST,
@@ -162,6 +162,14 @@ export function IdPhotoV17Page() {
   const frame = result && target ? cropFrame(result.base, result.adjust, target, result.master) : null
   const metrics = result && frame ? cropMetrics(frame, result.master.source) : null
   const verdict = result && metrics ? evaluateResult(metrics, result.master.reference) : null
+  // 标准比例带（钉在画布上、不随人物移动）：头顶留白带 + 下巴目标带。
+  // 下巴带 = 头顶留白 + 头高，两段都取官方区间的边界，所以它是一个「目标区间」。
+  const band = verdict?.band ?? { head: HEAD_BAND, top: TOP_BAND }
+  const topBand: [number, number] = [band.top[0], band.top[1]]
+  const chinBand: [number, number] = [band.top[0] + band.head[0], band.top[1] + band.head[1]]
+  const headInBand = metrics
+    ? metrics.head_ratio >= band.head[0] && metrics.head_ratio <= band.head[1]
+    : null
   // 越界/清晰度只做提示，不参与裁剪：越界区域由画布先铺的底色补上。
   const coverage = frame && result
     ? frameCoverage(frame, result.master, specSize, plan?.dpi ?? 300)
@@ -1511,30 +1519,61 @@ export function IdPhotoV17Page() {
               ) : null}
               {showResult && guidesOn ? (
                 <>
+                  {/* ① 固定目标带：标准证件照比例，钉在画布上、不随人物移动 */}
+                  <span
+                    className="v17-id-band is-top"
+                    style={{ top: `${topBand[0] * 100}%`, height: `${(topBand[1] - topBand[0]) * 100}%` }}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className="v17-id-band is-chin"
+                    style={{ top: `${chinBand[0] * 100}%`, height: `${(chinBand[1] - chinBand[0]) * 100}%` }}
+                    aria-hidden="true"
+                  />
+                  <span className="v17-id-band-label is-top" style={{ top: `${((topBand[0] + topBand[1]) / 2) * 100}%` }}>
+                    头顶留白 {percent(topBand[0])}–{percent(topBand[1])}
+                  </span>
+                  <span className="v17-id-band-label is-chin" style={{ top: `${((chinBand[0] + chinBand[1]) / 2) * 100}%` }}>
+                    下巴 {percent(chinBand[0])}–{percent(chinBand[1])}
+                  </span>
+
+                  {/* ② 中线与安全框（固定） */}
                   <span className={`v17-id-guide-line is-axis${snapGuides.axis ? " is-snap" : ""}`} style={{ left: "50%" }} aria-hidden="true" />
                   <span className={`v17-id-guide-line is-hmid${snapGuides.hmid ? " is-snap" : ""}`} style={{ top: "50%" }} aria-hidden="true" />
                   <span className="v17-id-safe-frame" style={{ inset: `${SAFE_INSET * 100}%` }} aria-hidden="true" />
+
+                  {/* ③ 人物实际位置（跟随）：线 + 百分比数值 */}
                   {guides && guides.crown.y >= -0.02 && guides.crown.y <= 1.02 ? (
-                    <span
-                      className={`v17-id-guide-line is-top${snapGuides.top ? " is-snap" : ""}`}
-                      style={{
-                        top: `${guides.crown.y * 100}%`,
-                        transform: `rotate(${adjust.rotation}deg)`,
-                        transformOrigin: `${guides.crown.x * 100}% 50%`,
-                      }}
-                      aria-hidden="true"
-                    />
+                    <>
+                      <span
+                        className={`v17-id-guide-line is-top${snapGuides.top ? " is-snap" : ""}`}
+                        style={{
+                          top: `${guides.crown.y * 100}%`,
+                          transform: `rotate(${adjust.rotation}deg)`,
+                          transformOrigin: `${guides.crown.x * 100}% 50%`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="v17-id-guide-val is-top" style={{ top: `${guides.crown.y * 100}%` }}>
+                        头顶 {percent(guides.crown.y)}
+                      </span>
+                    </>
                   ) : null}
                   {guides && guides.chin.y >= -0.02 && guides.chin.y <= 1.02 ? (
-                    <span
-                      className={`v17-id-guide-line is-chin${snapGuides.chin ? " is-snap" : ""}`}
-                      style={{
-                        top: `${guides.chin.y * 100}%`,
-                        transform: `rotate(${adjust.rotation}deg)`,
-                        transformOrigin: `${guides.chin.x * 100}% 50%`,
-                      }}
-                      aria-hidden="true"
-                    />
+                    <>
+                      <span
+                        className={`v17-id-guide-line is-chin${snapGuides.chin ? " is-snap" : ""}`}
+                        style={{
+                          top: `${guides.chin.y * 100}%`,
+                          transform: `rotate(${adjust.rotation}deg)`,
+                          transformOrigin: `${guides.chin.x * 100}% 50%`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="v17-id-guide-val is-chin" style={{ top: `${guides.chin.y * 100}%` }}>
+                        下巴 {percent(guides.chin.y)}
+                      </span>
+                    </>
                   ) : null}
                   {guides ? (
                     <span
@@ -1542,6 +1581,14 @@ export function IdPhotoV17Page() {
                       style={{ left: `${guides.crown.x * 100}%`, top: `${guides.crown.y * 100}%` }}
                       aria-hidden="true"
                     />
+                  ) : null}
+
+                  {/* ④ 头高读数：当前值 vs 目标区间，越界给警示色 */}
+                  {metrics ? (
+                    <span className={`v17-id-head-chip${headInBand ? " is-ok" : " is-warn"}`} role="status">
+                      头高 {percent(metrics.head_ratio)}
+                      <em>目标 {percent(band.head[0])}–{percent(band.head[1])}</em>
+                    </span>
                   ) : null}
                 </>
               ) : null}

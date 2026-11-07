@@ -876,6 +876,74 @@
   opacity: 0.22;
   pointer-events: none;
 }
+/* ── 标准比例带：钉在画布上的「目标区间」，不随人物移动 ────────────────── */
+.v17-scope .v17-id-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  background: rgba(16, 166, 160, 0.1);
+  border-top: 1px dashed rgba(16, 166, 160, 0.5);
+  border-bottom: 1px dashed rgba(16, 166, 160, 0.5);
+}
+.v17-scope .v17-id-band.is-chin {
+  background: rgba(16, 166, 160, 0.07);
+  border-color: rgba(16, 166, 160, 0.38);
+}
+.v17-scope .v17-id-band-label {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--teal-deep);
+  background: rgba(255, 255, 255, 0.72);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.v17-scope .v17-id-band-label.is-chin { color: var(--teal-deep); opacity: 0.82; }
+/* 实际位置的百分比读数：贴着那条会动的线，左侧显示，避免和右侧目标带标签撞 */
+.v17-scope .v17-id-guide-val {
+  position: absolute;
+  left: 4px;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: var(--crop);
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(16, 90, 88, 0.35);
+}
+/* 头高读数：当前值 vs 目标区间 */
+.v17-scope .v17-id-head-chip {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 2px 8px rgba(24, 72, 65, 0.14);
+  color: var(--ink-2);
+}
+.v17-scope .v17-id-head-chip em { font-style: normal; font-size: 9px; color: var(--faint); }
+.v17-scope .v17-id-head-chip.is-ok { color: var(--green); }
+.v17-scope .v17-id-head-chip.is-warn { color: var(--coral-text); }
 .v17-scope .v17-id-guide-mark {
   position: absolute;
   width: 5px;
