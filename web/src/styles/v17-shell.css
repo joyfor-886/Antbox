@@ -65,6 +65,9 @@
 .v17-scope .stage-empty .ic { width: 30px; height: 30px; color: var(--teal); opacity: 0.6; }
 .v17-scope .stage-empty b { color: var(--ink-2); font-size: 13px; font-weight: 500; }
 .v17-scope .stage-empty .btn-secondary { width: auto; height: 32px; padding: 0 14px; margin-top: 4px; }
+/* 画布里的「未检测到人像」等拒绝态：图标用警示色，区别于中性的空白态 */
+.v17-scope .v17-id-error .ic { color: var(--coral-text); opacity: 0.9; }
+.v17-scope .v17-id-error b { color: var(--coral-text); }
 .v17-scope .v17-margin {
   width: 100%;
   margin-top: 8px;

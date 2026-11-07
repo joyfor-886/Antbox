@@ -73,6 +73,15 @@ function queueTone(
   return { tone: "warn", label: item.handleId ? "待测算" : "待处理" }
 }
 
+/**
+ * 这条错误是不是「没检测到人像」。内核返回 PERSON_NOT_FOUND，文案里带「没检测到人脸 /
+ * 人像」。用来在画布里给「未检测到人像，请重新上传」的专门提示，而不是把所有处理失败
+ * 都说成同一句。
+ */
+function isNoPersonError(message: string): boolean {
+  return /PERSON_NOT_FOUND|没检测到人脸|未检测到人像|没有人脸|不是人像/.test(message)
+}
+
 export function IdPhotoV17Page() {
   const ws = useIdphotoWorkspaceContext()
   const {
@@ -1439,6 +1448,17 @@ export function IdPhotoV17Page() {
               ) : (
                 <p className="v17-preflight-idle">{sheetPreviewBusy ? "正在合成排版纸…" : "还没有可排版的成品"}</p>
               )}
+            </div>
+          ) : selectedError ? (
+            // 抠像/处理失败（最常见：没检测到人像）→ 画布里直接给明确提示 + 重新上传，
+            // 不把原始图当成成品展示（那会让人以为已经处理过了）。
+            <div className="stage-empty v17-id-empty v17-id-error" role="alert">
+              <Icon name="i-idphoto" />
+              <b>{isNoPersonError(selectedError) ? "未检测到人像，请重新上传" : "这张照片无法处理"}</b>
+              <span>{isNoPersonError(selectedError)
+                ? "证件照需要一张清晰的正脸人像照片。请换一张本人正面照，或重新拍一张再上传。"
+                : selectedError}</span>
+              <button type="button" className="btn-secondary" onClick={pick}>重新上传</button>
             </div>
           ) : wb.selected?.previewUrl ? (
             <div

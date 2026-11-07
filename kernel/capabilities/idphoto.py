@@ -327,8 +327,8 @@ def prepare(ctx, input: dict) -> dict:
         if not head_geom.detect_faces(ref.rgb):
             raise KernelError(
                 "PERSON_NOT_FOUND",
-                "这张图里没检测到人脸，先不抠图。证件照需要一张人像照片："
-                "请换一张正脸照，或确认上传的是本人照片。",
+                "未检测到人像，请重新上传。证件照需要一张清晰的正脸人像照片，"
+                "请换一张本人正面照，或重新拍一张再上传。",
                 retryable=False,
                 details={"reason": "person_not_found", **ref.describe()})
 
