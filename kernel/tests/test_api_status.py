@@ -71,10 +71,9 @@ def test_capability_domains_are_all_reported(report):
     assert docscan["toolbox.docscan.dewarp@1.0"] == "ready"
     assert docscan["toolbox.docscan.detect_curves@1.0"] == "ready"
     assert docscan["toolbox.docscan.dewarp_curves@1.0"] == "ready"
-    # 擦除内核已接线，但 C-2 的配套 UI 未集齐 → partial（内核可调、不算可交付）。
-    assert docscan["toolbox.docscan.erase_handwriting@1.0"] == "partial"
-    assert "not_implemented" in set(docscan.values())
-    assert "ready" in set(docscan.values()) and "partial" in set(docscan.values())
+    # 擦除：C-2 五件配套已齐 → ready。
+    assert docscan["toolbox.docscan.erase_handwriting@1.0"] == "ready"
+    assert "not_implemented" in set(docscan.values()) and "ready" in set(docscan.values())
 
 
 def test_dewarp_is_ready_even_without_torch(report):

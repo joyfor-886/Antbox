@@ -750,7 +750,7 @@ brief（`docscan/PROJECT-BRIEF.md`）保持需求真源地位，本文件不复�
 | Q4 | `generative.py` / `docs/generative-repair-design.md` 称 2026-10-22「正式突破生成式红线」 vs 本文件无记录 + `requirements.txt:35` 仍列「已实测淘汰」 | **按本文件 + requirements.txt：红线未突破**。生成式能力保持 `not_implemented` 桩、不装 torch/diffusers、不启用；`docs/generative-repair-design.md` 降为「未获批准的设计草案」，其「已突破」表述以本条为准 | 已裁定 2026-11-06（若要真突破须先改本节再动代码） |
 | Q5 | D-4 `:179-186`「不带 torch 就没有拉直」 vs spec / requirements「UVDoc ONNX 随包」 | 按**代码事实**：不带 torch 也能拉直；「界面不许装看不见」原则保留，`describeDewarp` 已接进页面、`not_available` 时显示「本版本不含此功能」 | 已对齐 + 前端已落实 |
 | Q6 | §5 `:189-199` 以本仓路径引用 Tailwind/shadcn/check:ui 精确行号 vs 本仓从未有这些文件 | 那些行号属 **Antot 侧 Web 仓**；本仓 v17 手写 CSS 壳无这些门禁，M4 接入时仍要遵守 | 已对齐（§5 加归属注记） |
-| Q7 | 能力表把 `erase_handwriting` 标 `ready` vs C-2「缺任何一条按不可交付处理」+ §13「M2 出口未闭合」 | **按 C-2 判「未交付」**：能力状态 `partial`（内核可调、不算可交付）。2026-11-07 已补 web 侧涂抹笔刷 + 擦除前后滑动对比 + 单页撤销（步数回退）；**仍缺**「恢复笔刷」（按区域还原误擦处）与「擦除前后分别导出」，故仍 `partial` | 已裁定；UI 部分落地，剩恢复笔刷 + 前后导出后可升 `ready` |
+| Q7 | 能力表把 `erase_handwriting` 标 `ready` vs C-2「缺任何一条按不可交付处理」+ §13「M2 出口未闭合」 | **2026-11-07 已补齐 C-2 五件配套**：涂抹笔刷 + 恢复笔刷（restore，从底图重算、区域精确还原）+ 单页撤销 + 擦除前后分别导出 + 原图不覆盖（以擦除前句柄为底）→ 能力状态已由 `partial` 升 `ready` | 已裁定 + 已交付 2026-11-07（§13 M2「结构性误擦 0」那条验收线仍待店主重写，与本条「是否可交付」是两回事） |
 | Q8 | `.gitignore:20-21` / 测试 docstring「样张不进版本库」 vs `samples/real` 25 张已跟踪（19 张许可未闭环） | **把 12 张来源不可溯源样张移出版本库**（挪至 gitignored 的 `_samples/untraceable/`，仅本机测试用）；仓库只留 13 张可溯源样张；artifact 保留历史记录，闸门只对磁盘上真有的样张活跑 | 已裁定 2026-11-06 |
 | Q9 | 测试数 109 / 448 / 459 / 实跑 458；「sys.frozen 一律未验证」 vs 11-04 已有 Windows 产物 | 统一改成**可追溯实跑记录**（§13 已更新）；3.13 冻结包仍未验证 | 已对齐 |
 

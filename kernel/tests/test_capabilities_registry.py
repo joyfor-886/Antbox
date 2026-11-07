@@ -128,11 +128,10 @@ def test_wired_docscan_capabilities_have_handlers():
         assert callable(cap.handler), f"{cap.ref} 标了 ready 却没接线"
         assert any(k in cap.note for k in ("geometry", "shared/pdf", "color", "erase"))
 
-    # 擦除：内核接线了但 C-2 配套 UI 未集齐 → partial，必须可调（有 handler）但不算 ready。
-    partial = [c for c in REGISTRY.by_module("docscan") if c.state == "partial"]
-    by_ref = {c.ref: c for c in partial}
-    assert "toolbox.docscan.erase_handwriting@1.0" in by_ref
-    assert callable(by_ref["toolbox.docscan.erase_handwriting@1.0"].handler)
+    # 擦除已升 ready（C-2 配套齐），handler 必须可调。
+    ready_by_ref = {c.ref: c for c in REGISTRY.by_module("docscan") if c.state == "ready"}
+    assert "toolbox.docscan.erase_handwriting@1.0" in ready_by_ref
+    assert callable(ready_by_ref["toolbox.docscan.erase_handwriting@1.0"].handler)
 
 
 def test_docscan_weight_table_is_registered_at_wiring_time():
@@ -212,4 +211,4 @@ def test_status_reports_the_capability_table(tmp_path):
     assert "toolbox.docscan.export_pdf@1.0" in refs
     assert report["capability_count"]["not_implemented"] >= 2
     assert report["capability_count"]["ready"] >= 7
-    assert report["capability_count"]["partial"] >= 1      # 擦除：内核可用、配套未集齐
+    assert "partial" in report["capability_count"]          # 计数键仍在（未来能力可用）

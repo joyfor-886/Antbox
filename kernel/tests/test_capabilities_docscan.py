@@ -699,7 +699,7 @@ def test_snap_curves_is_honest_on_a_featureless_image(ctx):
 
 # ═══════════════════════════ 手写擦除（半自动档） ═══════════════════════════
 ERASE = "toolbox.docscan.erase_handwriting@1.0"
-ERASE_KEYS = {"result", "width", "height", "applied", "reason", "strokes", "brush_px",
+ERASE_KEYS = {"result", "width", "height", "applied", "reason", "strokes", "restore_strokes", "brush_px",
               "dilate_px", "protection", "fill", "dpi", "source", "timings", "note"}
 
 
@@ -735,6 +735,35 @@ def test_erase_contract_shape_and_really_removes_pen(ctx):
     assert (d[far] <= 40).mean() > 0.97, "笔刷内的手写没被擦净"
 
 
+def test_restore_brush_unerases_only_the_restored_area(ctx):
+    """恢复笔刷：restore 区从擦除掩码扣掉、原样保留，其它擦除区照常擦净。
+
+    语义是「从底图重算」——页面会把擦除前原图 + 累计 brush + 累计 restore 一起送来，
+    所以恢复是精确区域还原，可反复。
+    """
+    data, printed, gt = erase_page()
+    stored = upload(ctx, data)
+    stroke_a = {"points": [[430, 40], [500, 25]], "radius": 8}   # 离线手写团
+    stroke_b = {"points": [[20, 180], [120, 85]], "radius": 8}   # 另一处
+    out = call(ctx, ERASE, {"image": stored.id, "brush": [stroke_a, stroke_b],
+                            "restore": [stroke_b]})
+    assert out["restore_strokes"] == 1
+    got = np.asarray(Image.open(ctx.staging.resolve(out["result"]["id"]).path).convert("RGB"))
+    orig = np.asarray(Image.open(stored.path).convert("RGB"))
+    # 恢复区(b) 必须与原图**逐位一致**（没被动过）；擦除区(a) 要比原图亮（手写被擦掉）。
+    assert np.array_equal(got[85:180, 20:125], orig[85:180, 20:125]), "恢复区被动了，应该原样保留"
+    assert got[25:60, 430:505].mean() > orig[25:60, 430:505].mean() + 10, "擦除区没被擦亮"
+
+
+def test_restore_everything_clears_the_erase_layer(ctx):
+    """把擦除区全用 restore 抵消掉 → applied=false（页面据此清空擦除层回原成品）。"""
+    data, _printed, _gt = erase_page()
+    stored = upload(ctx, data)
+    stroke = {"points": [[430, 40], [500, 25]], "radius": 8}
+    out = call(ctx, ERASE, {"image": stored.id, "brush": [stroke], "restore": [stroke]})
+    assert out["applied"] is False and out["reason"] == "ALL_RESTORED"
+
+
 def test_erase_protection_is_opt_in_and_defaults_off(ctx):
     """避开印刷线是**显式开关**：默认关（实测开机残留 16.9%），不许替用户默认打开。"""
     data, _printed, _gt = erase_page()
@@ -759,14 +788,11 @@ def test_erase_empty_brush_is_a_noop_not_an_error(ctx):
     assert np.array_equal(got, src), "空笔刷必须原样直通"
 
 
-def test_erase_is_registered_as_partial():
-    """内核已接线（handler 可调），但 C-2 的配套 UI 未集齐 → state=partial，不是 ready。
-
-    标 ready 会让验收误以为 M2 已出口；标 not_implemented 会让内核本身都调不了。两者都不对。
-    """
+def test_erase_is_registered_as_ready():
+    """C-2 五件配套（涂抹笔刷/恢复笔刷/撤销/擦除前后导出/原图不覆盖）现已齐 → ready。"""
     cap = [c for c in handlers.status_report()["capabilities"]
            if c["ref"] == "toolbox.docscan.erase_handwriting@1.0"]
-    assert len(cap) == 1 and cap[0]["state"] == "partial"
+    assert len(cap) == 1 and cap[0]["state"] == "ready"
     assert "笔刷" in cap[0]["note"] and "SAM2 吸附未接" in cap[0]["note"]
 
 
