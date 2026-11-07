@@ -114,9 +114,9 @@ export type RectifiedArtifact = {
   /** 增强成品（转扫描件观感）。导出/预览都优先用它。 */
   enhanced?: EnhancedArtifact | null
   /**
-   * 手写擦除成品（半自动档）。擦除是叠加动作：每次笔刷/恢复笔刷产出新 handle，
-   * `undoStack` 保留历史 handleId 供「撤销」回退（C-2 要求单页撤销 ≥3 步）。
-   * 只有擦除真的发生了（applied=true）才把 handle 当作最终成品优先级最高的一层。
+   * 手写擦除成品（半自动档）。擦除是**从底图重算**的：保留「擦」+「恢复」两批累计笔画，
+   * 每次编辑都从 `eraseBaseHandle`（擦除前的成品）重新跑，恢复笔刷是精确区域还原、不叠加伪影。
+   * 只有擦除真的发生了（applied=true）才把 handle 当最终成品优先级最高的一层。
    */
   erased?: {
     handleId: string
@@ -124,8 +124,13 @@ export type RectifiedArtifact = {
     applied: boolean
     strokes?: number
     ms?: number
-    /** 被擦除前的 handle 栈（栈顶 = 上一次状态），用于撤销。最多保留 10 步。 */
-    undoStack?: string[]
+    /** 擦除前的底图句柄（首次擦除时确定为当前成品，之后不变）。 */
+    eraseBaseHandle?: string
+    /** 累计「擦」笔画（成品像素坐标）。 */
+    brushStrokes?: Array<{ points: Array<[number, number]>; radius?: number }>
+    /** 累计「恢复」笔画（从擦除掩码里扣掉）。 */
+    restoreStrokes?: Array<{ points: Array<[number, number]>; radius?: number }>
+    avoidPrintedLines?: boolean
     /** 擦除前后对比用的「擦除前」预览（本地 objectURL 或内核 previewUrl）。 */
     beforeUrl?: string
   }
@@ -584,93 +589,119 @@ export function useDocscanWorkspace() {
    * 旧的进 `undoStack` 供撤销。返回是否真的改了东西（applied）—— 空笔刷不算改。
    * brush 坐标用的是成品像素坐标（与内核对齐，页面画布按实际尺寸映射）。
    */
-  const runErase = useCallback(
-    (
-      uid: string,
-      brush: Array<{ points: Array<[number, number]>; radius?: number }>,
-      opts?: { avoidPrintedLines?: boolean },
-    ) =>
-      enqueue(async () => {
-        const page = snapshot(uid)
-        const base = page ? artifactHandleOf(page) : null
-        if (!page || !page.rectified || !base) {
-          patch(uid, { notice: "这一页还没有校正成品：先跑找边/校正再擦除" })
-          return false
-        }
-        patch(uid, { status: "rectifying", error: null })
-        try {
-          const res = unwrap(await kernelClient.invoke<EraseResponse>(CAP_ERASE, {
-            image: base,
-            brush,
-            avoid_printed_lines: !!opts?.avoidPrintedLines,
-          }))
-          if (!res.applied) {
-            patch(uid, { status: page.status, notice: "没有圈到要擦的地方，成品未变" })
-            return false
-          }
-          const latest = snapshot(uid)?.rectified ?? page.rectified
-          const prevStack = latest.erased?.undoStack ?? []
-          const undoStack = [...prevStack, base].slice(-10)   // 最多留 10 步（≥C-2 的 3 步）
-          patch(uid, {
-            status: "ready",
-            notice: null,
-            rectified: {
-              ...latest,
-              erased: {
-                handleId: res.result.id,
-                previewUrl: res.result.previewUrl,
-                applied: true,
-                strokes: res.strokes,
-                ms: res.timings?.erase_ms,
-                undoStack,
-                beforeUrl: latest.erased?.beforeUrl ?? resultPreviewOf(page) ?? page.localUrl,
-              },
-            },
-          })
-          return true
-        } catch (err) {
-          const failure = toFailure(err)
-          patch(uid, {
-            status: page.status,
-            notice: isStaleHandleFailure(failure)
-              ? "临时凭据已过期：请重新校正这一页后再擦"
-              : `擦除失败：${failure.message}`,
-          })
-          return false
-        }
-      }),
-    [enqueue, patch, snapshot],
-  )
+  /**
+   * 手写擦除（C-2）：**始终从「擦除前的底图」重算**，把累计的「擦」+「恢复」两批笔画一起送。
+   * 这样恢复笔刷是精确的区域还原，不会叠加伪影；撤销也只需弹出最后一笔后重算。
+   * `resolveBase()` 返回当前底图句柄（无擦除时就是当前成品）。
+   */
+  type Brushes = Array<{ points: Array<[number, number]>; radius?: number }>
 
-  /** 撤销一步擦除：把 erased 回退到 undoStack 栈顶（没有历史就清空擦除层）。 */
-  const undoErase = useCallback(
-    (uid: string) => {
+  const recomputeErase = useCallback(
+    async (uid: string, brushList: Brushes, restoreList: Brushes, avoidPrintedLines: boolean) => {
       const page = snapshot(uid)
-      const rect = page?.rectified
-      if (!rect) return
-      const stack = rect.erased?.undoStack ?? []
-      if (stack.length === 0) {
-        // 没有历史：直接撤掉整个擦除层，回到上一成品
-        const { erased: _drop, ...rest } = rect
-        patch(uid, { rectified: { ...rest } })
-        return
+      const latest = page?.rectified
+      if (!page || !latest) return false
+      // 底图：首次擦除前就是当前成品；之后固定用 erased.eraseBaseHandle（不随每次擦除漂移）。
+      const baseHandle = latest.erased?.eraseBaseHandle ?? artifactHandleOf(page)
+      if (!baseHandle) {
+        patch(uid, { notice: "这一页还没有校正成品：先跑找边/校正再擦除" })
+        return false
       }
-      const top = stack[stack.length - 1]
-      const rest = stack.slice(0, -1)
-      patch(uid, {
-        rectified: {
-          ...rect,
-          erased: {
-            handleId: top,
-            previewUrl: kernelStagedUrl(top),
-            applied: true,
-            undoStack: rest,
-            beforeUrl: rect.erased?.beforeUrl,
+      patch(uid, { status: "rectifying", error: null })
+      try {
+        const res = unwrap(await kernelClient.invoke<EraseResponse>(CAP_ERASE, {
+          image: baseHandle,
+          brush: brushList,
+          restore: restoreList,
+          avoid_printed_lines: avoidPrintedLines,
+        }))
+        const cur = snapshot(uid)?.rectified ?? latest
+        if (!res.applied) {
+          // 全部被 restore 抵消（或没画）：清掉擦除层，回到原成品
+          const { erased: _drop, ...rest } = cur
+          patch(uid, { status: page.status, notice: "没有可擦的区域（可能都被恢复笔刷抵消了）", rectified: { ...rest } })
+          return false
+        }
+        patch(uid, {
+          status: "ready",
+          notice: null,
+          rectified: {
+            ...cur,
+            erased: {
+              handleId: res.result.id,
+              previewUrl: res.result.previewUrl,
+              applied: true,
+              strokes: res.strokes,
+              ms: res.timings?.erase_ms,
+              eraseBaseHandle: baseHandle,
+              brushStrokes: brushList,
+              restoreStrokes: restoreList,
+              avoidPrintedLines,
+              beforeUrl: cur.erased?.beforeUrl ?? resultPreviewOf(page) ?? page.localUrl,
+            },
           },
-        },
-      })
+        })
+        return true
+      } catch (err) {
+        const failure = toFailure(err)
+        patch(uid, {
+          status: page.status,
+          notice: isStaleHandleFailure(failure)
+            ? "临时凭据已过期：请重新校正这一页后再擦"
+            : `擦除失败：${failure.message}`,
+        })
+        return false
+      }
     },
     [patch, snapshot],
+  )
+
+  /** 追加一批「擦除」笔画并重算。 */
+  const runErase = useCallback(
+    (uid: string, brush: Brushes, opts?: { avoidPrintedLines?: boolean }) => {
+      const cur = snapshot(uid)?.rectified?.erased
+      const next = [...(cur?.brushStrokes ?? []), ...brush]
+      const restore = cur?.restoreStrokes ?? []
+      const avoid = opts?.avoidPrintedLines ?? cur?.avoidPrintedLines ?? false
+      return recomputeErase(uid, next, restore, avoid)
+    },
+    [recomputeErase, snapshot],
+  )
+
+  /** 追加一批「恢复」笔画（区域还原被误擦处）并重算。 */
+  const runRestore = useCallback(
+    (uid: string, restore: Brushes, opts?: { avoidPrintedLines?: boolean }) => {
+      const cur = snapshot(uid)?.rectified?.erased
+      const brush = cur?.brushStrokes ?? []
+      const next = [...(cur?.restoreStrokes ?? []), ...restore]
+      const avoid = opts?.avoidPrintedLines ?? cur?.avoidPrintedLines ?? false
+      return recomputeErase(uid, brush, next, avoid)
+    },
+    [recomputeErase, snapshot],
+  )
+
+  /** 撤销最后一笔（优先撤恢复，其次撤擦除），然后重算。 */
+  const undoErase = useCallback(
+    (uid: string) => {
+      const cur = snapshot(uid)?.rectified?.erased
+      if (!cur) return
+      const brush = cur.brushStrokes ?? []
+      const restore = cur.restoreStrokes ?? []
+      if (restore.length > 0) {
+        return recomputeErase(uid, brush, restore.slice(0, -1), cur.avoidPrintedLines ?? false)
+      }
+      if (brush.length > 0) {
+        return recomputeErase(uid, brush.slice(0, -1), restore, cur.avoidPrintedLines ?? false)
+      }
+      // 没有笔画了：清空擦除层
+      const page = snapshot(uid)
+      if (page?.rectified) {
+        const { erased: _drop, ...rest } = page.rectified
+        patch(uid, { rectified: { ...rest } })
+      }
+      return Promise.resolve(false)
+    },
+    [patch, recomputeErase, snapshot],
   )
 
   /**
@@ -1294,6 +1325,7 @@ export function useDocscanWorkspace() {
     },
     runDewarp,
     runErase,
+    runRestore,
     undoErase,
     detectCurves,
     snapCurves,

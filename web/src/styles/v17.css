@@ -4023,3 +4023,5 @@
   padding: 40px;
   color: var(--muted);
 }
+.v17-scope .v17-erase-stage.is-restore { cursor: cell; }
+.v17-scope .v17-erase-export { display: inline-flex; gap: 6px; }

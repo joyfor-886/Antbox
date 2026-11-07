@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import type { ScanPage } from "@/lib/docscan/use-docscan-workspace"
 import { resultPreviewOf } from "@/lib/docscan/use-docscan-workspace"
 import { useDocscanWorkspaceContext } from "@/lib/docscan/workspace-context"
-import { DEWARP_CHOICES, DEWARP_LABEL, describeDewarp, describeDocscanModels, ENHANCE_CHOICES, ENHANCE_LABEL, humanBytes, humanizeReasonDetail, PAPER_MM } from "@/lib/docscan/contract"
+import { DEWARP_CHOICES, DEWARP_LABEL, artifactDownloadUrl, describeDewarp, describeDocscanModels, ENHANCE_CHOICES, ENHANCE_LABEL, humanBytes, humanizeReasonDetail, PAPER_MM } from "@/lib/docscan/contract"
 import type { DocscanStatusReport } from "@/lib/docscan/contract"
 import { kernelClient } from "@/lib/kernel-client"
 import { useFileDrop } from "@/lib/file-drop"
@@ -531,8 +531,18 @@ export function DocScanV17Page() {
                   page={selected}
                   busy={selected.status === "rectifying"}
                   onErase={(strokes, opts) => ws.runErase(selected.uid, strokes, { avoidPrintedLines: opts.avoidPrintedLines })}
+                  onRestore={(strokes, opts) => ws.runRestore(selected.uid, strokes, { avoidPrintedLines: opts.avoidPrintedLines })}
                   onUndo={() => ws.undoErase(selected.uid)}
                   onBack={() => setEditorMode("correct")}
+                  onExport={(which) => {
+                    const ez = selected.rectified?.erased
+                    const url = which === "after" ? artifactDownloadUrl({ id: ez?.handleId }) : artifactDownloadUrl({ id: ez?.eraseBaseHandle })
+                    if (!url) return
+                    const a = document.createElement("a")
+                    a.href = url
+                    a.download = which === "after" ? `${selected.filename}-擦除后.png` : `${selected.filename}-擦除前.png`
+                    document.body.appendChild(a); a.click(); a.remove()
+                  }}
                 />
               ) : (
                 <V17CornerEditor

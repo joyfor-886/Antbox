@@ -8,53 +8,58 @@ import { UpscaleCompare } from "@/v17/UpscaleCompare"
  *
  * 组成（C-2 明列的配套，缺一不可）：
  *  - 涂抹笔刷：在成品图上画，坐标换算到**成品真实像素**后送内核；
- *  - 恢复笔刷：撤销最近一笔（内核无「反擦」能力，恢复靠回退到擦除前的 handle 栈）；
+ *  - 恢复笔刷：同一块画布切到「恢复」，把被误擦的地方还原（内核从掩码里扣掉）；
  *  - 擦除前后滑动对比：复用 UpscaleCompare 的分割线；
- *  - 单页撤销：runErase 的 undoStack（≥3 步）。
+ *  - 单页撤销：弹出最后一笔后从底图重算（可反复，≥3 步）。
  *
- * 不做自动检测（C-2：v1 不做训练、不自采，产品动作是店员圈选）。
+ * 内核侧擦除是「从底图重算」的：页面只累计 brush/restore 两批笔画，每次编辑都重发，
+ * 所以恢复是精确区域还原，不会叠加伪影。不做自动检测（C-2：v1 不训练、不自采）。
  */
 type Stroke = { points: Array<[number, number]>; radius: number }
 
 const BRUSH_RADIUS_PX = 12
-const MIN_POINT_DIST = 3          // 同一笔里相邻采样点最小间距（成品像素），避免点太密
+const MIN_POINT_DIST = 3
 
 export function V17EraseEditor({
   page,
   busy,
   onErase,
+  onRestore,
   onUndo,
   onBack,
+  onExport,
 }: {
   page: ScanPage
   busy: boolean
-  /** 提交一批笔画（成品像素坐标）；返回是否真的改了成品。 */
+  /** 提交一批「擦除」笔画（成品像素坐标）；返回是否真的改了成品。 */
   onErase: (strokes: Stroke[], opts: { avoidPrintedLines: boolean }) => Promise<boolean>
+  /** 提交一批「恢复」笔画（从擦除掩码里扣掉）。 */
+  onRestore: (strokes: Stroke[], opts: { avoidPrintedLines: boolean }) => Promise<boolean>
   onUndo: () => void
   onBack: () => void
+  /** 单独导出：擦除前 / 擦除后 两种成品（C-2「擦除前后都能单独导出」）。 */
+  onExport: (which: "before" | "after") => void
 }) {
   const rect = page.rectified
   const erased = rect?.erased
-  // 当前用于「擦除」的底图：优先已擦结果，否则就是普通成品。
   const baseUrl = erased?.applied ? erased.previewUrl : undefined
   const canvasRef = useRef<HTMLDivElement>(null)
-  const [strokes, setStrokes] = useState<Stroke[]>([])
   const drawing = useRef<{ points: Array<[number, number]>; radius: number } | null>(null)
   const [live, setLive] = useState<Stroke | null>(null)
+  const [mode, setMode] = useState<"erase" | "restore" | "compare">("erase")
   const [avoidLines, setAvoidLines] = useState(false)
-  const [mode, setMode] = useState<"erase" | "compare">("erase")
 
   const dims = rect ? { width: rect.width, height: rect.height } : null
-  const canUndo = (erased?.undoStack?.length ?? 0) > 0 || !!erased?.applied
+  const totalStrokes = (erased?.brushStrokes?.length ?? 0) + (erased?.restoreStrokes?.length ?? 0)
+  const canUndo = !!erased?.applied && totalStrokes > 0
 
-  // 换页时清空未提交笔画
   useEffect(() => {
-    setStrokes([])
     setLive(null)
     drawing.current = null
-  }, [page.uid])
+    setMode("erase")
+    setAvoidLines(!!erased?.avoidPrintedLines)
+  }, [page.uid])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** 把屏幕坐标换算成成品真实像素。 */
   const toImagePt = useCallback((clientX: number, clientY: number): [number, number] | null => {
     const el = canvasRef.current
     if (!el || !dims) return null
@@ -89,25 +94,19 @@ export function V17EraseEditor({
     if (pt) addPoint(pt)
   }
 
-  const endStroke = (e: React.PointerEvent) => {
+  // 松手即提交这一笔（擦或恢复）—— 不攒批，操作直觉、每笔可撤销。
+  const endStroke = async (e: React.PointerEvent) => {
     if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
     const cur = drawing.current
     drawing.current = null
     setLive(null)
-    if (cur && cur.points.length > 0) {
-      setStrokes((prev) => [...prev, { points: cur.points, radius: cur.radius }])
-    }
+    if (!cur || cur.points.length === 0) return
+    const stroke: Stroke = { points: cur.points, radius: cur.radius }
+    if (mode === "restore") await onRestore([stroke], { avoidPrintedLines: avoidLines })
+    else await onErase([stroke], { avoidPrintedLines: avoidLines })
   }
-
-  const submit = async () => {
-    if (busy || strokes.length === 0) return
-    const ok = await onErase(strokes, { avoidPrintedLines: avoidLines })
-    if (ok) setStrokes([])
-  }
-
-  const clearStrokes = () => { setStrokes([]); setLive(null) }
 
   if (!rect || !dims) {
     return (
@@ -119,21 +118,22 @@ export function V17EraseEditor({
   }
 
   const imgUrl = baseUrl ?? rect.enhanced?.previewUrl ?? rect.dewarped?.previewUrl ?? rect.previewUrl ?? page.localUrl
+  const brushColor = mode === "restore" ? "rgba(60,140,230,.55)" : "rgba(230,80,60,.55)"
 
   return (
     <div className="v17-erase-editor">
       <div className="v17-erase-toolbar" role="group" aria-label="擦除工具">
-        <div className="seg mini" role="group" aria-label="视图">
-          <button type="button" className={mode === "erase" ? "is-on" : ""} onClick={() => setMode("erase")}>涂抹</button>
+        <div className="seg mini" role="group" aria-label="笔刷 / 视图">
+          <button type="button" className={mode === "erase" ? "is-on" : ""} onClick={() => setMode("erase")}>涂抹擦除</button>
+          <button type="button" className={mode === "restore" ? "is-on" : ""} onClick={() => setMode("restore")} disabled={!erased?.applied}>恢复</button>
           <button type="button" className={mode === "compare" ? "is-on" : ""} onClick={() => setMode("compare")} disabled={!erased?.applied}>前后对比</button>
         </div>
         <label className="v17-erase-avoid">
           <input type="checkbox" checked={avoidLines} onChange={(e) => setAvoidLines(e.target.checked)} />
-          <span>保护印刷线（开启后更不容易擦断下划线，但手写可能擦不干净）</span>
+          <span>保护印刷线（更不容易擦断下划线，但手写可能擦不干净）</span>
         </label>
         <div className="v17-erase-spacer" />
-        <button type="button" className="v17-model-btn is-quiet" onClick={onUndo} disabled={busy || !canUndo} title="撤销上一步擦除">撤销</button>
-        <button type="button" className="v17-model-btn is-quiet" onClick={clearStrokes} disabled={busy || strokes.length === 0}>清空笔画</button>
+        <button type="button" className="v17-model-btn is-quiet" onClick={onUndo} disabled={busy || !canUndo} title="撤销上一笔">撤销</button>
         <button type="button" className="v17-model-btn is-quiet" onClick={onBack}>返回</button>
       </div>
 
@@ -149,27 +149,26 @@ export function V17EraseEditor({
       ) : (
         <div
           ref={canvasRef}
-          className={`v17-erase-stage${busy ? " is-busy" : ""}`}
+          className={`v17-erase-stage${busy ? " is-busy" : ""}${mode === "restore" ? " is-restore" : ""}`}
           style={{ aspectRatio: `${dims.width} / ${dims.height}` }}
           onPointerDown={startStroke}
           onPointerMove={moveStroke}
           onPointerUp={endStroke}
           onPointerCancel={endStroke}
-          title="用手指/鼠标涂掉要擦掉的手写"
+          title={mode === "restore" ? "涂回被误擦的地方（恢复）" : "涂抹要擦掉的手写"}
         >
           {imgUrl ? <img className="v17-erase-image" src={imgUrl} alt="待擦成品" draggable={false} /> : null}
           <svg className="v17-erase-overlay" viewBox={`0 0 ${dims.width} ${dims.height}`} preserveAspectRatio="none" aria-hidden="true">
-            {[...strokes, ...(live ? [live] : [])].map((s, i) => (
+            {live ? (
               <polyline
-                key={i}
-                points={s.points.map(([x, y]) => `${x},${y}`).join(" ")}
+                points={live.points.map(([x, y]) => `${x},${y}`).join(" ")}
                 fill="none"
-                stroke="rgba(230,80,60,.55)"
-                strokeWidth={s.radius * 2}
+                stroke={brushColor}
+                strokeWidth={live.radius * 2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
-            ))}
+            ) : null}
           </svg>
           {busy ? <div className="v17-erase-busy">处理中…</div> : null}
         </div>
@@ -177,15 +176,14 @@ export function V17EraseEditor({
 
       <div className="v17-erase-footer">
         <span>
-          {strokes.length > 0
-            ? `待擦 ${strokes.length} 笔（尚未提交）`
-            : erased?.applied
-              ? `已擦过 ${erased.strokes ?? 0} 笔；可继续涂或撤销`
-              : "在图上涂掉手写答案，点「擦除」提交"}
+          {erased?.applied
+            ? `已擦 ${erased.strokes ?? 0} 笔；${mode === "restore" ? "涂回的会从擦除区扣掉" : "可继续涂或撤销"}`
+            : "在图上涂掉手写答案，每一笔即时生效"}
         </span>
-        <button type="button" className="btn-primary" onClick={() => void submit()} disabled={busy || strokes.length === 0}>
-          {busy ? "擦除中…" : "擦除"}
-        </button>
+        <span className="v17-erase-export">
+          <button type="button" className="v17-model-btn is-quiet" onClick={() => onExport("before")} disabled={!erased?.applied}>导出擦前</button>
+          <button type="button" className="v17-model-btn is-quiet" onClick={() => onExport("after")} disabled={!erased?.applied}>导出擦后</button>
+        </span>
       </div>
     </div>
   )
