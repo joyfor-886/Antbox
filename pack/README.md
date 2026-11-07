@@ -28,8 +28,7 @@ py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple ^
     numpy pillow opencv-python-headless "rembg[cpu]" pymatting scikit-image scipy ^
     numba llvmlite piexif jsonschema platformdirs pooch requests packaging ^
-    pillow-heif pypdfium2 onnxruntime pyinstaller
-
+    pypdfium2 onnxruntime pyinstaller
 rem 2) 出 exe（产物在 pack\dist\anttoolbox-kernel\）
 .venv\Scripts\pyinstaller.exe pack\anttoolbox-kernel.spec --noconfirm
 
@@ -45,9 +44,10 @@ rem 3) 拼包 + 压 zip（产物在 pack\release\anttoolbox-kernel.zip）
 
 几个依赖为什么在名单上：
 
-- `pillow-heif` / `pypdfium2`：D-3 决定读 HEIC 与 PDF 首页就要起这两个（各几 MB）。没装也不拦
-  构建，内核如实回 `missing_dependency`，spec 里对应的 `collect_dynamic_libs`/`hiddenimports`
-  自动跳过。
+- `pypdfium2`：D-3 决定读 PDF 首页要起它（几 MB，BSD-3 + PDFium/BSD-3、无 GPL，**随包**）。
+  `pillow-heif` **不在名单里**：它的源码是 BSD-3、但二进制 wheel 是 GPLv2（捆 libheif/libde265/x265），
+  随闭源产品分发有合规风险，故 HEIC 不随包，缺依赖时内核如实回 `missing_dependency` 并给
+  「自行安装 / 让家长改存 JPG」两条路（见 ANTBOX.md D-3 2026-11-07 更新）。
 - `opencv-python-headless` 而不是 `opencv-python`：内核没有 GUI，headless 少拖一套窗口栈。
 - **名单里没有 torch**，见第三节。
 

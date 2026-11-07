@@ -922,10 +922,9 @@ def register(reg: Registry) -> None:
                  "auto 只在彩色/灰度分路，bw 必须显式选择（C-3）；white=灰世界白平衡、"
                  "shadow=强去阴影、contrast=高对比，三档都是显式预设；无模型（§6.8）")
 
-    # state=partial：内核已接线、可调，但 C-2「配套必须有涂抹笔刷 / 恢复笔刷 / 单页撤销
-    # ≥3 步 / 擦除前后单独导出」这四项 web 侧只做出四角手柄，按 C-2「缺任何一条按不可交付
-    # 处理」判**未交付**。故不能标 ready（会误导验收以为 M2 已出口）；也不标 not_implemented
-    # （那会连内核都调不了）。见 ANTBOX.md §14.2 台账 Q7。
+    # state=ready：C-2 五件配套已齐（涂抹/恢复笔刷 + 单页撤销 + 擦除前后分别导出 + 原图不覆盖）。
+    # 早先是 partial（当时 web 侧只有四角手柄、缺配套），2026-11-07 补齐后升 ready。
+    # 与 §13「结构性误擦 0」那条质量验收线是两回事：那条待店主重写为可测线（见 §11 M2 / §14.2 Q7）。
     reg.add(name="toolbox.docscan.erase_handwriting", version="1.0", module=MODULE,
             title="手写擦除（半自动档：涂抹笔刷 + 恢复笔刷 + NS 填补）", handler=erase_handwriting,
             weights=(), state="ready",
