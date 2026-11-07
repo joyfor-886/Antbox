@@ -3924,3 +3924,102 @@
 /* 文件仓入口在本批数量变化时保持单行，不要把“本批”拆成两行 */
 .v17-scope .file-toggle { flex: none; white-space: nowrap; }
 .v17-scope .file-toggle-label { white-space: nowrap; }
+
+/* ── 手写擦除编辑器（C-2 半自动档）──────────────────────────────────────── */
+.v17-scope .v17-editor-mode {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px 0;
+}
+.v17-scope .v17-editor-mode button {
+  font-size: var(--ui-text-xs, 12px);
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.v17-scope .v17-editor-mode button.is-on {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: #fff;
+}
+.v17-scope .v17-editor-mode button:disabled { opacity: .45; cursor: not-allowed; }
+
+.v17-scope .v17-erase-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  min-height: 0;
+  flex: 1;
+}
+.v17-scope .v17-erase-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.v17-scope .v17-erase-avoid {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--ui-text-2xs, 11px);
+  color: var(--muted);
+}
+.v17-scope .v17-erase-spacer { flex: 1; }
+.v17-scope .v17-erase-stage {
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  background: var(--surface-control);
+  border-radius: 8px;
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+}
+.v17-scope .v17-erase-stage.is-busy { cursor: progress; }
+.v17-scope .v17-erase-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+}
+.v17-scope .v17-erase-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.v17-scope .v17-erase-busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,.18);
+  color: #fff;
+  font-size: var(--ui-text-sm, 13px);
+}
+.v17-scope .v17-erase-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--ui-text-2xs, 11px);
+  color: var(--muted);
+}
+.v17-scope .v17-erase-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px;
+  color: var(--muted);
+}

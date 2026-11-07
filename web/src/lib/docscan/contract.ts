@@ -13,6 +13,7 @@ export const CAP_DETECT_CURVES = "toolbox.docscan.detect_curves@1.0"
 export const CAP_SNAP_CURVES = "toolbox.docscan.snap_curves@1.0"
 export const CAP_DEWARP_CURVES = "toolbox.docscan.dewarp_curves@1.0"
 export const CAP_ENHANCE = "toolbox.docscan.classify_enhance@1.0"
+export const CAP_ERASE = "toolbox.docscan.erase_handwriting@1.0"
 
 /**
  * 增强档位。`photo` 是纯前端档（不上送内核，保持校正后的原样）；
@@ -252,6 +253,22 @@ export type EnhanceResponse = {
   reason?: string | null
   metrics?: { black_point?: number; white_point?: number; mean_gain?: number }
   timings?: { enhance_ms?: number }
+  note?: string
+}
+
+export type EraseResponse = {
+  result: { id: string; previewUrl?: string; bytes?: number }
+  width: number
+  height: number
+  applied: boolean
+  reason?: string | null
+  strokes: number
+  brush_px: number
+  dilate_px: number
+  protection: { enabled: boolean; n_rules: number; protected_px: number; removed_px: number; components: Array<{ rule?: string }> }
+  fill: { method: string; radius: number; n_regions: number; ms: number }
+  dpi: number
+  timings?: { erase_ms?: number }
   note?: string
 }
 

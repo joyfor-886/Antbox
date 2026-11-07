@@ -24,6 +24,7 @@ import {
   CAP_DEWARP,
   CAP_DEWARP_CURVES,
   CAP_ENHANCE,
+  CAP_ERASE,
   CAP_EXPORT,
   CAP_RECTIFY,
   CAP_SNAP_CURVES,
@@ -42,6 +43,7 @@ import {
   type EnhanceMode,
   type EnhancePreset,
   type EnhanceResponse,
+  type EraseResponse,
   type ExportResponse,
   type Fit,
   type ImageDims,
@@ -111,6 +113,22 @@ export type RectifiedArtifact = {
   }
   /** 增强成品（转扫描件观感）。导出/预览都优先用它。 */
   enhanced?: EnhancedArtifact | null
+  /**
+   * 手写擦除成品（半自动档）。擦除是叠加动作：每次笔刷/恢复笔刷产出新 handle，
+   * `undoStack` 保留历史 handleId 供「撤销」回退（C-2 要求单页撤销 ≥3 步）。
+   * 只有擦除真的发生了（applied=true）才把 handle 当作最终成品优先级最高的一层。
+   */
+  erased?: {
+    handleId: string
+    previewUrl?: string
+    applied: boolean
+    strokes?: number
+    ms?: number
+    /** 被擦除前的 handle 栈（栈顶 = 上一次状态），用于撤销。最多保留 10 步。 */
+    undoStack?: string[]
+    /** 擦除前后对比用的「擦除前」预览（本地 objectURL 或内核 previewUrl）。 */
+    beforeUrl?: string
+  }
 }
 
 export type ScanPage = {
@@ -166,6 +184,10 @@ function nextUid(): string {
 }
 
 const ACCEPT = /^image\/(jpeg|pjpeg|png|webp)$/i
+// §F1 / D-3：PDF 随包可读（pypdfium2）；HEIC 不随包（pillow-heif 二进制是 GPLv2），
+// 允许导入但会在内核侧如实回「缺依赖 + 让家长改存 JPG」。前端按扩展名放行，
+// 不因为 MIME 缺失（HEIC 常被浏览器报成空 type）就误拒。
+const ACCEPT_EXTRA_EXT = /\.(heic|heif|pdf)$/i
 
 /** F1：微信另存的文件名自带时间戳（mmexport…、微信图片_YYYYMMDDHHMMSS…），按名排就是页序。 */
 function byImportOrder(a: File, b: File): number {
@@ -176,24 +198,30 @@ export function filterImages(incoming: FileList | File[]): { keep: File[]; rejec
   const keep: File[] = []
   const rejected: string[] = []
   for (const file of Array.from(incoming)) {
-    const okType = ACCEPT.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
+    const okType =
+      ACCEPT.test(file.type) ||
+      /\.(jpe?g|png|webp)$/i.test(file.name) ||
+      ACCEPT_EXTRA_EXT.test(file.name)
     if (okType) keep.push(file)
-    else rejected.push(`${file.name || "（无文件名）"}：只收 JPEG / PNG / WebP（HEIC、PDF 请在系统里先转成 JPG）`)
+    else rejected.push(`${file.name || "（无文件名）"}：只收 JPEG / PNG / WebP / PDF / HEIC`)
   }
   return { keep: keep.sort(byImportOrder), rejected }
 }
 
 export function artifactHandleOf(page: ScanPage): string | null {
-  // 增强是最后一道工序（几何之后），所以它最贴近导出成品。
-  // 拉直层 `applied=false` 时只证明「检测过、判定不用拉」，绝不能当作成品句柄。
+  // 优先级从最贴成品往下：擦除(真发生) > 增强 > 拉直(真发生) > 校正。
+  // 擦除和增强都是几何之后的终态工序；拉直 `applied=false` 只证明「判定不用拉」，不算成品。
+  const erased = page.rectified?.erased?.applied ? page.rectified.erased.handleId : null
   const dewarp = page.rectified?.dewarped?.applied ? page.rectified.dewarped.handleId : null
-  return page.rectified?.enhanced?.handleId ?? dewarp ?? page.rectified?.handleId ?? null
+  return erased ?? page.rectified?.enhanced?.handleId ?? dewarp ?? page.rectified?.handleId ?? null
 }
 
 /** 界面缩略图/结果预览用的回显图；成品大图另走 `artifactDownloadUrl`。 */
 export function resultPreviewOf(page: ScanPage): string | null {
+  const erased = page.rectified?.erased?.applied ? page.rectified.erased.previewUrl : null
   const dewarp = page.rectified?.dewarped?.applied ? page.rectified.dewarped.previewUrl : null
-  return page.rectified?.enhanced?.previewUrl
+  return erased
+    ?? page.rectified?.enhanced?.previewUrl
     ?? dewarp
     ?? page.rectified?.previewUrl
     ?? null
@@ -548,6 +576,101 @@ export function useDocscanWorkspace() {
       })
     },
     [applyEnhance, applyRectify, enqueue, fail, patch, rectifyWith, snapshot],
+  )
+
+  // ── 手写擦除（C-2 半自动档：笔刷 → 7px 外扩 → NS 填补）──────────────────
+  /**
+   * 在**当前最终成品**上擦除（几何+增强之后的 handle）。每次调用产出一个新 handle，
+   * 旧的进 `undoStack` 供撤销。返回是否真的改了东西（applied）—— 空笔刷不算改。
+   * brush 坐标用的是成品像素坐标（与内核对齐，页面画布按实际尺寸映射）。
+   */
+  const runErase = useCallback(
+    (
+      uid: string,
+      brush: Array<{ points: Array<[number, number]>; radius?: number }>,
+      opts?: { avoidPrintedLines?: boolean },
+    ) =>
+      enqueue(async () => {
+        const page = snapshot(uid)
+        const base = page ? artifactHandleOf(page) : null
+        if (!page || !page.rectified || !base) {
+          patch(uid, { notice: "这一页还没有校正成品：先跑找边/校正再擦除" })
+          return false
+        }
+        patch(uid, { status: "rectifying", error: null })
+        try {
+          const res = unwrap(await kernelClient.invoke<EraseResponse>(CAP_ERASE, {
+            image: base,
+            brush,
+            avoid_printed_lines: !!opts?.avoidPrintedLines,
+          }))
+          if (!res.applied) {
+            patch(uid, { status: page.status, notice: "没有圈到要擦的地方，成品未变" })
+            return false
+          }
+          const latest = snapshot(uid)?.rectified ?? page.rectified
+          const prevStack = latest.erased?.undoStack ?? []
+          const undoStack = [...prevStack, base].slice(-10)   // 最多留 10 步（≥C-2 的 3 步）
+          patch(uid, {
+            status: "ready",
+            notice: null,
+            rectified: {
+              ...latest,
+              erased: {
+                handleId: res.result.id,
+                previewUrl: res.result.previewUrl,
+                applied: true,
+                strokes: res.strokes,
+                ms: res.timings?.erase_ms,
+                undoStack,
+                beforeUrl: latest.erased?.beforeUrl ?? resultPreviewOf(page) ?? page.localUrl,
+              },
+            },
+          })
+          return true
+        } catch (err) {
+          const failure = toFailure(err)
+          patch(uid, {
+            status: page.status,
+            notice: isStaleHandleFailure(failure)
+              ? "临时凭据已过期：请重新校正这一页后再擦"
+              : `擦除失败：${failure.message}`,
+          })
+          return false
+        }
+      }),
+    [enqueue, patch, snapshot],
+  )
+
+  /** 撤销一步擦除：把 erased 回退到 undoStack 栈顶（没有历史就清空擦除层）。 */
+  const undoErase = useCallback(
+    (uid: string) => {
+      const page = snapshot(uid)
+      const rect = page?.rectified
+      if (!rect) return
+      const stack = rect.erased?.undoStack ?? []
+      if (stack.length === 0) {
+        // 没有历史：直接撤掉整个擦除层，回到上一成品
+        const { erased: _drop, ...rest } = rect
+        patch(uid, { rectified: { ...rest } })
+        return
+      }
+      const top = stack[stack.length - 1]
+      const rest = stack.slice(0, -1)
+      patch(uid, {
+        rectified: {
+          ...rect,
+          erased: {
+            handleId: top,
+            previewUrl: kernelStagedUrl(top),
+            applied: true,
+            undoStack: rest,
+            beforeUrl: rect.erased?.beforeUrl,
+          },
+        },
+      })
+    },
+    [patch, snapshot],
   )
 
   /**
@@ -1170,6 +1293,8 @@ export function useDocscanWorkspace() {
       if (page?.quad) runRectify(uid, page.quad, { edited: page.quadEdited })
     },
     runDewarp,
+    runErase,
+    undoErase,
     detectCurves,
     snapCurves,
     runCurves,

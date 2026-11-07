@@ -12,6 +12,7 @@ import { V17Shell, V17Statusbar } from "@/v17/V17Shell"
 import { V17BatchProgress, V17DrawerRow, V17FilePane, V17FileRow, V17Fold, V17Inspector } from "@/v17/V17Panes"
 import { V17Button } from "@/v17/Button"
 import { V17CornerEditor } from "@/v17/V17CornerEditor"
+import { V17EraseEditor } from "@/v17/V17EraseEditor"
 import { Icon } from "@/v17/sprite"
 
 type View = "list" | "grid"
@@ -70,6 +71,8 @@ export function DocScanV17Page() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [deleteArmed, setDeleteArmed] = useState(false)
   const [resultNonce, setResultNonce] = useState(0)
+  /** 编辑区视图：校正 / 擦除。擦除只在已有校正成品时可用。 */
+  const [editorMode, setEditorMode] = useState<"correct" | "erase">("correct")
   const [dropUid, setDropUid] = useState<string | null>(null)
   const [folds, setFolds] = useState({ correct: true, enhance: true, dewarp: true, paper: true, batch: false })
   const toggleFold = (key: keyof typeof folds) => setFolds((cur) => ({ ...cur, [key]: !cur[key] }))
@@ -258,7 +261,7 @@ export function DocScanV17Page() {
       <input
         ref={inputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf"
         multiple
         hidden
         onChange={(e) => {
@@ -269,7 +272,7 @@ export function DocScanV17Page() {
       <input
         ref={folderInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf"
         multiple
         hidden
         {...{ webkitdirectory: "" }}
@@ -512,18 +515,40 @@ export function DocScanV17Page() {
         </aside>
         <div className="v17-scan-editor">
           {selected ? (
-            <V17CornerEditor
-              page={selected}
-              onChange={(quad) => ws.setLiveQuad(selected.uid, quad)}
-              onCommit={(quad) => ws.commitQuad(selected.uid, quad)}
-              onRectify={() => { if (selected.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
-              onApplyCurves={(curves) => ws.runCurves(selected.uid, curves)}
-              onDetectCurves={(quad) => ws.detectCurves(selected.uid, quad)}
-              onSnapCurves={(curves, quad) => ws.snapCurves(selected.uid, curves, quad)}
-              rectifying={selected.status === "rectifying"}
-              rectifyDisabled={!selected.quad}
-              resultNonce={resultNonce}
-            />
+            <>
+              <div className="v17-editor-mode" role="group" aria-label="编辑模式">
+                <button type="button" className={editorMode === "correct" ? "is-on" : ""} onClick={() => setEditorMode("correct")}>校正</button>
+                <button
+                  type="button"
+                  className={editorMode === "erase" ? "is-on" : ""}
+                  onClick={() => setEditorMode("erase")}
+                  disabled={!selected.rectified}
+                  title={selected.rectified ? "在成品上涂掉手写" : "先校正出成品再擦除"}
+                >擦除手写</button>
+              </div>
+              {editorMode === "erase" && selected.rectified ? (
+                <V17EraseEditor
+                  page={selected}
+                  busy={selected.status === "rectifying"}
+                  onErase={(strokes, opts) => ws.runErase(selected.uid, strokes, { avoidPrintedLines: opts.avoidPrintedLines })}
+                  onUndo={() => ws.undoErase(selected.uid)}
+                  onBack={() => setEditorMode("correct")}
+                />
+              ) : (
+                <V17CornerEditor
+                  page={selected}
+                  onChange={(quad) => ws.setLiveQuad(selected.uid, quad)}
+                  onCommit={(quad) => ws.commitQuad(selected.uid, quad)}
+                  onRectify={() => { if (selected.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
+                  onApplyCurves={(curves) => ws.runCurves(selected.uid, curves)}
+                  onDetectCurves={(quad) => ws.detectCurves(selected.uid, quad)}
+                  onSnapCurves={(curves, quad) => ws.snapCurves(selected.uid, curves, quad)}
+                  rectifying={selected.status === "rectifying"}
+                  rectifyDisabled={!selected.quad}
+                  resultNonce={resultNonce}
+                />
+              )}
+            </>
           ) : (
             <div className="stage-empty">
               <Icon name="i-corners" />
