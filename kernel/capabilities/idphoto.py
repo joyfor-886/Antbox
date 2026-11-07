@@ -318,6 +318,20 @@ def prepare(ctx, input: dict) -> dict:
     dpi = int(_num(input.get("dpi"), 300, name="dpi", lo=72, hi=1200))
     target = _trap_system_exit(sb.parse_size, str(input.get("size") or "keep"))
 
+    # 人像检测前置（2026-11-07）：先确认图里有人脸，再跑昂贵的抠图。
+    # 此前 prepare 对任何上传图都直接抠图，风景/文档也会被抠出一块「人像」。
+    # 门禁只在 YuNet 权重在位时生效；缺权重按硬约束降级（不门禁、保持旧行为），
+    # 不因装机缺东西把整条流程堵死。检不到脸 = 算法判不出来（algorithm 域），
+    # 产品动作是「换一张人像照」，不是报错重启。
+    if paths.weight_path(head_geom.YUNET_WEIGHT, "idphoto") is not None:
+        if not head_geom.detect_faces(ref.rgb):
+            raise KernelError(
+                "PERSON_NOT_FOUND",
+                "这张图里没检测到人脸，先不抠图。证件照需要一张人像照片："
+                "请换一张正脸照，或确认上传的是本人照片。",
+                retryable=False,
+                details={"reason": "person_not_found", **ref.describe()})
+
     _require_weight(model)
     alpha = _alpha_for(ref, model, post=post)
     old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)

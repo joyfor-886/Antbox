@@ -434,10 +434,54 @@ def test_prepare_returns_full_res_transparent_master_and_head_geometry(ctx, monk
     assert data["person_h"] > 0 and data["bbox"][2] > data["bbox"][0]
 
 
-def test_prepare_flat_image_is_needs_review(ctx, monkeypatch):
-    """母版的前提是有人像；给一张纯色图时必须是 NEEDS_REVIEW，不是内部错误。"""
+def test_prepare_gates_on_face_before_matting(ctx, monkeypatch):
+    """人像检测前置（2026-11-07）：没人脸的图必须在抠图**之前**被拒，
+    不能先跑昂贵的 MODNet 再兜底。用 _alpha_for 炸断言证明抠图根本没被调用。"""
+    if not YUNET_WEIGHT:
+        pytest.skip("缺 YuNet 权重，门禁不生效（降级路径另测）")
+
+    def no_matting(*a, **k):
+        raise AssertionError("没人脸时不该跑到抠图")
+
+    monkeypatch.setattr("kernel.capabilities.idphoto._alpha_for", no_matting)
+    stored = upload(ctx, solid())          # 纯色图，无人脸
+    with pytest.raises(KernelError) as ex:
+        call_error(ctx, "toolbox.idphoto.prepare@1", {"image": stored.id})
+    assert ex.value.code == "PERSON_NOT_FOUND"
+    assert ex.value.domain == "algorithm"
+    assert ex.value.retryable is False
+
+
+def test_prepare_face_gate_degrades_when_yunet_absent(ctx, monkeypatch):
+    """缺 YuNet 权重时门禁降级（硬约束：缺权重不堵死流程），回到旧的抠图兜底路径。"""
     if not WEIGHTS_PRESENT:
         pytest.skip("没挂 modnet 权重")
+    real_weight_path = paths.weight_path
+
+    def no_yunet(fname, module=None, *a, **k):
+        if fname == head_geom.YUNET_WEIGHT:
+            return None
+        return real_weight_path(fname, module, *a, **k)
+
+    monkeypatch.setattr("kernel.capabilities.idphoto.paths.weight_path", no_yunet)
+    monkeypatch.setattr("kernel.engine.idphoto.swap_bg.shrink_alpha",
+                        lambda a, px: np.zeros_like(np.asarray(a, np.float32)))
+    stored = upload(ctx, solid())
+    with pytest.raises(KernelError) as ex:
+        call_error(ctx, "toolbox.idphoto.prepare@1", {"image": stored.id})
+    # 门禁跳过 → 走到抠图像素不足的旧兜底
+    assert ex.value.code == "NEEDS_REVIEW"
+    assert ex.value.domain == "algorithm"
+
+
+def test_prepare_flat_image_is_needs_review(ctx, monkeypatch):
+    """绕过人脸门禁后，抠图像素不足仍必须是 NEEDS_REVIEW，不是内部错误。"""
+    if not WEIGHTS_PRESENT:
+        pytest.skip("没挂 modnet 权重")
+    # 让门禁放行（假装有脸），专测下游「抠不出人像」的兜底
+    monkeypatch.setattr("kernel.engine.idphoto.head_geom.detect_faces",
+                        lambda rgb: [{"box": (0, 0, 10, 10), "score": 0.9,
+                                      "lm": np.zeros((5, 2), np.float32)}])
     monkeypatch.setattr("kernel.engine.idphoto.swap_bg.shrink_alpha",
                         lambda a, px: np.zeros_like(np.asarray(a, np.float32)))
     stored = upload(ctx, solid())
