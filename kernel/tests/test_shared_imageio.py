@@ -227,3 +227,23 @@ def test_describe_reads_header_without_full_decode(tmp_path):
     d = imageio.describe(p)
     assert d["long_side"] == 1000
     assert d["estimate"]["needs_long_side"] == 3508     # §4.5 D-1：长边 3508，不是短边 2480
+
+
+def test_pdf_first_page_renders_when_backend_present(tmp_path):
+    """PDF 依赖随包（pypdfium2，BSD-3）：装了就真能读首页成 RGB，不是只报「支持」。
+
+    本条在没装 pypdfium2 的环境跳过（缺席分支由上面 test_absent_optional_decoder 守）。
+    """
+    if not imageio.available_backends()["pdf"]:
+        pytest.skip("本机没装 pypdfium2")
+    import numpy as np
+    from kernel.shared import pdf
+    body = np.full((1600, 1200, 3), 255, np.uint8)
+    body[400:800, 300:900] = 0                          # 一块实心黑，证明真渲染出内容
+    canvas = pdf.compose_page(body, dpi=300)[0]
+    out = tmp_path / "t.pdf"
+    pdf.to_pdf([canvas], out)
+    r = imageio.open_image(out)
+    assert r.width > 1000 and r.height > 1000
+    arr = np.asarray(r.rgb if hasattr(r, "rgb") else r.image)
+    assert (arr < 128).sum() > 0, "PDF 渲染出来一片白，等于没读到内容"

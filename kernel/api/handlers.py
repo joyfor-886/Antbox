@@ -50,6 +50,12 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
         inference_status = {"plan": ProviderFallbackProbe.unavailable(prefer).describe()}
     try:
         formats = imageio.available_backends()
+        # §F1 要求支持 JPEG/PNG/HEIC/PDF。PDF 依赖(pypdfium2)随包，缺了才是真 problem；
+        # HEIC 因 pillow-heif 二进制包是 GPLv2、有再分发合规风险，**有意不随包**（D-3），
+        # 缺它不是故障，只是一条已知能力缺口 —— 放进 image_formats 的 note 里说明，
+        # 不塞进 problems（否则界面会把「按设计不提供」误报成「内核坏了」）。
+        if not formats.get("pdf"):
+            problems.append("PDF 读不了：缺 pypdfium2（应在 requirements.txt 直接依赖、随包分发）")
     except Exception as ex:  # noqa: BLE001
         problems.append(f"格式探测失败：{type(ex).__name__}: {ex}")
     try:
@@ -118,7 +124,13 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
                              "partial": sum(1 for c in capabilities if c["state"] == "partial"),
                              "not_implemented": sum(1 for c in capabilities
                                                     if c["state"] == "not_implemented")},
-        "image_formats": formats,
+        "image_formats": {**formats,
+                          "notes": {
+                              "pdf": "随包（pypdfium2, BSD-3）" if formats.get("pdf")
+                                     else "缺依赖，需安装 pypdfium2",
+                              "heif": "读不了：pillow-heif 为 GPLv2 二进制包，按 D-3 有意不随包；"
+                                      "用户可自行安装，或让家长改存 JPG",
+                          }},
         "staging": staging_info,
         "layout": layout,
         "ui_free": _ui_free(),
