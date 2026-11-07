@@ -918,8 +918,9 @@ def register(reg: Registry) -> None:
                  "kernel/engine/docscan/erase.py：笔刷先 7px 外扩（紧掩码实测失效），"
                  "再 cv2.inpaint NS r1（LaMa 2026-10-17 已出局）；avoid_printed_lines "
                  "默认关（开启后印刷线断口 9→0，但手写残留 4.0%→16.9%）；"
-                 "SAM2 吸附未接，v1 不做自动手写检测（C-2）。web 侧缺涂抹/恢复笔刷、"
-                 "擦除前后对比、单页撤销，故 state=partial")
+                 "SAM2 吸附未接，v1 不做自动手写检测（C-2）。web 侧已接涂抹笔刷 + 擦除前后滑动对比 + "
+                 "单页撤销（步数型回退）；仍缺「恢复笔刷」（按区域还原被误擦处）与「擦除前后分别导出」，"
+                 "故 state=partial（内核可用、C-2 未集齐，不算可交付）")
 
     for name, title, note in (
         ("toolbox.docscan.scan", "整页流水线（找边→校正→增强→导出）",
