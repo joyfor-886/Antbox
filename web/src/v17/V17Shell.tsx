@@ -10,7 +10,7 @@ import { V17FeedbackSheet, V17SettingsSheet } from "./SettingsSheets"
 import { useRecentBatches } from "@/lib/recent-batches"
 
 function CompactHistory() {
-  const { records, relativeTime, restore } = useRecentBatches()
+  const { records, relativeTime, restore, remove } = useRecentBatches()
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 24, left: 80 })
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -64,20 +64,30 @@ function CompactHistory() {
           {records.length === 0 ? (
             <div className="compact-history-empty">还没有最近批次</div>
           ) : records.map((rec) => (
-            <button
-              key={rec.id}
-              type="button"
-              className="recent compact-history-row"
-              onClick={() => { setOpen(false); restore(rec) }}
-              title={`恢复：${rec.title}`}
-            >
-              <span className={`recent-dot${rec.module === "docscan" ? " is-idle" : ""}`} />
-              <span className="recent-name">
-                <b>{rec.module === "idphoto" ? "证件照" : "试卷扫描"}</b>
-                <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
-              </span>
-              <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
-            </button>
+            <div key={rec.id} className="recent compact-history-row">
+              <button
+                type="button"
+                className="recent-main"
+                onClick={() => { setOpen(false); restore(rec) }}
+                title={`恢复：${rec.title}`}
+              >
+                <span className={`recent-dot${rec.module === "docscan" ? " is-idle" : ""}`} />
+                <span className="recent-name">
+                  <b>{rec.module === "idphoto" ? "证件照" : "试卷扫描"}</b>
+                  <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
+                </span>
+                <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
+              </button>
+              <button
+                type="button"
+                className="recent-del"
+                aria-label={`删除这条历史：${rec.title}`}
+                title="删除这条历史记录"
+                onClick={() => remove(rec)}
+              >
+                <Icon name="i-close" />
+              </button>
+            </div>
           ))}
         </div>
       ) : null}
@@ -86,7 +96,7 @@ function CompactHistory() {
 }
 
 function RecentBatches() {
-  const { records, relativeTime, restore } = useRecentBatches()
+  const { records, relativeTime, restore, remove } = useRecentBatches()
   return (
     <>
       <div className="side-head">
@@ -98,20 +108,30 @@ function RecentBatches() {
           <div className="recent-empty">还没有最近批次</div>
         ) : (
           records.map((rec) => (
-            <button
-              key={rec.id}
-              type="button"
-              className="recent"
-              onClick={() => restore(rec)}
-              title={`恢复：${rec.title}`}
-            >
-              <span className={`recent-dot${rec.module === "docscan" ? " is-idle" : ""}`} />
-              <span className="recent-name">
-                <b>{rec.module === "idphoto" ? "证件照" : "试卷扫描"}</b>
-                <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
-              </span>
-              <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
-            </button>
+            <div key={rec.id} className="recent">
+              <button
+                type="button"
+                className="recent-main"
+                onClick={() => restore(rec)}
+                title={`恢复：${rec.title}`}
+              >
+                <span className={`recent-dot${rec.module === "docscan" ? " is-idle" : ""}`} />
+                <span className="recent-name">
+                  <b>{rec.module === "idphoto" ? "证件照" : "试卷扫描"}</b>
+                  <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
+                </span>
+                <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
+              </button>
+              <button
+                type="button"
+                className="recent-del"
+                aria-label={`删除这条历史：${rec.title}`}
+                title="删除这条历史记录"
+                onClick={() => remove(rec)}
+              >
+                <Icon name="i-close" />
+              </button>
+            </div>
           ))
         )}
       </div>

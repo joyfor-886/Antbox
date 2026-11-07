@@ -96,6 +96,14 @@ export function getRecentBatches(): RecentBatch[] {
   return records
 }
 
+/** 删除一条最近批次记录（只删记录，不动当前工作区）。越界/重复删是幂等的。 */
+export function removeRecentBatch(id: string): void {
+  const next = records.filter((r) => r.id !== id)
+  if (next.length === records.length) return
+  records = next
+  emit()
+}
+
 /** 两类快照的首项 uid（结构不同，这里做一次类型收窄）。 */
 function firstUidOf(payload: IdphotoBatchSnapshot | DocscanBatchSnapshot): string | null {
   if ("items" in payload) return payload.items[0]?.uid ?? null
@@ -210,9 +218,14 @@ export function useRecentBatches() {
     }
   }, [navigate, idphoto, docscan])
 
+  const remove = useCallback((record: RecentBatch) => {
+    removeRecentBatch(record.id)
+  }, [])
+
   return {
     records: recordsNow.slice(0, 6),
     relativeTime,
     restore,
+    remove,
   }
 }

@@ -464,11 +464,43 @@
 .v17-scope .recent {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   height: 48px;
-  padding: 0 8px;
   border-radius: 12px;
   transition: background-color 0.15s var(--ease);
+}
+/* 可点主体：恢复这一批。撑满剩余宽度，右侧留出删除键的位置 */
+.v17-scope .recent-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 8px;
+  border-radius: 12px 0 0 12px;
+  text-align: left;
+}
+/* 删除键：常驻占位（hover 不跳版），默认半透明、hover/聚焦时提亮 */
+.v17-scope .recent-del {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--faint);
+  opacity: 0.55;
+  transition: opacity 0.15s var(--ease), background-color 0.15s var(--ease), color 0.15s var(--ease);
+}
+.v17-scope .recent:hover .recent-del,
+.v17-scope .recent-del:focus-visible { opacity: 1; }
+.v17-scope .recent-del:hover { background: var(--coral-bg); color: var(--coral-text); }
+.v17-scope .recent-del .ic { width: 13px; height: 13px; stroke-width: 1.8; }
+/* 触屏/窄屏没有 hover：删除键直接常显，否则点不到 */
+@media (hover: none) {
+  .v17-scope .recent-del { opacity: 0.9; }
 }
 .v17-scope .recent:hover { background: rgba(255, 255, 255, 0.36); }
 .v17-scope .recent.is-on {
