@@ -69,7 +69,7 @@
   cursor: pointer;
   text-align: left;
 }
-.v17-scope button:active:not(:disabled) { transform: scale(0.97); }
+.v17-scope button:active:not(:disabled) { transform: scale(0.96); }
 .v17-scope button:disabled { cursor: not-allowed; }
 .v17-scope :focus-visible { outline: 2px solid rgba(15, 122, 117, 0.5); outline-offset: 2px; }
 .v17-scope ::selection { background: rgba(15, 122, 117, 0.2); }
@@ -1641,7 +1641,7 @@
   white-space: nowrap;
 }
 .v17-scope .st-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.v17-scope .st-count b { color: var(--ink-2); font-weight: 600; }
+.v17-scope .st-count b { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
 .v17-scope .st-bar {
   width: 68px;
   height: 3px;
@@ -2606,7 +2606,7 @@
     0 0 0 3.5px var(--teal, #0f7a75),
     inset 0 1px 1px rgba(255, 255, 255, 0.35);
 }
-.v17-scope .theme-dot:active { transform: scale(0.96); }
+/* theme-dot 的按下缩放已由全局 `button:active` 统一为 scale(0.96)，不再单独覆盖 */
 /* ── 磨砂黑金 ─────────────────────────────────────────────────────────── */
 .v17-scope[data-theme="black-gold"] {
   --bg-1: #171411;
@@ -3386,6 +3386,7 @@
   font-size: 8.5px;
   line-height: 1.4;
   color: var(--faint);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3961,6 +3962,13 @@
   gap: 10px;
   flex-wrap: wrap;
 }
+/* 擦除是主要交互：模式切换按钮不要挤在打印设置那种 24px/8.5px 的小档里 */
+.v17-scope .v17-erase-toolbar .seg button {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+.v17-scope .v17-erase-toolbar .v17-model-btn { height: 32px; font-size: 12px; }
 .v17-scope .v17-erase-avoid {
   display: inline-flex;
   align-items: center;
