@@ -436,13 +436,13 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  height: 22px;
-  padding: 0 7px;
+  height: 32px;
+  padding: 0 9px;
   border-radius: 6px;
   border: 1px solid var(--glass-border);
   background: var(--surface-control);
   color: var(--faint);
-  font-size: 8px;
+  font-size: 11px;
 }
 .v17-scope .v17-fav-btn .ic { width: 11px; height: 11px; }
 .v17-scope .v17-fav-btn.is-on { color: var(--teal-deep); border-color: var(--teal); background: var(--teal-soft); }
@@ -664,7 +664,13 @@
 .v17-scope .v17-id-dock-actions { display: flex; gap: 6px; margin-top: 6px; }
 .v17-scope .v17-id-dock-actions button { flex: 1; height: 28px; border-radius: 7px; border: 1px solid var(--glass-border); background: transparent; color: var(--muted); font-size: 8.5px; }
 .v17-scope .v17-id-dock-actions button:hover { background: var(--surface-control); color: var(--ink); }
-.v17-scope .v17-id-dock-actions button:disabled { opacity: 0.4; }
+.v17-scope .v17-id-dock-actions button:disabled {
+  opacity: 1;
+  color: var(--faint);
+  border-style: dashed;
+  background: transparent;
+  cursor: not-allowed;
+}
 /* Beauty / outfit controls */
 .v17-scope .v17-beauty-strength { display: flex; align-items: center; gap: 7px; margin-top: 7px; font-size: 8.5px; color: var(--faint); }
 .v17-scope .v17-beauty-strength input { flex: 1; accent-color: var(--teal); }
@@ -705,9 +711,9 @@
   }
 }
 .v17-scope {
-  --ui-text-2xs: 11px;
-  --ui-text-xs: 12px;
-  --ui-text-sm: 12.5px;
+  --ui-text-2xs: 12px;
+  --ui-text-xs: 13px;
+  --ui-text-sm: 13px;
   --ui-text-md: 14px;
   --ui-text-lg: 18px;
   --ui-space-1: 4px;
@@ -719,6 +725,20 @@
   --ui-radius-md: 12px;
   --ui-radius-lg: 18px;
   --ui-control-h: 32px;
+  --chip-bg: rgba(255, 255, 255, 0.72);
+  --chip-ink: var(--teal-deep);
+  --chip-guide-bg: #0b7f7a;
+  --chip-guide-ink: #fff;
+  --chip-head-bg: rgba(255, 255, 255, 0.82);
+  --chip-head-ok: #1f7a5f;
+}
+.v17-scope[data-theme="black-gold"] {
+  --chip-bg: rgba(20, 21, 24, 0.86);
+  --chip-ink: #f2e6cf;
+  --chip-guide-bg: #c9b68d;
+  --chip-guide-ink: #1c1711;
+  --chip-head-bg: rgba(20, 21, 24, 0.86);
+  --chip-head-ok: #a3b58a;
 }
 
 /* Canvas work card */
@@ -896,15 +916,15 @@
   transform: translateY(-50%);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
-  color: var(--teal-deep);
-  background: rgba(255, 255, 255, 0.72);
+  color: var(--chip-ink);
+  background: var(--chip-bg);
   pointer-events: none;
   white-space: nowrap;
 }
-.v17-scope .v17-id-band-label.is-chin { color: var(--teal-deep); opacity: 0.82; }
+.v17-scope .v17-id-band-label.is-chin { color: var(--chip-ink); opacity: 0.82; }
 /* 实际位置的百分比读数：贴着那条会动的线，左侧显示，避免和右侧目标带标签撞 */
 .v17-scope .v17-id-guide-val {
   position: absolute;
@@ -912,14 +932,24 @@
   transform: translateY(-50%);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
-  color: #fff;
-  background: var(--crop);
+  color: var(--chip-guide-ink);
+  background: var(--chip-guide-bg);
   pointer-events: none;
   white-space: nowrap;
   box-shadow: 0 1px 4px rgba(16, 90, 88, 0.35);
+}
+.v17-scope .v17-id-band-label.is-chin,
+.v17-scope .v17-id-guide-val { opacity: 0; transition: opacity 0.15s var(--ease); }
+.v17-scope .v17-id-frame:hover .v17-id-band-label.is-chin,
+.v17-scope .v17-id-frame:hover .v17-id-guide-val,
+.v17-scope .v17-id-frame:focus-within .v17-id-band-label.is-chin,
+.v17-scope .v17-id-frame:focus-within .v17-id-guide-val { opacity: 1; }
+@media (hover: none) {
+  .v17-scope .v17-id-band-label.is-chin,
+  .v17-scope .v17-id-guide-val { opacity: 1; }
 }
 /* 头高读数：当前值 vs 目标区间 */
 .v17-scope .v17-id-head-chip {
@@ -932,17 +962,17 @@
   gap: 5px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--chip-head-bg);
   box-shadow: 0 2px 8px rgba(24, 72, 65, 0.14);
   color: var(--ink-2);
 }
-.v17-scope .v17-id-head-chip em { font-style: normal; font-size: 9px; color: var(--faint); }
-.v17-scope .v17-id-head-chip.is-ok { color: var(--green); }
+.v17-scope .v17-id-head-chip em { font-style: normal; font-size: 10px; color: var(--faint); }
+.v17-scope .v17-id-head-chip.is-ok { color: var(--chip-head-ok); }
 .v17-scope .v17-id-head-chip.is-warn { color: var(--coral-text); }
 .v17-scope .v17-id-guide-mark {
   position: absolute;
@@ -1137,7 +1167,7 @@
   font-size: var(--ui-text-xs);
 }
 .v17-scope .v17-id-statusline button:hover { background: var(--surface-control-hover); }
-.v17-scope .v17-id-status-hint { margin-left: auto; font-size: var(--ui-text-2xs); color: var(--faint); }
+.v17-scope .v17-id-status-hint { margin-left: auto; font-size: var(--ui-text-2xs); color: var(--muted); }
 
 /* 出片检测（并入画布右侧的取景浮窗） */
 .v17-scope .v17-id-check { display: flex; flex-direction: column; gap: 4px; }
@@ -1399,7 +1429,7 @@
 .v17-scope .app.is-idphoto .btn-print-entry { height: 36px; font-size: var(--ui-text-xs); }
 .v17-scope .app.is-idphoto .btn-confirm { font-size: var(--ui-text-sm); }
 .v17-scope .app.is-idphoto .statusbar { font-size: var(--ui-text-2xs); }
-.v17-scope .app.is-idphoto .ws-text b { font-size: 13.5px; }
+.v17-scope .app.is-idphoto .ws-text b { font-size: 13px; }
 .v17-scope .app.is-idphoto .ws-text em { font-size: var(--ui-text-2xs); }
 .v17-scope .app.is-idphoto .recent-text b { font-size: var(--ui-text-sm); }
 .v17-scope .app.is-idphoto .recent-text em,
@@ -1412,6 +1442,8 @@
 .v17-scope .app.is-idphoto .file-info b { font-size: var(--ui-text-sm); }
 .v17-scope .app.is-idphoto .file-meta,
 .v17-scope .app.is-idphoto .file-status { font-size: var(--ui-text-2xs); }
+.v17-scope .app.is-idphoto .filters button,
+.v17-scope .app.is-idphoto .seg button { font-size: var(--ui-text-2xs); }
 .v17-scope .file-flags { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .v17-scope .file-tag {
   flex: none;
@@ -1582,7 +1614,7 @@
 .v17-scope .app:not(.is-idphoto):not(.is-print) .recent-text b,
 .v17-scope .app:not(.is-idphoto):not(.is-print) .flat-row b { font-size: var(--ui-text-sm); }
 .v17-scope .app:not(.is-idphoto):not(.is-print) .flat-row { font-size: var(--ui-text-md); }
-.v17-scope .app:not(.is-idphoto):not(.is-print) .ws-text b { font-size: 13.5px; }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .ws-text b { font-size: 13px; }
 .v17-scope .app:not(.is-idphoto):not(.is-print) .ws-text em,
 .v17-scope .app:not(.is-idphoto):not(.is-print) .file-meta,
 .v17-scope .app:not(.is-idphoto):not(.is-print) .file-status,
@@ -2130,7 +2162,7 @@
 .v17-scope .app.is-print .print-actions .btn-primary { font-size: var(--ui-text-sm); }
 .v17-scope .app.is-print .btn-secondary { font-size: var(--ui-text-xs); }
 .v17-scope .app.is-print .statusbar { font-size: var(--ui-text-2xs); }
-.v17-scope .app.is-print .ws-text b { font-size: 13.5px; }
+.v17-scope .app.is-print .ws-text b { font-size: 13px; }
 .v17-scope .app.is-print .ws-text em,
 .v17-scope .app.is-print .recent-text em,
 .v17-scope .app.is-print .recent-time,
@@ -2357,23 +2389,23 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
 .v17-scope .v17-id-upload-note { color: var(--muted); }
 .v17-scope .side-label,
 .v17-scope .statusbar { font-size: 12px; }
-.v17-scope .hello { font-size: 11px; }
-.v17-scope .side-count { font-size: 11px; }
+.v17-scope .hello { font-size: var(--ui-text-2xs); }
+.v17-scope .side-count { font-size: var(--ui-text-2xs); }
 .v17-scope .insp-kicker { font-size: 12px; }
 .v17-scope .file-meta,
-.v17-scope .file-status { font-size: 11px; }
-.v17-scope .drawer-head span { font-size: 11px; }
+.v17-scope .file-status { font-size: var(--ui-text-2xs); }
+.v17-scope .drawer-head span { font-size: var(--ui-text-2xs); }
 .v17-scope .file-pane.is-grid-view .file-info b { font-size: 11px; }
 .v17-scope .file-pane.is-grid-view .file-meta,
 .v17-scope .file-pane.is-grid-view .file-status { font-size: 11px; }
 .v17-scope .file-pane.is-grid-view .thumb em { font-size: 9px; }
-.v17-scope .user-meta em { font-size: 11px; }
+.v17-scope .user-meta em { font-size: var(--ui-text-2xs); }
 .v17-scope .app.is-idphoto .side-label,
 .v17-scope .app.is-idphoto .statusbar,
 .v17-scope .app.is-print .statusbar,
 .v17-scope .app:not(.is-idphoto):not(.is-print) .statusbar { font-size: 12px; }
 .v17-scope .app.is-idphoto .file-meta,
-.v17-scope .app.is-idphoto .file-status { font-size: 11px; }
+.v17-scope .app.is-idphoto .file-status { font-size: var(--ui-text-2xs); }
 .v17-scope .v17-id-dock-actions button,
 .v17-scope .v17-id-batch-actions button,
 .v17-scope .v17-batch-export {
@@ -2739,7 +2771,7 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
 .v17-scope .v17-btn--danger { border-color: var(--coral); color: var(--coral-text); }
 .v17-scope .v17-btn--danger:hover:not(:disabled) { background: var(--coral-bg); }
 .v17-scope .v17-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.v17-scope .v17-btn--sm { min-height: 30px; padding: 0 9px; border-radius: 8px; font-size: 11px; }
+.v17-scope .v17-btn--sm { min-height: 30px; padding: 0 9px; border-radius: 8px; font-size: var(--ui-text-2xs); }
 .v17-scope .v17-btn--lg { min-height: 40px; padding: 0 16px; border-radius: 10px; font-size: 13px; font-weight: 600; }
 .v17-scope .v17-icon-btn {
   width: 34px;
@@ -2758,14 +2790,14 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
 
 /* 字号收口：功能文字不低于 11px，主标签不低于 12px */
 .v17-scope .brand-text span { font-size: 10.5px; }
-.v17-scope .nav-label { font-size: 11px; }
+.v17-scope .nav-label { font-size: var(--ui-text-2xs); color: var(--muted); }
 .v17-scope .help-link { font-size: 12px; }
 .v17-scope .import-hint { font-size: 10.5px; }
 .v17-scope .seg button { font-size: 11px; }
 .v17-scope .v17-spec-count { font-size: 11px; }
 .v17-scope .v17-model-chip { font-size: 11px; }
-.v17-scope .brand-text span { font-size: 11px; }
-.v17-scope .import-hint { font-size: 11px; }
+.v17-scope .brand-text span { font-size: var(--ui-text-2xs); }
+.v17-scope .import-hint { font-size: var(--ui-text-2xs); }
 .v17-scope .file-badge { font-size: 10px; }
 .v17-scope .compact-history-count { font-size: 10px; }
 .v17-scope .v17-id-blur-badge { font-size: 10px; }

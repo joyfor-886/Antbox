@@ -1784,8 +1784,8 @@ export function IdPhotoV17Page() {
               ) : null}
               {selectedResults.length > 0 ? (
                 <div className="v17-id-dock-actions">
-                  <V17Button variant="secondary" size="sm" onClick={() => void saveSheet()} disabled={sheetBusy || batchBusy}>{sheetBusy ? "合成中…" : "下载排版纸"}</V17Button>
-                  <V17Button variant="secondary" size="sm" onClick={() => void printLayout()} disabled={sheetBusy || batchBusy}>打印排版纸</V17Button>
+                  <V17Button variant="secondary" size="sm" onClick={() => void saveSheet()} disabled={sheetBusy || batchBusy} title={sheetBusy ? "正在合成排版纸" : batchBusy ? "正在准备照片，完成后可下载或打印" : undefined}>{sheetBusy ? "合成中…" : "下载排版纸"}</V17Button>
+                  <V17Button variant="secondary" size="sm" onClick={() => void printLayout()} disabled={sheetBusy || batchBusy} title={sheetBusy ? "正在合成排版纸" : batchBusy ? "正在准备照片，完成后可下载或打印" : undefined}>打印排版纸</V17Button>
                 </div>
               ) : null}
             </>

@@ -13,7 +13,7 @@
   --ink: #153230;
   --ink-2: #2f4a47;
   --muted: #566f6a;
-  --faint: #8ba19d;
+  --faint: #5d726d;
 
   --teal: #0f7a75;
   --teal-deep: #0a5d5f;
@@ -193,7 +193,7 @@
   display: block;
   margin-top: 2px;
   font-size: 9.5px;
-  color: var(--faint);
+  color: var(--muted);
   letter-spacing: 0.04em;
 }
 
@@ -232,7 +232,7 @@
 .v17-scope .ws-text { min-width: 0; }
 .v17-scope .ws-text b {
   display: block;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   line-height: 1.25;
@@ -242,7 +242,7 @@
   margin-top: 1px;
   font-style: normal;
   font-size: 9.5px;
-  color: var(--faint);
+  color: var(--muted);
 }
 .v17-scope .ws-count {
   margin-left: auto;
@@ -282,7 +282,7 @@
 .v17-scope .side-more .ic { width: 15px; height: 15px; }
 .v17-scope .batch-name {
   margin: 4px 8px 0;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
   white-space: nowrap;
@@ -762,7 +762,7 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 .v17-scope .user-meta { min-width: 0; }
-.v17-scope .user-meta b { display: block; font-size: 11.5px; line-height: 1.2; font-weight: 600; color: var(--ink); }
+.v17-scope .user-meta b { display: block; font-size: var(--ui-text-2xs); line-height: 1.2; font-weight: 600; color: var(--ink); }
 .v17-scope .user-meta em { display: block; font-style: normal; font-size: 9.5px; color: var(--faint); }
 .v17-scope .user-chip .chev { width: 12px; height: 12px; color: var(--faint); transform: rotate(90deg); }
 
@@ -823,7 +823,7 @@
 .v17-scope .shelf-title b {
   display: block;
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: var(--ui-text-2xs);
   font-weight: 600;
   color: var(--ink-2);
   white-space: nowrap;
@@ -1014,7 +1014,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
   transition: background-color 0.15s var(--ease);
 }
@@ -2139,7 +2139,7 @@
   backdrop-filter: blur(14px);
 }
 .v17-scope .file-toggle .ic { width: 15px; height: 15px; }
-.v17-scope .file-toggle-label { font-size: 11px; font-weight: 600; color: var(--ink-2); }
+.v17-scope .file-toggle-label { font-size: var(--ui-text-2xs); font-weight: 600; color: var(--ink-2); }
 .v17-scope .file-badge {
   min-width: 16px;
   height: 16px;
@@ -2291,7 +2291,7 @@
 
 /* 品牌 logo 缩小 */
 .v17-scope .brand-mark { height: 22px; }
-.v17-scope .brand-text b { font-size: 14.5px; }
+.v17-scope .brand-text b { font-size: 15px; }
 .v17-scope .is-compact.is-nav-collapsed .brand-mark { height: 20px; }
 .v17-scope .is-compact.is-nav-collapsed .sidebar .ic { width: 21px; height: 21px; }
 .v17-scope .is-compact.is-nav-collapsed .ws-ico { width: 30px; height: 30px; }
@@ -2648,7 +2648,7 @@
   --ink: #f4ede1;
   --ink-2: #e6dbc8;
   --muted: #baa98e;
-  --faint: #8e7d64;
+  --faint: #a5a296;
 
   --teal: #d2ad68;
   --teal-deep: #e8c987;
@@ -2734,7 +2734,7 @@
   --ink: #3e2832;
   --ink-2: #5a3946;
   --muted: #866270;
-  --faint: #aa8c98;
+  --faint: #886873;
 
   --teal: #c26683;
   --teal-deep: #a94e6c;
@@ -2811,7 +2811,7 @@
   --ink: #1c3047;
   --ink-2: #2e4a63;
   --muted: #5f7890;
-  --faint: #8ba0b5;
+  --faint: #5c7185;
 
   --teal: #3a6ea5;
   --teal-deep: #2b547f;
@@ -3084,7 +3084,7 @@
   --ink: #f2f1ec;
   --ink-2: #d9d6ce;
   --muted: #a3a099;
-  --faint: #75736d;
+  --faint: #a5a296;
 
   --teal: #c9b68d;
   --teal-deep: #e0d2b4;
@@ -3175,10 +3175,10 @@
    slightly stronger faint text, readable zoom label.
    ========================================================================== */
 /* small text contrast: one step darker, hierarchy preserved */
-.v17-scope { --faint: #748b86; }
-.v17-scope[data-theme="black-gold"] { --faint: #8b887f; }
-.v17-scope[data-theme="pink"] { --faint: #947480; }
-.v17-scope[data-theme="blue"] { --faint: #768ba0; }
+.v17-scope { --faint: #5d726d; }
+.v17-scope[data-theme="black-gold"] { --faint: #a5a296; }
+.v17-scope[data-theme="pink"] { --faint: #886873; }
+.v17-scope[data-theme="blue"] { --faint: #5c7185; }
 /* current theme dot on the single theme trigger */
 .v17-scope .theme-trigger { position: relative; }
 .v17-scope .theme-current-dot {
