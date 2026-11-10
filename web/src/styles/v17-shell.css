@@ -1488,6 +1488,9 @@
 .v17-scope .v17-id-row-remove:focus-visible { opacity: 1; }
 .v17-scope .v17-id-row-remove:hover { color: var(--coral-text); background: var(--coral-bg); border-color: var(--coral); }
 .v17-scope .file-row.is-selected { background: var(--teal-soft); }
+/* 黑金选中行：.is-selected 的 teal-soft 底会盖掉主题的中性抬升 */
+.v17-scope[data-theme="black-gold"] .file-row.is-on,
+.v17-scope[data-theme="black-gold"] .file-row.is-selected { background: var(--selected-bg); }
 .v17-scope .file-row.is-drop { outline: 2px solid var(--teal); outline-offset: -2px; }
 .v17-scope .app.is-idphoto:has(.v17-id-float) .file-row-wrap { width: 100%; display: flex; justify-content: center; }
 .v17-scope .app.is-idphoto:has(.v17-id-float) .file-row-wrap .file-row { padding-right: 0; }
