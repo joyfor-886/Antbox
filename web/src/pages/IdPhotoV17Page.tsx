@@ -1849,7 +1849,7 @@ export function IdPhotoV17Page() {
               open={foldOpen.bg}
               onToggle={() => toggleFold("bg")}
             >
-              <div className="v17-bg-group">
+              <div className="v17-bg-group is-solid">
                 <span className="v17-bg-group-label">纯色</span>
                 <div className="v17-bg-swatches">
                   {BG_SOLIDS.map((swatch) => (
@@ -1886,7 +1886,7 @@ export function IdPhotoV17Page() {
                   </label>
                 </div>
               </div>
-              <div className="v17-bg-group">
+              <div className="v17-bg-group is-gradient">
                 <span className="v17-bg-group-label">渐变</span>
                 <div className="v17-bg-swatches">
                   {BG_GRADIENTS.map((gradient) => (
