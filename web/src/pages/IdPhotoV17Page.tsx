@@ -944,9 +944,9 @@ export function IdPhotoV17Page() {
   const selectedPreparing = Boolean(wb.selectedUid && preparing[wb.selectedUid])
   const selectedError = wb.selectedUid ? itemErrors[wb.selectedUid] : undefined
   const actionNote = batchBusy
-    ? `正在本机抠像 ${batchDone}/${batchTotal}，不会上传`
+    ? `正在本机测算 ${batchDone}/${batchTotal}`
     : selectedPreparing
-      ? "正在本机抠像、量头高，不会上传"
+      ? "正在本机测算头高"
       : selectedError
         ? selectedError
         : !plan?.targetPx
@@ -1139,7 +1139,7 @@ export function IdPhotoV17Page() {
       status={
         <V17Statusbar
           left={batchBusy
-            ? <><span className="st-count"><b>{batchDone}</b> / {batchTotal} 准备中</span><span className="st-review">整批抠像</span></>
+            ? <><span className="st-count"><b>{batchDone}</b> / {batchTotal} 准备中</span><span className="st-review">整批测算</span></>
             : <><span className="st-count"><b>{wb.items.length}</b> 张照片</span>{selectedUids.length > 1 ? <span className="st-review">已选 {selectedUids.length} 张</span> : <span className="st-review">{pendingFixCount > 0 ? `${pendingFixCount} 张超出参考带` : resultList.length ? `${resultList.length} 张已准备` : selected ? "已选规格" : "未选规格"}</span>}</>}
           center={<><Icon name="i-lock" /><span>本机处理</span><i className="sep" /><span>不上传</span></>}
           right={<><span>{picker.results.length} 条规格</span><i className="sep" /><span>{selected ? originBadgeText(selected.origin) : "待选"}</span></>}
@@ -1187,7 +1187,7 @@ export function IdPhotoV17Page() {
           <div className="v17-idle-card">
             <span className="v17-idle-icon"><Icon name="i-idphoto" /></span>
             <h2>拖入照片或文件夹</h2>
-            <p>导入后自动抠像、取景；照片只在本机处理。</p>
+            <p>导入后自动抠像、取景并按规格出片。</p>
             <div className="v17-idle-actions">
               <button className="btn-confirm" type="button" onClick={pick}>
                 <Icon name="i-plus" /><span>选择照片</span>
@@ -1600,7 +1600,7 @@ export function IdPhotoV17Page() {
             <div className="stage-empty v17-id-empty">
               <Icon name="i-idphoto" />
               <b>先导入一张人像照片</b>
-              <span>原图只在本机；选好规格后自动抠像，再按该规格取景。</span>
+              <span>选好规格后自动抠像，再按该规格取景。</span>
               <button type="button" className="btn-secondary" onClick={pick}>导入照片</button>
             </div>
           )}
@@ -1619,7 +1619,7 @@ export function IdPhotoV17Page() {
                 <div className="v17-id-check-row" title={sourceNote ?? undefined}>
                   <span>取景</span>
                   <b className={verdict?.passes ? "ok" : verdict ? "warn" : ""}>
-                    {metrics ? `${percent(metrics.head_ratio)} · ${percent(metrics.top_ratio)}` : "测量中"}
+                    {metrics ? `${percent(metrics.head_ratio)} · ${percent(metrics.top_ratio)}` : "测算中"}
                   </b>
                 </div>
                 <div className="v17-id-check-row">
@@ -1630,7 +1630,7 @@ export function IdPhotoV17Page() {
                 </div>
                 <div className="v17-id-check-row">
                   <span>尺寸</span>
-                  <b>{selected && plan?.targetPx ? `${selected.spec.label} · ${plan.targetPx.width}×${plan.targetPx.height}` : "—"}</b>
+                  <b>{plan?.targetPx ? `${plan.targetPx.width}×${plan.targetPx.height}` : "—"}</b>
                 </div>
                 {preflightData && !preflightData.framing.known ? <p className="v17-id-check-note">{preflightData.framing.text}</p> : null}
                 {verdict && !verdict.passes ? <p className="v17-id-check-note">{verdict.issues[0]?.text}</p> : null}
@@ -1819,7 +1819,7 @@ export function IdPhotoV17Page() {
         <InspFold
           id="size"
           title="尺寸"
-          summary={selected ? `${selected.spec.label}${plan?.targetPx ? ` · ${plan.targetPx.width}×${plan.targetPx.height}` : ""}` : "待选"}
+          summary={selected ? (plan?.targetPx ? `${plan.targetPx.width}×${plan.targetPx.height} px` : selected.spec.label) : "待选"}
           open={foldOpen.size}
           onToggle={() => toggleFold("size")}
         >
@@ -1829,8 +1829,6 @@ export function IdPhotoV17Page() {
           {selected && constraint && plan ? (
             <>
               <p className="v17-size-meta">
-                {plan.targetPx ? `${plan.targetPx.width}×${plan.targetPx.height} px` : "像素需要补"}
-                <i>·</i>
                 {constraint.dpi != null ? `${constraint.dpi} dpi` : plan.targetPx ? `${plan.dpi} dpi` : "点数未标"}
                 {fileRangeName ? <><i>·</i>报名 {fileRangeName}</> : null}
               </p>
