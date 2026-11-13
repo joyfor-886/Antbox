@@ -30,6 +30,44 @@ MIN_STRETCH = 24.0
 
 _LUMA = np.array([0.299, 0.587, 0.114], np.float32)
 
+# 面板滑杆 0–100 → 引擎常量。中点 50 必须与「无参数」时的历史默认逐位等价，
+# 否则老批次重跑会悄悄换观感；shadow/contrast 两档的历史强档对应滑杆 100。
+PARAM_KEYS = ("shadow", "contrast", "white", "bw")
+
+
+def default_params(mode: str) -> dict:
+    return {
+        "shadow": 100 if mode == "shadow" else 50,
+        "contrast": 100 if mode == "contrast" else 50,
+        "white": 100,
+        "bw": 50,
+    }
+
+
+def normalize_params(mode: str, params: dict | None) -> dict:
+    base = default_params(mode)
+    for key, value in (params or {}).items():
+        if key not in PARAM_KEYS:
+            raise ValueError(f"未知增强参数 {key!r}，只能是 {PARAM_KEYS}")
+        base[key] = min(100.0, max(0.0, float(value)))
+    return base
+
+
+def _shadow_frac(strength: float) -> float:
+    return min(0.12, max(0.03, 0.06 + (strength - 50) * 0.0008))
+
+
+def _shadow_gain(strength: float) -> float:
+    return min(8.0, max(2.0, 4.0 + (strength - 50) * 0.04))
+
+
+def _contrast_pct(strength: float) -> tuple[float, float]:
+    return (2.0 - (strength - 50) * 0.02, 98.0 + (strength - 50) * 0.02)
+
+
+def _bw_c(strength: float) -> float:
+    return 12.0 + (strength - 50) * 0.16
+
 
 def _small(rgb: np.ndarray, side: int) -> tuple[np.ndarray, float]:
     """大图先缩到 side 像素再做统计/背景估计；返回值里带缩放比，方便还原。"""
@@ -82,20 +120,22 @@ def _background(luma: np.ndarray, frac: float = 0.06) -> np.ndarray:
     return bg.astype(np.float32)
 
 
-def _white_balance(rgb: np.ndarray) -> tuple[np.ndarray, dict]:
+def _white_balance(rgb: np.ndarray, strength: float = 1.0) -> tuple[np.ndarray, dict]:
     """按纸面高亮区做灰世界白平衡，消掉暖光/荧光灯的整页色偏。
 
     `white` / `contrast` 两档用；只在纸不是死白时生效，增益夹在 ±20% 内，
-    防止把本来就该有色差的印章/批注洗掉。
+    防止把本来就该有色差的印章/批注洗掉。`strength` 0–1 把增益往 1 混回去，
+    给面板留「校正力度」滑杆；1 = 历史全量行为。
     """
     arr = rgb.astype(np.float32)
     luma = arr @ _LUMA
     use = luma > max(160.0, float(np.percentile(luma, 70)))
-    if not bool(use.any()):
+    if not bool(use.any()) or strength <= 0.0:
         return arr.astype(np.uint8), {"applied": False, "gains": [1.0, 1.0, 1.0]}
     means = arr[use].mean(axis=0)
     target = float(means.mean())
     gains = np.clip(target / np.maximum(means, 1.0), 0.8, 1.25).astype(np.float32)
+    gains = 1.0 + (gains - 1.0) * float(strength)
     out = np.clip(arr * gains[None, None, :], 0, 255).astype(np.uint8)
     return out, {"applied": True,
                  "gains": [round(float(g), 3) for g in gains]}
@@ -116,13 +156,16 @@ def _flatten(rgb: np.ndarray, background: np.ndarray, *,
                  "mean_gain": round(float(gain.mean()), 3)}
 
 
-def enhance(rgb: np.ndarray, mode: str = "auto") -> dict:
+def enhance(rgb: np.ndarray, mode: str = "auto", params: dict | None = None) -> dict:
     """`mode` = auto/color/gray/bw/white/shadow/contrast；auto 只落到 color 或 gray（C-3）。
 
     新增三档是显式预设，不改变 auto 的判定：
     * `white`  白平衡：灰世界校正整页色偏后照常去阴影，保留彩色内容；
     * `shadow` 强去阴影：更大核的纸面场 + 更高增益上限，专治手机拍的半边暗；
     * `contrast` 高对比：白平衡 + 更狠的黑/白点，字更实、灰底更干净。
+
+    `params`（0–100 滑杆）：shadow 去阴影强度 / contrast 对比 / white 白平衡力度 /
+    bw 黑白阈值。缺省按档取历史默认（见 default_params），保证无参数调用观感不变。
     """
     import cv2
 
@@ -131,21 +174,17 @@ def enhance(rgb: np.ndarray, mode: str = "auto") -> dict:
     t0 = time.perf_counter()
     src = classify(rgb)
     decided = src["mode"] if mode == "auto" else mode
+    p = normalize_params(decided, params)
     white = {"applied": False, "gains": [1.0, 1.0, 1.0]}
     work = rgb
 
     if decided in ("white", "contrast"):
-        work, white = _white_balance(rgb)
-    if decided == "shadow":
-        luma = work.astype(np.float32) @ _LUMA
-        flat, metrics = _flatten(work, _background(luma, frac=0.10), gain_max=6.0)
-    elif decided == "contrast":
-        luma = work.astype(np.float32) @ _LUMA
-        flat, metrics = _flatten(work, _background(luma), pct=(1.0, 99.0))
-    else:
-        luma = work.astype(np.float32) @ _LUMA
-        flat, metrics = _flatten(work, _background(luma))
+        work, white = _white_balance(rgb, strength=p["white"] / 100.0)
+    luma = work.astype(np.float32) @ _LUMA
+    flat, metrics = _flatten(work, _background(luma, frac=_shadow_frac(p["shadow"])),
+                             gain_max=_shadow_gain(p["shadow"]), pct=_contrast_pct(p["contrast"]))
     metrics["white_balance"] = white
+    metrics["params"] = {k: round(float(v), 1) for k, v in p.items()}
 
     if decided in ("color", "white", "shadow", "contrast"):
         image = flat
@@ -155,7 +194,7 @@ def enhance(rgb: np.ndarray, mode: str = "auto") -> dict:
         gray = cv2.medianBlur(cv2.cvtColor(flat, cv2.COLOR_RGB2GRAY), 3)
         block = min(255, max(15, int(round(min(gray.shape[:2]) / 60)) | 1))
         binary = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                                       cv2.THRESH_BINARY, block, 12)
+                                       cv2.THRESH_BINARY, block, _bw_c(p["bw"]))
         # 2×2 开运算只去掉孤立 1px 噪点（纸纹/JPEG 蚊虫），不碰 ≥2px 的笔画。
         binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         image = cv2.cvtColor(binary, cv2.COLOR_GRAY2RGB)
@@ -169,5 +208,6 @@ def enhance(rgb: np.ndarray, mode: str = "auto") -> dict:
         "applied": True,
         "reason": None,
         "metrics": metrics,
+        "params": p,
         "ms": time.perf_counter() - t0,
     }

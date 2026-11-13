@@ -85,3 +85,58 @@ def test_auto_never_outputs_binary_and_bw_is_explicit():
     bw = color.enhance(page, "bw")
     assert bw["mode"] == "bw"
     assert np.unique(bw["image"]).size <= 4, "显式黑白档没有真正二值化"
+
+
+def test_explicit_default_params_equal_no_params():
+    """滑杆中点默认必须与历史无参数观感逐位等价，老批次重跑不能悄悄换脸。"""
+    page = _paper_with_text()
+    for mode in ("auto", "shadow", "contrast", "white", "bw"):
+        plain = color.enhance(page, mode)
+        with_defaults = color.enhance(page, mode, color.default_params(plain["mode"]))
+        assert np.array_equal(plain["image"], with_defaults["image"]), mode
+        assert with_defaults["params"] == color.default_params(plain["mode"])
+
+
+def test_shadow_strength_changes_background_field():
+    page = _paper_with_text()
+    weak = color.enhance(page, "shadow", {"shadow": 0})
+    strong = color.enhance(page, "shadow", {"shadow": 100})
+    assert weak["params"]["shadow"] == 0 and strong["params"]["shadow"] == 100
+    assert not np.array_equal(weak["image"], strong["image"]), "去阴影强度滑杆没有生效"
+
+
+def test_bw_threshold_moves_ink_coverage():
+    page = _paper_with_text(shade=False)
+    low = color.enhance(page, "bw", {"bw": 0})
+    high = color.enhance(page, "bw", {"bw": 100})
+    ink_low = float((low["image"][..., 0] < 128).mean())
+    ink_high = float((high["image"][..., 0] < 128).mean())
+    assert ink_low > ink_high, "阈值调低应保留更多浅笔画"
+
+
+def test_white_strength_mixes_gains_back_to_one():
+    h, w = 400, 600
+    ramp = np.linspace(200, 240, h, dtype=np.float32)[:, None]
+    warm = (np.repeat(ramp, w, axis=1)[..., None] * np.array([1.0, 0.92, 0.82]))
+    warm += np.random.default_rng(3).normal(0, 2, warm.shape)
+    warm = np.clip(warm, 0, 255).astype(np.uint8)
+    full = color.enhance(warm, "white", {"white": 100})
+    off = color.enhance(warm, "white", {"white": 0})
+    assert full["metrics"]["white_balance"]["applied"] is True
+    assert off["metrics"]["white_balance"]["applied"] is False
+
+    def spread(img):
+        means = img.astype(np.float32).mean(axis=(0, 1))
+        return float(means.max() - means.min())
+
+    assert spread(full["image"]) < spread(off["image"]), "白平衡力度没有收敛色偏"
+
+
+def test_params_clamped_and_unknown_rejected():
+    import pytest
+
+    page = _paper_with_text(shade=False)
+    out = color.enhance(page, "auto", {"shadow": 500, "bw": -20})
+    assert out["params"]["shadow"] == 100 and out["params"]["bw"] == 0
+    with pytest.raises(ValueError):
+        color.enhance(page, "auto", {"nope": 50})

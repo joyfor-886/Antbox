@@ -513,7 +513,16 @@ def classify_enhance(ctx, input: dict) -> dict:
                           details={"allowed": list(color.MODES)})
 
     t0 = time.perf_counter()
-    res = color.enhance(ref.rgb, mode)
+    raw_params = input.get("params")
+    if raw_params is not None and not isinstance(raw_params, dict):
+        raise KernelError("BAD_REQUEST", "`params` 必须是对象（0–100 滑杆值）",
+                          retryable=False)
+    try:
+        params = color.normalize_params(mode if mode != "auto" else "color", raw_params)
+    except (TypeError, ValueError) as exc:
+        raise KernelError("BAD_REQUEST", f"`params` 不合法：{exc}", retryable=False,
+                          details={"allowed": list(color.PARAM_KEYS)}) from exc
+    res = color.enhance(ref.rgb, mode, params)
     arr = res["image"]
     h, w = int(arr.shape[0]), int(arr.shape[1])
 
@@ -532,7 +541,7 @@ def classify_enhance(ctx, input: dict) -> dict:
         "mode": res["mode"], "source_mode": res["source_mode"],
         "color_ratio": res["color_ratio"], "confidence": res["confidence"],
         "applied": bool(res["applied"]), "reason": res["reason"],
-        "metrics": res["metrics"], "dpi": dpi,
+        "metrics": res["metrics"], "params": res["params"], "dpi": dpi,
         "timings": {"enhance_ms": _ms(res["ms"])},
         # 契约之外只加不减：页面要能解释「为什么这一页变灰了」
         "note": ("自动档只在彩色/灰度之间分路；要纯黑白请显式选 bw"
@@ -856,7 +865,9 @@ def register(reg: Registry) -> None:
                             "| docquadnet256（显式模型档，不可用或被否决同样回经典档）"},
             note="已接线 kernel/engine/docscan/geometry.find_edges：阈值 0.6 + 与置信度无关的"
                  "几何自检（C-4）；判不出四角回 EDGE_NOT_FOUND、自检判疑回 GEOMETRY_CHECK，"
-                 "都是数据不是异常。默认档的四角模型是可选项（Apache-2.0），缺席或被否决时"
+                 "都是数据不是异常。本来会放行（或整帧）的候选再量一次正文行数/纸面占比，"
+                 "人像/风景等非文档追加 non_document_target 转人工，不自动裁剪。"
+                 "默认档的四角模型是可选项（Apache-2.0），缺席或被否决时"
                  "如实落回经典档；DocAligner 三枚权重 2026-10-17 已出局、不再加载")
     reg.add(name="toolbox.docscan.rectify", version="1.0", module=MODULE,
             title="透视校正（自带 2mm 安全边，默认保持纸真实比例）", handler=rectify, weights=(),
@@ -917,10 +928,12 @@ def register(reg: Registry) -> None:
     reg.add(name="toolbox.docscan.classify_enhance", version="1.0", module=MODULE,
             title="彩色/黑白判定 + 分路增强", handler=classify_enhance, weights=(),
             input={"image": "句柄",
-                   "mode": "auto|color|gray|bw|white|shadow|contrast（默认 auto）"},
+                   "mode": "auto|color|gray|bw|white|shadow|contrast（默认 auto）",
+                   "params": "可选 {shadow,contrast,white,bw}，各 0–100；缺省按档取历史默认"},
             note="已接线 kernel/engine/docscan/color.py：背景估计去阴影 + 黑/白点拉伸；"
                  "auto 只在彩色/灰度分路，bw 必须显式选择（C-3）；white=灰世界白平衡、"
-                 "shadow=强去阴影、contrast=高对比，三档都是显式预设；无模型（§6.8）")
+                 "shadow=强去阴影、contrast=高对比，三档都是显式预设；params 滑杆中点 50 "
+                 "与无参数历史观感逐位等价；无模型（§6.8）")
 
     # state=ready：C-2 五件配套已齐（涂抹/恢复笔刷 + 单页撤销 + 擦除前后分别导出 + 原图不覆盖）。
     # 早先是 partial（当时 web 侧只有四角手柄、缺配套），2026-11-07 补齐后升 ready。
