@@ -5,7 +5,7 @@
  */
 import type { BeautyPreset } from "@/lib/idphoto/style"
 import type { AutoCrop, PhotoAdjust, PhotoBg, PhotoMaster, PrepareData } from "@/lib/idphoto/compose"
-import type { DetectReason, EnhancePreset, ImageDims, Quad } from "@/lib/docscan/contract"
+import type { DetectReason, EnhanceParams, EnhancePreset, ImageDims, Quad } from "@/lib/docscan/contract"
 import type { LayoutSettings, RectifiedArtifact } from "@/lib/docscan/use-docscan-workspace"
 import type { SheetSlots } from "@/v17/IdPhotoSheet"
 
@@ -37,6 +37,10 @@ export type DocscanBatchSnapshot = {
   settings: LayoutSettings
   /** 恢复批次时沿用当时的增强档位；旧快照没有这个字段，按自动处理。 */
   enhanceMode?: EnhancePreset
+  /** 增强参数（0–100）；旧快照没有这个字段，按各档历史默认处理。 */
+  enhanceParams?: EnhanceParams
+  /** 各档记住的自定义参数（换档来回比较不丢）；旧快照没有就按 enhanceParams/默认兜底。 */
+  enhanceParamsByMode?: Partial<Record<EnhancePreset, EnhanceParams>>
   pages: {
     uid: string
     filename: string

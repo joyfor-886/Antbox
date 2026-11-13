@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 
 import type { ScanPage } from "@/lib/docscan/use-docscan-workspace"
-import { resultPreviewOf } from "@/lib/docscan/use-docscan-workspace"
+import { KERNEL_DOWN_EVENT, humanizeKernelFailure, resultPreviewOf } from "@/lib/docscan/use-docscan-workspace"
 import { useDocscanWorkspaceContext } from "@/lib/docscan/workspace-context"
-import { DEWARP_CHOICES, DEWARP_LABEL, artifactDownloadUrl, describeDewarp, describeDocscanModels, ENHANCE_CHOICES, ENHANCE_LABEL, humanBytes, humanizeReasonDetail, PAPER_MM } from "@/lib/docscan/contract"
+import { DEWARP_CHOICES, DEWARP_HINT, DEWARP_LABEL, artifactDownloadUrl, describeDewarp, describeDocscanModels, ENHANCE_CHOICES, ENHANCE_HINT, ENHANCE_LABEL, enhanceParamDefaults, humanBytes, humanizeReasonDetail, NON_DOCUMENT_FLAG, orderedEnhanceParams, PAPER_MM } from "@/lib/docscan/contract"
 import type { DocscanStatusReport } from "@/lib/docscan/contract"
 import { kernelClient } from "@/lib/kernel-client"
 import { useFileDrop } from "@/lib/file-drop"
@@ -13,6 +13,8 @@ import { V17BatchProgress, V17DrawerRow, V17FilePane, V17FileRow, V17Fold, V17In
 import { V17Button } from "@/v17/Button"
 import { V17CornerEditor } from "@/v17/V17CornerEditor"
 import { V17EraseEditor } from "@/v17/V17EraseEditor"
+import { EnhanceGlyph } from "@/v17/EnhanceGlyph"
+import { DewarpGlyph } from "@/v17/DewarpGlyph"
 import { Icon } from "@/v17/sprite"
 
 type View = "list" | "grid"
@@ -67,6 +69,8 @@ export function DocScanV17Page() {
   const [view, setView] = useState<View>("list")
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [clearArmed, setClearArmed] = useState(false)
+  /** 「移除当前」与「清空本批」同一口径：第一下起手，3 秒内再点才真删。 */
+  const [removeArmed, setRemoveArmed] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [deleteArmed, setDeleteArmed] = useState(false)
@@ -74,13 +78,23 @@ export function DocScanV17Page() {
   /** 编辑区视图：校正 / 擦除。擦除只在已有校正成品时可用。 */
   const [editorMode, setEditorMode] = useState<"correct" | "erase">("correct")
   const [dropUid, setDropUid] = useState<string | null>(null)
-  const [folds, setFolds] = useState({ correct: true, enhance: true, dewarp: true, paper: true, batch: false })
+  /**
+   * 检查器默认只展开「当前最相关」的一节：没校正时开校正，已出成品时开增强，
+   * 其余收起 —— 四节全开会把 1168px 内容塞进 600px 视口，说明文字把操作挤没了。
+   */
+  const defaultFolds = (hasResult: boolean) => ({
+    correct: !hasResult, enhance: hasResult, dewarp: false, paper: false, batch: false,
+  })
+  const [folds, setFolds] = useState(() => defaultFolds(false))
+  const foldNonce = useRef<string | null>(null)
   const toggleFold = (key: keyof typeof folds) => setFolds((cur) => ({ ...cur, [key]: !cur[key] }))
   const dragIndexRef = useRef<number | null>(null)
   const didDragRef = useRef(false)
 
   /** 内核连通性：离线时底栏不能写「就绪」，否则导入必然失败却看起来一切正常。 */
   const [kernelOnline, setKernelOnline] = useState<boolean | null>(null)
+  /** 手动点「重新连接」时置 busy，避免连点时反复打 status。 */
+  const [probing, setProbing] = useState(false)
   /** /api/status 的权重表：如实显示 docscan 两个可选模型是「已启用」还是「回退档」。 */
   const [kernelReport, setKernelReport] = useState<DocscanStatusReport>()
   useEffect(() => {
@@ -96,12 +110,36 @@ export function DocScanV17Page() {
       )
     }
     probe()
-    const timer = window.setInterval(probe, 15_000)
+    // 4 秒一探：原来 15 秒会让杀进程后十几秒内「看起来一切正常」。
+    const timer = window.setInterval(probe, 4_000)
+    // 切回窗口/标签页立刻补探一次，人一回来就能看到真实状态。
+    const onWake = () => { if (document.visibilityState !== "hidden") probe() }
+    const onDown = () => setKernelOnline(false)
+    window.addEventListener("focus", onWake)
+    document.addEventListener("visibilitychange", onWake)
+    window.addEventListener(KERNEL_DOWN_EVENT, onDown)
     return () => {
       alive = false
       window.clearInterval(timer)
+      window.removeEventListener("focus", onWake)
+      document.removeEventListener("visibilitychange", onWake)
+      window.removeEventListener(KERNEL_DOWN_EVENT, onDown)
     }
   }, [])
+  /** 「重新连接」：立刻打一次 status，不等下一轮轮询。 */
+  const reconnect = () => {
+    setProbing(true)
+    void kernelClient.getStatus().then(
+      (result) => {
+        setKernelOnline(result.ok)
+        if (result.ok) setKernelReport(result.data)
+        setProbing(false)
+      },
+      () => { setKernelOnline(false); setProbing(false) },
+    )
+  }
+  /** 任一请求报「连不上」会立刻置 false；恢复只能靠轮询/手动重连，避免误判。 */
+  const offline = kernelOnline === false
 
   const selectedIndex = ws.pages.findIndex((p) => p.uid === ws.selectedUid)
   const reviewPages = ws.pages.filter((p) => p.needsReview && p.status !== "failed")
@@ -109,6 +147,10 @@ export function DocScanV17Page() {
   const allPicked = filtered.length > 0 && filtered.every((p) => picked.has(p.uid))
   const selected = ws.selected
   const selectedStatus = selected ? pageStatus(selected) : null
+  /** 内核判定「不像试卷/文档」：主操作改为保留原图，不往校正流程里带。 */
+  const nonDocument = !!selected && selected.flags.includes(NON_DOCUMENT_FLAG)
+  /** 模型全就绪时是默认路径，不必占一行说明；只有回退/未加载才值得提醒。 */
+  const modelNote = describeDocscanModels(kernelReport)
   const percent = ws.stats.total ? (ws.outputPlan.ready.length / ws.stats.total) * 100 : 0
   const reviewPercent = ws.stats.total ? (ws.stats.review / ws.stats.total) * 100 : 0
   const queuedCount = ws.pages.filter((page) => page.status === "queued").length
@@ -118,13 +160,34 @@ export function DocScanV17Page() {
   const detectingDone = ws.pages.length - detectingActive
   const detectingLabel = uploadingCount > 0 && detectingCount === 0 ? "读取中" : "找边中"
 
-  const pick = () => inputRef.current?.click()
-  const pickFolder = () => folderInputRef.current?.click()
-  const dragActive = useFileDrop((files) => ws.addFiles(files))
+  // 增强参数：只露出与当前档位相关的滑杆；偏离档位默认即记「自定义」。
+  const enhanceDefaults = enhanceParamDefaults(ws.enhanceMode)
+  const paramSpecs = orderedEnhanceParams(ws.enhanceMode)
+  const paramsCustomized = (Object.keys(enhanceDefaults) as (keyof typeof enhanceDefaults)[])
+    .some((k) => Math.round(ws.enhanceParams[k]) !== enhanceDefaults[k])
+  const enhanceStale = ws.enhanceSync.stale
+  const enhanceSummary = selected?.rectified?.raw
+    ? "原图不增强"
+    : ws.enhanceMode !== "photo" && enhanceStale > 0
+      ? `${ENHANCE_LABEL[ws.enhanceMode]} · ${enhanceStale} 页未同步`
+      : paramsCustomized ? `${ENHANCE_LABEL[ws.enhanceMode]} · 自定义` : ENHANCE_LABEL[ws.enhanceMode]
+
+  const pick = () => { if (!offline) inputRef.current?.click() }
+  const pickFolder = () => { if (!offline) folderInputRef.current?.click() }
+  const dragActive = useFileDrop((files) => { if (!offline) ws.addFiles(files) })
 
   useEffect(() => {
     if (ws.pages.length > 0 && !ws.selectedUid) ws.setSelectedUid(ws.pages[0].uid)
   }, [ws.pages, ws.selectedUid])
+
+  // 换页（或这一页刚出成品）时只展开最相关的一节，别把上一次的手动展开带到新页。
+  useEffect(() => {
+    if (!selected) return
+    const key = `${selected.uid}:${selected.rectified ? 1 : 0}`
+    if (foldNonce.current === key) return
+    foldNonce.current = key
+    setFolds(defaultFolds(Boolean(selected.rectified)))
+  }, [selected])
 
   // 删除/清空后把已选集合收敛到仍存在的页，避免计数残留。
   useEffect(() => {
@@ -144,6 +207,18 @@ export function DocScanV17Page() {
     }
     ws.clearAll()
     setClearArmed(false)
+  }
+
+  /** 单页移除同样要二次确认：删除是本地操作，离线也允许。 */
+  const removeCurrent = () => {
+    if (!selected) return
+    if (!removeArmed) {
+      setRemoveArmed(true)
+      window.setTimeout(() => setRemoveArmed(false), 3000)
+      return
+    }
+    ws.removePage(selected.uid)
+    setRemoveArmed(false)
   }
 
   const exitSelect = () => {
@@ -258,6 +333,19 @@ export function DocScanV17Page() {
       }
       status={status}
     >
+      {/* 离线不是「右下角小字变色」：顶部横幅直接说清哪些操作停了，并提供重连。 */}
+      {offline ? (
+        <div className="v17-kernel-offline" role="alert" aria-live="assertive">
+          <Icon name="i-info" />
+          <div className="v17-kernel-offline-text">
+            <strong>本地处理服务未连接</strong>
+            <span>导入、校正、打印/导出已暂停；已校正的结果仍可查看。</span>
+          </div>
+          <V17Button variant="secondary" size="sm" onClick={reconnect} disabled={probing}>
+            {probing ? "连接中…" : "重新连接"}
+          </V17Button>
+        </div>
+      ) : null}
       <input
         ref={inputRef}
         type="file"
@@ -294,10 +382,10 @@ export function DocScanV17Page() {
             <h2>拖入试卷照片或文件夹</h2>
             <p>导入后自动找边；拖四角确认后再校正。</p>
             <div className="v17-idle-actions">
-              <button className="btn-confirm" type="button" onClick={pick}>
+              <button className="btn-confirm" type="button" onClick={pick} disabled={offline}>
                 <Icon name="i-plus" /><span>选择照片</span>
               </button>
-              <button className="v17-idle-folder" type="button" onClick={pickFolder}>
+              <button className="v17-idle-folder" type="button" onClick={pickFolder} disabled={offline}>
                 <Icon name="i-files" /><span>选择文件夹</span>
               </button>
             </div>
@@ -323,7 +411,7 @@ export function DocScanV17Page() {
         </div>
 }
         footer={<>
-<button className="import" type="button" onClick={pick}>
+<button className="import" type="button" onClick={pick} disabled={offline}>
           <Icon name="i-plus" />
           <span>导入照片</span>
           <span className="import-hint">也可拖入</span>
@@ -348,7 +436,15 @@ export function DocScanV17Page() {
           ) : (
             <>
               <V17Button variant="ghost" size="sm" onClick={() => setSelectMode(true)} disabled={ws.pages.length === 0}>批量选择</V17Button>
-              <V17Button variant="ghost" size="sm" onClick={() => selected && ws.removePage(selected.uid)} disabled={!selected}>移除当前</V17Button>
+              <V17Button
+                variant="ghost"
+                size="sm"
+                className={removeArmed ? "is-armed" : ""}
+                onClick={removeCurrent}
+                disabled={!selected}
+              >
+                {removeArmed ? "确定移除？" : "移除当前"}
+              </V17Button>
               <V17Button variant="ghost" size="sm" className={clearArmed ? "is-armed" : ""} onClick={clearBatch}>{clearArmed ? "确定清空？" : "清空本批"}</V17Button>
             </>
           )}
@@ -371,7 +467,7 @@ export function DocScanV17Page() {
             <div className="file-empty">
               <Icon name="i-files" />
               <span>{ws.pages.length === 0 ? "还没有照片" : "没有待确认的页面"}</span>
-              <button type="button" className="text-btn" onClick={pick}>导入照片</button>
+              <button type="button" className="text-btn" onClick={pick} disabled={offline}>导入照片</button>
             </div>
           ) : (
             filtered.map((page) => {
@@ -384,7 +480,7 @@ export function DocScanV17Page() {
                   selectedMark={selectMode && picked.has(page.uid)}
                   ariaPressed={selectMode ? picked.has(page.uid) : undefined}
                   tone={status.tone}
-                  title={selectMode ? `${page.filename} · 点击勾选` : page.error?.message ?? humanizeReasonDetail(page.reasonDetail) ?? (page.needsReview ? "这一页需要人工确认四个角" : page.filename)}
+                  title={selectMode ? `${page.filename} · 点击勾选` : page.error ? `${page.filename} · 这一页没能读出来` : humanizeReasonDetail(page.reasonDetail) ?? (page.needsReview ? "这一页需要人工确认四个角" : page.filename)}
                   onSelect={() => {
                     if (didDragRef.current) return
                     if (selectMode) togglePick(page.uid)
@@ -511,7 +607,7 @@ export function DocScanV17Page() {
               )
             })}
           </div>
-          <button className="drawer-import" type="button" onClick={pick}><Icon name="i-plus" /><span>导入照片</span></button>
+          <button className="drawer-import" type="button" onClick={pick} disabled={offline}><Icon name="i-plus" /><span>导入照片</span></button>
         </aside>
         <div className="v17-scan-editor">
           {selected ? (
@@ -564,7 +660,7 @@ export function DocScanV17Page() {
               <Icon name="i-corners" />
               <b>左边选一张照片</b>
               <span>导入后会先自动找边，拖四个角确认后再校正。</span>
-              <button type="button" className="btn-secondary" onClick={pick}>导入照片</button>
+              <button type="button" className="btn-secondary" onClick={pick} disabled={offline}>导入照片</button>
             </div>
           )}
         </div>
@@ -573,28 +669,62 @@ export function DocScanV17Page() {
 
       <V17Inspector
         action={<>
-          <V17Button
-            variant="primary"
-            full
-            icon={<Icon name="i-corners" />}
-            trailing={<Icon name="i-arrow" className="ic arrow" />}
-            disabled={!selected?.quad || selected?.status === "rectifying"}
-            onClick={() => { if (selected?.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
+          {selected?.rectified ? (
+            <V17Button
+              variant="primary"
+              size="lg"
+              full
+              icon={<Icon name="i-check" />}
+              trailing={<Icon name="i-arrow" className="ic arrow" />}
+              onClick={confirmAndNext}
+            >
+              确认并下一张
+            </V17Button>
+          ) : nonDocument ? (
+            <V17Button
+              variant="primary"
+              size="lg"
+              full
+              icon={<Icon name="i-files" />}
+              trailing={<Icon name="i-arrow" className="ic arrow" />}
+              disabled={offline || !selected?.imageSize || selected?.status === "rectifying"}
+              onClick={() => { if (selected) { ws.keepOriginal(selected.uid); setResultNonce((n) => n + 1) } }}
+            >
+              保留原图
+            </V17Button>
+          ) : (
+            <V17Button
+              variant="primary"
+              size="lg"
+              full
+              icon={<Icon name="i-corners" />}
+              trailing={<Icon name="i-arrow" className="ic arrow" />}
+              disabled={offline || !selected?.quad || selected?.status === "rectifying"}
+              onClick={() => { if (selected?.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
+            >
+              {!selected ? "先选一张照片" : offline ? "内核未连接" : selected.status === "rectifying" ? "正在校正…" : "按当前四角校正"}
+            </V17Button>
+          )}
+          <Link
+            className={`v17-btn v17-btn--secondary v17-btn--sm is-full${offline ? " is-disabled" : ""}`}
+            to={offline ? "#" : "/toolbox/print"}
+            title={offline ? "本地处理服务未连接，暂时不能打印/导出" : "进入打印/导出页"}
+            aria-disabled={offline || undefined}
+            onClick={(e) => { if (offline) e.preventDefault() }}
           >
-            {!selected ? "先选一张照片" : selected.status === "rectifying" ? "正在校正…" : "按当前四角校正"}
-          </V17Button>
-          <Link className="v17-btn v17-btn--secondary is-full" to="/toolbox/print" title="进入打印/导出页">
             <Icon name="i-print" />
             <span className="v17-btn-label">打印 / 导出…</span>
           </Link>
           <p className="action-note">
-            {ws.stats.failed > 0
-              ? `${ws.stats.failed} 页校正失败，打印/导出前需先补齐`
-              : ws.stats.review > 0
-                ? `${ws.stats.review} 页待确认`
-                : ws.outputPlan.skipped.length > 0
-                  ? `${ws.outputPlan.skipped.length} 页尚未校正，输出前会确认跳过`
-                  : "可以进入打印 / 导出"}
+            {nonDocument && !selected?.rectified
+              ? "这张像照片不像试卷：建议保留原图；仍要校正可在「校正」里手动执行"
+              : ws.stats.failed > 0
+                ? `${ws.stats.failed} 页校正失败，打印/导出前需先补齐`
+                : ws.stats.review > 0
+                  ? `${ws.stats.review} 页待确认`
+                  : ws.outputPlan.skipped.length > 0
+                    ? `${ws.outputPlan.skipped.length} 页尚未校正，输出前会确认跳过`
+                    : "可以进入打印 / 导出"}
           </p>
         </>}
       >
@@ -611,20 +741,28 @@ export function DocScanV17Page() {
               {selected.status === "failed" ? (
                 <>
                   <p className="v17-scan-help">
-                    这一页读不出来：{selected.error?.message || "内核没有返回具体原因"}
+                    这一页没能读出来：{selected.error ? humanizeKernelFailure(selected.error) : "没有拿到具体原因"}。
                   </p>
                   <p className="action-note">先重试这一页；如果还不行，换一张照片或重新拍。</p>
+                  {selected.error?.message ? (
+                    <details className="v17-tech-detail">
+                      <summary>技术详情</summary>
+                      <code>{selected.error.message}</code>
+                    </details>
+                  ) : null}
                 </>
               ) : (
                 <p className="v17-scan-help">
-                  {selected.needsReview ? "拖动四角贴合纸边。" : "角点可用，可继续微调。"}
+                  {nonDocument
+                    ? "这张没有正文和纸边证据：可直接保留原图，不裁切。"
+                    : selected.needsReview ? "拖动四角贴合纸边。" : "角点可用，可继续微调。"}
                 </p>
               )}
-              {selected.needsReview && selected.reasonDetail ? (
+              {selected.needsReview && selected.reasonDetail && !nonDocument ? (
                 <p className="action-note" role="status">{humanizeReasonDetail(selected.reasonDetail)}</p>
               ) : null}
-              {describeDocscanModels(kernelReport) ? (
-                <p className="action-note" role="note">{describeDocscanModels(kernelReport)}</p>
+              {modelNote.includes("未加载") ? (
+                <p className="action-note" role="note">{modelNote}</p>
               ) : null}
               <div className="flat-list">
                 {selected.needsReview && selected.rectified ? (
@@ -634,84 +772,173 @@ export function DocScanV17Page() {
                     <Icon name="i-chev" />
                   </button>
                 ) : null}
-                <button className="flat-row" type="button" onClick={() => ws.retryPage(selected.uid)}>
+                {selected.rectified ? (
+                  <button
+                    className="flat-row"
+                    type="button"
+                    disabled={offline || !selected.quad || selected.status === "rectifying"}
+                    onClick={() => { if (selected.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
+                  >
+                    <span>{selected.status === "rectifying" ? "正在重新校正…" : "按当前四角校正"}</span>
+                    <b>重新出成品</b>
+                    <Icon name="i-chev" />
+                  </button>
+                ) : null}
+                {!selected.rectified?.raw ? (
+                  <button
+                    className="flat-row"
+                    type="button"
+                    disabled={offline || !selected.imageSize || selected.status === "rectifying"}
+                    onClick={() => { ws.keepOriginal(selected.uid); setResultNonce((n) => n + 1) }}
+                  >
+                    <span>保留原图</span>
+                    <b>{selected.rectified ? "改回不裁切的原图" : "不裁切、不增强"}</b>
+                    <Icon name="i-chev" />
+                  </button>
+                ) : null}
+                <button className="flat-row" type="button" onClick={() => ws.retryPage(selected.uid)} disabled={offline}>
                   <span>{selected.status === "failed" ? "重试这一页" : "重新找边"}</span>
-                  <b>重新检测纸边</b>
+                  <b>{offline ? "本地服务未连接" : "重新检测纸边"}</b>
                   <Icon name="i-chev" />
                 </button>
                 <button className="flat-row" type="button" onClick={() => ws.resetQuad(selected.uid)} disabled={!selected.quad}>
                   <span>重置四角</span><b>回到自动角点</b><Icon name="i-chev" />
                 </button>
                 {ws.stats.pending > 0 ? (
-                  <button className="flat-row" type="button" onClick={ws.rectifyPending} disabled={ws.isBusy}>
+                  <button className="flat-row" type="button" onClick={ws.rectifyPending} disabled={ws.isBusy || offline}>
                     <span>补齐未校正页</span><b>{ws.stats.pending} 页按当前角</b><Icon name="i-chev" />
                   </button>
                 ) : null}
               </div>
             </V17Fold>
 
-            <V17Fold id="enhance" title="增强" summary={ENHANCE_LABEL[ws.enhanceMode]} open={folds.enhance} onToggle={() => toggleFold("enhance")}>
-              <div className="v17-enhance-grid" role="group" aria-label="增强方式">
-                {ENHANCE_CHOICES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={ws.enhanceMode === mode ? "is-on" : ""}
-                    aria-pressed={ws.enhanceMode === mode}
-                    onClick={() => ws.setEnhanceMode(mode)}
-                  >
-                    {ENHANCE_LABEL[mode]}
-                  </button>
-                ))}
-              </div>
-              <p className="action-note">
-                自动按彩色/灰度分路并去阴影；白平衡校正整页色偏，去阴影专治半边暗，高对比让字更实；黑白会丢掉浅色底纹和铅笔字，只适合纯印刷体；换档位对整批重出增强层。
-              </p>
+            <V17Fold id="enhance" title="增强" summary={enhanceSummary} open={folds.enhance} onToggle={() => toggleFold("enhance")}>
+              {selected.rectified?.raw ? (
+                <p className="action-note">这页保留原图：不裁切、不增强。要增强请先在「校正」里按四角校正。</p>
+              ) : (
+                <>
+                  <div className="v17-enhance-grid v17-enhance-grid--glyph" role="group" aria-label="增强方式">
+                    {ENHANCE_CHOICES.map((mode) => {
+                      // 「不增强」不调内核，离线时仍允许切回原图。
+                      const locked = offline && mode !== "photo"
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`v17-enhance-tile${ws.enhanceMode === mode ? " is-on" : ""}`}
+                          aria-pressed={ws.enhanceMode === mode}
+                          title={locked ? `${ENHANCE_HINT[mode]}（内核未连接）` : ENHANCE_HINT[mode]}
+                          disabled={locked}
+                          onClick={() => ws.setEnhanceMode(mode)}
+                        >
+                          <EnhanceGlyph mode={mode} />
+                          <span>{ENHANCE_LABEL[mode]}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {paramSpecs.length > 0 ? (
+                    <div className="v17-param-panel">
+                      {paramSpecs.map((spec) => {
+                        const value = Math.round(ws.enhanceParams[spec.key])
+                        const isDefault = value === enhanceDefaults[spec.key]
+                        return (
+                          <div className="v17-param" key={spec.key}>
+                            <div className="v17-param-head">
+                              <span title={spec.hint}>{spec.label}</span>
+                              <b className={isDefault ? "is-default" : ""} title={`默认 ${enhanceDefaults[spec.key]}`}>{isDefault ? "默认" : value}</b>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={ws.enhanceParams[spec.key]}
+                              aria-label={spec.label}
+                              disabled={offline}
+                              onChange={(e) => ws.setEnhanceParams({ ...ws.enhanceParams, [spec.key]: Number(e.target.value) })}
+                            />
+                          </div>
+                        )
+                      })}
+                      <div className="v17-param-actions">
+                        <V17Button variant="ghost" size="sm" disabled={offline || !paramsCustomized} onClick={ws.resetEnhanceParams}>重置</V17Button>
+                        <V17Button
+                          variant="primary"
+                          size="sm"
+                          disabled={offline || ws.isBusy || enhanceStale === 0}
+                          title={enhanceStale === 0 ? "所有页已是当前参数" : `还有 ${enhanceStale} 页是旧参数`}
+                          onClick={ws.applyEnhanceParamsToBatch}
+                        >
+                          应用到整批（{enhanceStale}）
+                        </V17Button>
+                      </div>
+                      <p className="action-note">
+                        {offline
+                          ? "内核未连接，参数调整暂不可用。"
+                          : enhanceStale > 0
+                            ? `拖动即时预览当前页，还有 ${enhanceStale} 页是旧参数。`
+                            : paramsCustomized
+                              ? "所有页参数已一致。"
+                              : "拖动即时预览当前页；「应用到整批」同步其余页。"}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="action-note">不增强：保持校正原图，不做增强。</p>
+                  )}
+                </>
+              )}
             </V17Fold>
 
-            <V17Fold id="dewarp" title="拉直" summary={DEWARP_LABEL[ws.dewarpMode]} open={folds.dewarp} onToggle={() => toggleFold("dewarp")}>
-              <div className="v17-enhance-grid" role="group" aria-label="拉直方式">
-                {DEWARP_CHOICES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={ws.dewarpMode === mode ? "is-on" : ""}
-                    aria-pressed={ws.dewarpMode === mode}
-                    onClick={() => ws.setDewarpMode(mode)}
-                  >
-                    {DEWARP_LABEL[mode]}
-                  </button>
-                ))}
-              </div>
-              <div className="flat-list">
-                <button
-                  className="flat-row"
-                  type="button"
-                  onClick={() => ws.runDewarp(selected.uid)}
-                  disabled={!selected.rectified || ws.isBusy}
-                >
-                  <span>按当前档位重跑拉直</span>
-                  <b>{selected.rectified?.dewarped
-                    ? `${selected.rectified.dewarped.method === "uvdoc" ? "模型拉直" : "文本行拉直"} · ${selected.rectified.dewarped.applied ? "已生效" : "未生效"}`
-                    : "还没跑过"}</b>
-                  <Icon name="i-chev" />
-                </button>
-                <div className="flat-row">
-                  <span>正文倾斜</span>
-                  <b>{selected.rectified?.skewApplied
-                    ? `${(selected.rectified.skewDeg ?? 0).toFixed(2)}° 已转正`
-                    : selected.rectified?.skewReason ?? "裁切后自动判断"}</b>
-                </div>
-              </div>
-              {describeDewarp(kernelReport).state === "not_available" ? (
-                <p className="action-note" role="note">本版本不含此功能。</p>
-              ) : null}
-              <p className="action-note">
-                自动：能用模型时优先走模型，平纸或无字的页面自动改用文本行；文本行：纯按几何做、始终可用；模型拉直：只用模型（本机没装模型时只做裁切）。切换档位后点「按当前档位重跑拉直」。
-              </p>
+            <V17Fold id="dewarp" title="拉直" summary={selected.rectified?.raw ? "原图不拉直" : DEWARP_LABEL[ws.dewarpMode]} open={folds.dewarp} onToggle={() => toggleFold("dewarp")}>
+              {selected.rectified?.raw ? (
+                <p className="action-note">保留原图的页不参与拉直；要拉直请先在「校正」里按四角校正。</p>
+              ) : (
+                <>
+                  <div className="v17-enhance-grid v17-enhance-grid--glyph v17-enhance-grid--triple" role="group" aria-label="拉直方式">
+                    {DEWARP_CHOICES.map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        className={`v17-enhance-tile${ws.dewarpMode === mode ? " is-on" : ""}`}
+                        aria-pressed={ws.dewarpMode === mode}
+                        title={DEWARP_HINT[mode]}
+                        onClick={() => ws.setDewarpMode(mode)}
+                      >
+                        <DewarpGlyph mode={mode} />
+                        <span>{DEWARP_LABEL[mode]}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flat-list">
+                    <button
+                      className="flat-row"
+                      type="button"
+                      onClick={() => ws.runDewarp(selected.uid)}
+                      disabled={!selected.rectified || ws.isBusy || offline}
+                    >
+                      <span>按当前档位重跑拉直</span>
+                      <b>{selected.rectified?.dewarped
+                        ? `${selected.rectified.dewarped.method === "uvdoc" ? "模型拉直" : "文本行拉直"} · ${selected.rectified.dewarped.applied ? "已生效" : "未生效"}`
+                        : "还没跑过"}</b>
+                      <Icon name="i-chev" />
+                    </button>
+                    <div className="flat-row">
+                      <span>正文倾斜</span>
+                      <b>{selected.rectified?.skewApplied
+                        ? `${(selected.rectified.skewDeg ?? 0).toFixed(2)}° 已转正`
+                        : (selected.rectified?.skewReason ?? "裁切后自动判断").replace(/^正文倾斜\s*/, "")}</b>
+                    </div>
+                  </div>
+                  {describeDewarp(kernelReport).state === "not_available" ? (
+                    <p className="action-note" role="note">本版本不含此功能。</p>
+                  ) : null}
+                  <p className="action-note">换档后需重跑拉直才生效。</p>
+                </>
+              )}
             </V17Fold>
 
-            <V17Fold id="paper" title="排版" summary={`${PAPER_MM[ws.settings.paper].label} · ${ws.settings.marginMm.toFixed(1)} mm`} open={folds.paper} onToggle={() => toggleFold("paper")}>
+            <V17Fold id="paper" title="排版" summary={`${PAPER_MM[ws.settings.paper].label.split(" ")[0]} · ${ws.settings.marginMm.toFixed(1)} mm`} open={folds.paper} onToggle={() => toggleFold("paper")}>
               <div className="flat-list">
                 <button className="flat-row" type="button" onClick={() => ws.setSettings({ ...ws.settings, paper: ws.settings.paper === "a4" ? "letter" : "a4" })}>
                   <span>纸张</span><b>{PAPER_MM[ws.settings.paper].label}</b><Icon name="i-chev" />
@@ -719,22 +946,24 @@ export function DocScanV17Page() {
                 <button className="flat-row" type="button" onClick={() => ws.setSettings({ ...ws.settings, fit: ws.settings.fit === "contain" ? "stretch" : "contain" })}>
                   <span>缩放</span><b>{ws.settings.fit === "contain" ? "保持比例" : "铺满可印区"}</b><Icon name="i-chev" />
                 </button>
-                <div className="flat-row"><span>安全边距</span><b>{ws.settings.marginMm.toFixed(1)} mm</b></div>
+                <div className="v17-margin-box">
+                  <div className="flat-row"><span>安全边距</span><b>{ws.settings.marginMm.toFixed(1)} mm</b></div>
+                  <input
+                    className="v17-margin"
+                    type="range"
+                    min={0}
+                    max={10}
+                    step={0.5}
+                    value={ws.settings.marginMm}
+                    aria-label="安全边距"
+                    onChange={(e) => ws.setSettings({ ...ws.settings, marginMm: Number(e.target.value) })}
+                  />
+                </div>
                 <div className="flat-row"><span>成品比例</span><b>{selected.rectified?.paper === "a4" ? "A4 拉伸" : "保持纸真实比例"}</b></div>
                 {selected.rectified ? (
                   <div className="flat-row"><span>成品像素 / dpi</span><b>{selected.rectified.width}×{selected.rectified.height}{selected.rectified.dpi ? ` · ${selected.rectified.dpi} dpi` : ""}</b></div>
                 ) : null}
               </div>
-              <input
-                className="v17-margin"
-                type="range"
-                min={0}
-                max={10}
-                step={0.5}
-                value={ws.settings.marginMm}
-                aria-label="安全边距"
-                onChange={(e) => ws.setSettings({ ...ws.settings, marginMm: Number(e.target.value) })}
-              />
             </V17Fold>
 
             <V17Fold id="batch" title="本批待确认" summary={`${reviewPages.length} 页`} open={folds.batch} onToggle={() => toggleFold("batch")}>

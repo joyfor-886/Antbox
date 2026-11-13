@@ -31,6 +31,7 @@ import {
   asQuad,
   clampQuad,
   copyQuad,
+  enhanceParamDefaults,
   fallbackQuad,
   isStaleHandleFailure,
   quadToInput,
@@ -41,6 +42,7 @@ import {
   type DewarpMethod,
   type DewarpResponse,
   type EnhanceMode,
+  type EnhanceParams,
   type EnhancePreset,
   type EnhanceResponse,
   type EraseResponse,
@@ -75,6 +77,10 @@ export type EnhancedArtifact = {
   applied: boolean
   reason?: string | null
   ms?: number
+  /** 内核实际采用的参数（归一/夹取后）；旧内核不回传时按请求值记。 */
+  params?: EnhanceParams
+  /** 请求的档位（auto 仍是 auto，不是内核判定后的 color/gray）；判批量是否同步用。 */
+  preset?: EnhanceMode
 }
 
 export type RectifiedArtifact = {
@@ -89,6 +95,8 @@ export type RectifiedArtifact = {
   contentCut: ContentCut
   contentCutRisk: boolean
   needsReview: boolean
+  /** 保留原图：不裁切、不增强；句柄过期时重传源图，不重校正。 */
+  raw?: boolean
   /** 成品比例与真实 dpi（auto = 保持纸真实比例；dpi 按 A4 长边估算，不谎报 300）。 */
   paper?: "auto" | "a4"
   dpi?: number
@@ -177,9 +185,43 @@ function unwrap<T>(result: KernelResult<T>): T {
   throw new OpError(result.error)
 }
 
+/**
+ * 界面文案只给人话：地址、端口、英文异常原文一律不出现在提示里。
+ * 原始 `KernelFailure.message` 仍保留在 `error` 上，由「技术详情」折叠区展开。
+ */
+export function humanizeKernelFailure(failure: KernelFailure): string {
+  switch (failure.code) {
+    case "kernel_unreachable":
+      return "本地处理服务没有响应，请确认工具箱已启动后再试"
+    case "weight_missing":
+      return "本机缺少这一页需要的模型文件"
+    case "provider_fallback":
+      return "本机推理能力降级，结果可能偏慢或偏弱"
+    case "needs_review":
+      return "这一页需要人工确认四个角"
+    case "print_blocked":
+      return "输出被阻止，请先检查页面状态"
+    case "bad_request":
+      return "这一页的请求没被接受，换一张照片或重试"
+    default:
+      return "处理这一页时出了点问题，请稍后重试"
+  }
+}
+
+/** 任一调用报「连不上内核」时立刻广播，页面据此当秒转离线（不等轮询）。 */
+export const KERNEL_DOWN_EVENT = "anttoolbox:kernel-down"
+
+function announceDown(failure: KernelFailure): void {
+  if (failure.code !== "kernel_unreachable" || typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent(KERNEL_DOWN_EVENT))
+}
+
 function toFailure(err: unknown): KernelFailure {
-  if (err instanceof OpError) return err.failure
-  return { code: "unknown", message: err instanceof Error ? err.message : String(err), retryable: false }
+  const failure = err instanceof OpError
+    ? err.failure
+    : { code: "unknown", message: err instanceof Error ? err.message : String(err), retryable: false }
+  announceDown(failure)
+  return failure
 }
 
 let seq = 0
@@ -244,6 +286,14 @@ export function useDocscanWorkspace() {
   const [enhanceMode, setEnhanceModeState] = useState<EnhancePreset>("auto")
   /** 串行链里的异步任务读不到最新 state，档位另存一份同步真源。 */
   const enhanceRef = useRef<EnhancePreset>("auto")
+  const [enhanceParams, setEnhanceParamsState] = useState<EnhanceParams>(() => enhanceParamDefaults("auto"))
+  /** 同上：滑杆调参在异步链里读，参数也必须有 ref 这份同步真源。 */
+  const enhanceParamsRef = useRef<EnhanceParams>(enhanceParamDefaults("auto"))
+  /** 各档记住自己的自定义参数：来回对比档位时不丢调好的值。 */
+  const enhanceParamsByModeRef = useRef<Partial<Record<EnhancePreset, EnhanceParams>>>({})
+  /** 滑杆 live 重增强只打当前页：防抖计时器 + 选中页的同步真源。 */
+  const paramTimerRef = useRef<number | null>(null)
+  const selectedUidRef = useRef<string | null>(null)
   const [dewarpMode, setDewarpModeState] = useState<DewarpMethod>("auto")
   /** 同上：拉直调用在异步链里，档位必须有 ref 这份同步真源。 */
   const dewarpModeRef = useRef<DewarpMethod>("auto")
@@ -267,6 +317,14 @@ export function useDocscanWorkspace() {
     pagesRef.current = pages
   }, [pages])
 
+  useEffect(() => {
+    selectedUidRef.current = selectedUid
+  }, [selectedUid])
+
+  useEffect(() => () => {
+    if (paramTimerRef.current !== null) window.clearTimeout(paramTimerRef.current)
+  }, [])
+
   const patch = useCallback((uid: string, next: Partial<ScanPage>) => {
     const current = dataRef.current.get(uid)
     if (!current) return
@@ -288,7 +346,10 @@ export function useDocscanWorkspace() {
    * 并在有失败页时仍然显示「全部页面已就绪」。
    */
   const fail = useCallback(
-    (uid: string, failure: KernelFailure) => patch(uid, { status: "failed", needsReview: false, error: failure }),
+    (uid: string, failure: KernelFailure) => {
+      announceDown(failure)
+      patch(uid, { status: "failed", needsReview: false, error: failure })
+    },
     [patch],
   )
 
@@ -401,8 +462,8 @@ export function useDocscanWorkspace() {
   )
 
   // ── 增强（转扫描件观感）─────────────────────────────────────────────────
-  const enhanceWith = useCallback(async (handleId: string, mode: EnhanceMode): Promise<EnhancedArtifact> => {
-    const res = unwrap(await kernelClient.invoke<EnhanceResponse>(CAP_ENHANCE, { image: handleId, mode }))
+  const enhanceWith = useCallback(async (handleId: string, mode: EnhanceMode, params: EnhanceParams): Promise<EnhancedArtifact> => {
+    const res = unwrap(await kernelClient.invoke<EnhanceResponse>(CAP_ENHANCE, { image: handleId, mode, params }))
     return {
       handleId: res.result.id,
       previewUrl: res.result.previewUrl,
@@ -410,6 +471,8 @@ export function useDocscanWorkspace() {
       applied: !!res.applied,
       reason: res.reason ?? null,
       ms: res.timings?.enhance_ms,
+      params: res.params ?? params,
+      preset: mode,
     }
   }, [])
 
@@ -432,10 +495,12 @@ export function useDocscanWorkspace() {
    */
   const applyEnhance = useCallback(
     async (uid: string, artifact: RectifiedArtifact, handleId: string) => {
+      // 保留原图的页不参与增强：人像/照片不该被扫描档洗成灰或黑白。
+      if (artifact.raw) return
       const mode = enhanceRef.current
       if (mode === "photo") return
       try {
-        const enhanced = await enhanceWith(handleId, mode)
+        const enhanced = await enhanceWith(handleId, mode, enhanceParamsRef.current)
         const latest = snapshot(uid)?.rectified ?? artifact
         patch(uid, { rectified: { ...latest, enhanced } })
       } catch (err) {
@@ -443,7 +508,7 @@ export function useDocscanWorkspace() {
         const latest = snapshot(uid)?.rectified
         patch(uid, {
           ...(latest ? { rectified: { ...latest, enhanced: null } } : {}),
-          notice: `这一页增强未生效：${failure.message}。导出仍可用，只是保持校正原图`,
+          notice: `这一页增强未生效：${humanizeKernelFailure(failure)}。导出仍可用，只是保持校正原图`,
         })
       }
     },
@@ -532,6 +597,10 @@ export function useDocscanWorkspace() {
         const artifact = page?.rectified
         if (!page || !artifact) {
           patch(uid, { notice: "这一页还没有校正成品：先跑找边或把四角拖好" })
+          return
+        }
+        if (artifact.raw) {
+          patch(uid, { notice: "保留原图的页不参与拉直：先按四角校正，或改用曲边修正" })
           return
         }
         patch(uid, { status: "rectifying", error: null })
@@ -648,7 +717,7 @@ export function useDocscanWorkspace() {
           status: page.status,
           notice: isStaleHandleFailure(failure)
             ? "临时凭据已过期：请重新校正这一页后再擦"
-            : `擦除失败：${failure.message}`,
+            : `擦除失败：${humanizeKernelFailure(failure)}`,
         })
         return false
       }
@@ -753,7 +822,7 @@ export function useDocscanWorkspace() {
       try {
         return await task
       } catch (err) {
-        patch(uid, { notice: `自动曲边识别失败：${toFailure(err).message}` })
+        patch(uid, { notice: `自动曲边识别失败：${humanizeKernelFailure(toFailure(err))}` })
         return null
       }
     },
@@ -785,7 +854,7 @@ export function useDocscanWorkspace() {
       try {
         return await task
       } catch (err) {
-        patch(uid, { notice: `曲边吸附失败：${toFailure(err).message}` })
+        patch(uid, { notice: `曲边吸附失败：${humanizeKernelFailure(toFailure(err))}` })
         return null
       }
     },
@@ -918,6 +987,8 @@ export function useDocscanWorkspace() {
       signature,
       settings,
       enhanceMode,
+      enhanceParams,
+      enhanceParamsByMode: { ...enhanceParamsByModeRef.current, [enhanceMode]: enhanceParams },
       pages: list.map((p) => ({
         uid: p.uid,
         filename: p.filename,
@@ -935,7 +1006,7 @@ export function useDocscanWorkspace() {
         rectified: p.rectified ?? null,
       })),
     }
-  }, [enhanceMode, orderedPages, settings])
+  }, [enhanceMode, enhanceParams, orderedPages, settings])
 
   const clearAll = useCallback(() => {
     // 先记后清：清空前快照 = 可找回的旧批（方案 B2 触发点 B）。
@@ -968,31 +1039,85 @@ export function useDocscanWorkspace() {
   const commitQuad = useCallback((uid: string, quad: Quad) => runRectify(uid, quad, { edited: true }), [runRectify])
 
   /**
-   * 换增强档位 = 整批重出增强层（不是只影响下一张）：
-   * 先把旧增强摘掉，再对已有校正成品的页按新档位串行重跑；
-   * 选「不增强」就停在未增强的校正图上，不再调用内核。
+   * 整批重出增强层：先把旧增强摘掉，再对已有校正成品的页按当前档位/参数串行重跑；
+   * 「不增强」停在未增强的校正图上，不再调用内核。换档与「参数应用到整批」共用。
+   */
+  const reEnhanceBatch = useCallback(() => {
+    const mode = enhanceRef.current
+    const targets = orderedPages().filter((page) => page.rectified)
+    for (const page of targets) {
+      const current = snapshot(page.uid)?.rectified
+      if (!current || current.raw) continue
+      patch(page.uid, { rectified: { ...current, enhanced: null }, notice: null })
+      if (mode === "photo") continue
+      const target = current.dewarped?.handleId ?? current.handleId
+      void enqueue(async () => {
+        patch(page.uid, { status: "rectifying" })
+        await applyEnhance(page.uid, current, target)
+        patch(page.uid, { status: snapshot(page.uid)?.needsReview ? "needs_review" : "ready" })
+      })
+    }
+  }, [applyEnhance, enqueue, orderedPages, patch, snapshot])
+
+  /**
+   * 换增强档位 = 整批重出增强层（不是只影响下一张）；
+   * 参数回到新档的历史默认，避免上一档的自定义值悄悄跟过来。
    */
   const setEnhanceMode = useCallback(
     (mode: EnhancePreset) => {
       if (mode === enhanceRef.current) return
+      if (paramTimerRef.current !== null) {
+        window.clearTimeout(paramTimerRef.current)
+        paramTimerRef.current = null
+      }
       enhanceRef.current = mode
+      const fresh = enhanceParamsByModeRef.current[mode] ?? enhanceParamDefaults(mode)
+      enhanceParamsRef.current = fresh
       setEnhanceModeState(mode)
-      const targets = orderedPages().filter((page) => page.rectified)
-      for (const page of targets) {
-        const current = snapshot(page.uid)?.rectified
-        if (!current) continue
-        patch(page.uid, { rectified: { ...current, enhanced: null }, notice: null })
-        if (mode === "photo") continue
+      setEnhanceParamsState(fresh)
+      reEnhanceBatch()
+    },
+    [reEnhanceBatch],
+  )
+
+  /**
+   * 滑杆调参：state/ref 立即更新（UI 跟手），内核重增强防抖 350ms 只打当前页，
+   * 拖动过程不轰炸内核；旧增强保留到新结果落地，预览不闪空。
+   */
+  const setEnhanceParams = useCallback(
+    (next: EnhanceParams) => {
+      enhanceParamsRef.current = next
+      enhanceParamsByModeRef.current[enhanceRef.current] = next
+      setEnhanceParamsState(next)
+      if (paramTimerRef.current !== null) window.clearTimeout(paramTimerRef.current)
+      paramTimerRef.current = window.setTimeout(() => {
+        paramTimerRef.current = null
+        const uid = selectedUidRef.current
+        if (!uid || enhanceRef.current === "photo") return
+        const current = snapshot(uid)?.rectified
+        if (!current || current.raw) return
         const target = current.dewarped?.handleId ?? current.handleId
         void enqueue(async () => {
-          patch(page.uid, { status: "rectifying" })
-          await applyEnhance(page.uid, current, target)
-          patch(page.uid, { status: snapshot(page.uid)?.needsReview ? "needs_review" : "ready" })
+          patch(uid, { status: "rectifying" })
+          await applyEnhance(uid, current, target)
+          patch(uid, { status: snapshot(uid)?.needsReview ? "needs_review" : "ready" })
         })
-      }
+      }, 350)
     },
-    [applyEnhance, enqueue, orderedPages, patch, snapshot],
+    [applyEnhance, enqueue, patch, snapshot],
   )
+
+  const resetEnhanceParams = useCallback(() => {
+    setEnhanceParams(enhanceParamDefaults(enhanceRef.current))
+  }, [setEnhanceParams])
+
+  const applyEnhanceParamsToBatch = useCallback(() => {
+    if (paramTimerRef.current !== null) {
+      window.clearTimeout(paramTimerRef.current)
+      paramTimerRef.current = null
+    }
+    reEnhanceBatch()
+  }, [reEnhanceBatch])
 
   const resetQuad = useCallback(
     (uid: string) => {
@@ -1043,6 +1168,51 @@ export function useDocscanWorkspace() {
       if (!page.rectified && page.quad && page.imageSize) runRectify(page.uid, page.quad, { edited: page.quadEdited })
     }
   }, [orderedPages, runRectify])
+
+  /**
+   * 保留原图：不裁切、不增强，直接把源图当成品。
+   * 上传的本来就不是试卷（人像/风景），或这页四角本来就不需要校正时走这条，
+   * 避免「不需要矫正的照片被强制矫正」。
+   */
+  const keepOriginal = useCallback((uid: string) => {
+    enqueue(async () => {
+      const page = snapshot(uid)
+      if (!page) return
+      const dims = page.imageSize
+      if (!dims) {
+        patch(uid, { notice: "还没读到图像尺寸：稍等找边完成后再保留原图" })
+        return
+      }
+      patch(uid, { status: "rectifying", error: null })
+      try {
+        let handleId = snapshot(uid)?.handleId
+        if (!handleId) handleId = await uploadSource(uid)
+        const artifact: RectifiedArtifact = {
+          handleId,
+          width: dims.width,
+          height: dims.height,
+          marginPx: 0,
+          marginOk: true,
+          contentCut: { x: 0, y: 0, w: dims.width, h: dims.height },
+          contentCutRisk: false,
+          needsReview: false,
+          paper: "auto",
+          raw: true,
+          dewarped: undefined,
+          enhanced: null,
+        }
+        patch(uid, {
+          rectified: artifact,
+          needsReview: false,
+          status: "ready",
+          notice: "已保留原图：不裁切、不增强",
+          error: null,
+        })
+      } catch (err) {
+        fail(uid, toFailure(err))
+      }
+    })
+  }, [enqueue, fail, patch, snapshot, uploadSource])
 
   /**
    * 导出/打印的当前可输出计划：`ready` 是有校正成品的页，`skipped` 是会被跳过的页。
@@ -1124,6 +1294,19 @@ export function useDocscanWorkspace() {
       const lost: number[] = []
       for (let i = 0; i < pagesToRebuild.length; i += 1) {
         const page = snapshot(pagesToRebuild[i].uid) ?? pagesToRebuild[i]
+        // 保留原图的页不重校正：句柄过期就重传源图，成品仍是原图。
+        if (page.rectified?.raw) {
+          try {
+            const handleId = await uploadSource(page.uid)
+            const raw = { ...page.rectified, handleId }
+            patch(page.uid, { rectified: raw, status: "ready" })
+            rebuilt.push({ ...page, rectified: raw, status: "ready" })
+          } catch (inner) {
+            fail(page.uid, toFailure(inner))
+            lost.push(i + 1)
+          }
+          continue
+        }
         if (!page.quad || !page.imageSize) {
           lost.push(i + 1)
           continue
@@ -1187,7 +1370,7 @@ export function useDocscanWorkspace() {
           if (!isStaleHandleFailure(failure)) throw err
           setExportError({
             code: failure.code,
-            message: `${failure.message}（正在按当前四角重新校正后重试）`,
+            message: `${humanizeKernelFailure(failure)}（正在按当前四角重新校正后重试）`,
             retryable: true,
           })
           const rebuilt = await enqueue(() => rebuildAll(failure, ready))
@@ -1226,16 +1409,55 @@ export function useDocscanWorkspace() {
     }
   }, [pages])
 
+  /**
+   * 批量增强同步度：档位/参数是折级设置，但拖动只即时重算选中页；
+   * 其余页仍是旧档/旧参数时必须能被看见（按钮和折叠摘要都靠它）。
+   * 旧快照的成品没有 preset/params：params 按历史默认估、档位视为匹配，避免恢复即报未同步。
+   */
+  const enhanceSync = useMemo(() => {
+    const rectified = pages.filter((p) => p.rectified)
+    let stale = 0
+    for (const page of rectified) {
+      if (page.rectified?.raw) continue
+      const enhanced = page.rectified?.enhanced
+      if (enhanceMode === "photo") {
+        if (enhanced) stale += 1
+        continue
+      }
+      if (!enhanced) {
+        stale += 1
+        continue
+      }
+      const presetOk = !enhanced.preset || enhanced.preset === enhanceMode
+      const used = enhanced.params ?? enhanceParamDefaults(enhanceMode)
+      const paramsOk = Math.round(used.shadow) === Math.round(enhanceParams.shadow)
+        && Math.round(used.contrast) === Math.round(enhanceParams.contrast)
+        && Math.round(used.white) === Math.round(enhanceParams.white)
+        && Math.round(used.bw) === Math.round(enhanceParams.bw)
+      if (!presetOk || !paramsOk) stale += 1
+    }
+    return { stale }
+  }, [enhanceMode, enhanceParams, pages])
+
   const selected = useMemo(() => pages.find((p) => p.uid === selectedUid) ?? null, [pages, selectedUid])
 
   /** 批次恢复：三分支（File 在内存 → 重建回显；句柄在 → 直接恢复；过期 → 降级提示重导）。 */
   const restoreBatch = useCallback(async (snap: DocscanBatchSnapshot) => {
     // 换批前释放旧队列的本地回显，避免 objectURL 随反复恢复累积。
     pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
+    if (paramTimerRef.current !== null) {
+      window.clearTimeout(paramTimerRef.current)
+      paramTimerRef.current = null
+    }
     setSettings(snap.settings)
     const restoredMode = snap.enhanceMode ?? "auto"
     enhanceRef.current = restoredMode
     setEnhanceModeState(restoredMode)
+    const restoredMap = snap.enhanceParamsByMode ?? {}
+    enhanceParamsByModeRef.current = { ...restoredMap }
+    const restoredParams = restoredMap[restoredMode] ?? snap.enhanceParams ?? enhanceParamDefaults(restoredMode)
+    enhanceParamsRef.current = restoredParams
+    setEnhanceParamsState(restoredParams)
     // 句柄存活探测：只探第一个「没有 File、只能靠句柄」的页（同批上传 TTL 同龄）。
     let handlesAlive = true
     const probeHandle = snap.pages.find((p) => !storeRef.current.has(p.uid) && p.handleId)?.handleId
@@ -1300,6 +1522,11 @@ export function useDocscanWorkspace() {
     setSettings,
     enhanceMode,
     setEnhanceMode,
+    enhanceParams,
+    setEnhanceParams,
+    resetEnhanceParams,
+    applyEnhanceParamsToBatch,
+    enhanceSync,
     dewarpMode,
     setDewarpMode,
     isBusy: queuedTasks > 0,
@@ -1318,6 +1545,7 @@ export function useDocscanWorkspace() {
     resetQuad,
     retryPage,
     confirmPage,
+    keepOriginal,
     runDetect,
     runRectifyForSelected: (uid: string) => {
       const page = snapshot(uid)

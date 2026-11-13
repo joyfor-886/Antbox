@@ -1004,7 +1004,9 @@ export function V17CornerEditor({
           <span>
             {rectifying
               ? "正在按新四角校正…"
-              : `已校正${page.rectified?.enhanced ? " · 已增强" : ""} · ${page.needsReview ? "待确认" : "可导出"}`}
+              : page.rectified?.raw
+                ? `原图 · ${page.needsReview ? "待确认" : "可导出"}`
+                : `已校正${page.rectified?.enhanced ? " · 已增强" : ""} · ${page.needsReview ? "待确认" : "可导出"}`}
           </span>
           {canvasDims ? <em>输出 {canvasDims.width} × {canvasDims.height}</em> : null}
         </span>

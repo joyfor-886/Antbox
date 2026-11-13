@@ -73,6 +73,9 @@
   margin-top: 8px;
   accent-color: var(--teal);
 }
+.v17-scope .v17-margin-box { padding: 0 2px 8px; border-bottom: 1px solid rgba(21, 50, 48, 0.08); }
+.v17-scope .v17-margin-box .flat-row { border-bottom: 0; }
+.v17-scope .v17-margin-box .v17-margin { margin-top: 0; }
 .v17-scope .btn-confirm:disabled { opacity: 0.45; }
 .v17-scope .insp-head h2 { text-wrap: balance; }
 .v17-scope .insp-head p { text-wrap: pretty; }
@@ -1197,7 +1200,7 @@
 }
 .v17-scope .v17-fold-head:hover .v17-fold-title { color: var(--teal-deep); }
 .v17-scope .v17-fold-title { font-size: var(--ui-text-sm); font-weight: 600; }
-.v17-scope .v17-fold-sum { margin-left: auto; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-text-xs); color: var(--muted); }
+.v17-scope .v17-fold-sum { margin-left: auto; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-text-2xs); color: var(--muted); }
 .v17-scope .v17-fold-head .chev { width: 14px; height: 14px; color: var(--faint); transition: transform 0.16s var(--ease); }
 .v17-scope .v17-fold.is-open .v17-fold-head .chev { transform: rotate(90deg); }
 .v17-scope .v17-fold-body { display: flex; flex-direction: column; gap: 5px; padding: 0 2px 8px; }
@@ -3066,13 +3069,19 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
 /* 增强档位：五档等宽一行，避免在窄右栏里折行 */
 .v17-scope .v17-enhance-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   margin: 2px 2px 6px;
 }
+.v17-scope .v17-enhance-grid--triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .v17-scope .v17-enhance-grid button {
-  height: 28px;
+  height: 30px;
   padding: 0;
+  /* 全局 button 重置是 text-align:left，档位徽标必须自己居中 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   border-radius: 8px;
   border: 1px solid var(--glass-border);
   background: var(--surface-control, rgba(255, 255, 255, 0.36));
@@ -3089,3 +3098,160 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
   font-weight: 600;
 }
 .v17-scope .v17-enhance-grid button:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+
+/* 增强档位：图示 tile（迷你成品页 + 标签）。纸面/墨色是「文件内容色」，
+   各主题保持一致；暗色主题把白纸收暖收暗一档避免刺眼。选中态走边框/底色/标签色。 */
+.v17-scope { --glyph-paper: #fbfaf6; --glyph-edge: rgba(21, 50, 48, 0.2); --glyph-ink: #41504c; }
+.v17-scope[data-theme="black-gold"] { --glyph-paper: #efe9dc; --glyph-edge: rgba(0, 0, 0, 0.3); --glyph-ink: #4a4436; }
+.v17-scope .v17-enhance-grid--glyph { gap: 5px; margin: 2px 2px 8px; }
+.v17-scope .v17-enhance-grid--glyph .v17-enhance-tile {
+  height: auto;
+  min-height: 60px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 2px 5px;
+  border-radius: 9px;
+}
+.v17-scope .v17-enhance-glyph { width: 27px; height: 33px; flex: none; }
+.v17-scope .v17-enhance-grid--glyph .v17-enhance-tile > span { font-size: 11px; line-height: 1.1; color: var(--muted); }
+.v17-scope .v17-enhance-grid--glyph .v17-enhance-tile.is-on {
+  border-color: var(--teal);
+  background: var(--selected-bg, var(--teal-soft));
+  box-shadow: 0 1px 4px rgba(15, 122, 117, 0.16);
+}
+.v17-scope .v17-enhance-grid--glyph .v17-enhance-tile.is-on > span { color: var(--teal-deep); font-weight: 600; }
+.v17-scope .v17-enhance-grid--glyph .v17-enhance-tile:disabled { opacity: 0.45; cursor: not-allowed; }
+.v17-scope .v17-enhance-grid--glyph .v17-enhance-tile:disabled:hover { background: var(--surface-control, rgba(255, 255, 255, 0.36)); }
+.v17-scope .v17-enhance-grid--glyph .v17-enhance-tile:disabled.is-on:hover { background: var(--selected-bg, var(--teal-soft)); }
+
+/* 增强参数面板：按档位露出相关滑杆 + 重置/应用到整批。 */
+.v17-scope .v17-param-panel { display: flex; flex-direction: column; gap: 9px; margin: 2px 2px 0; }
+.v17-scope .v17-param { display: flex; flex-direction: column; gap: 3px; }
+.v17-scope .v17-param-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.v17-scope .v17-param-head span { font-size: 12px; color: var(--ink-2); cursor: help; }
+.v17-scope .v17-param-head b { min-width: 24px; text-align: right; font-size: 12px; font-weight: 600; color: var(--teal-deep); font-variant-numeric: tabular-nums; }
+.v17-scope .v17-param-head b.is-default { color: var(--muted); font-weight: 500; }
+.v17-scope .v17-param input[type="range"] { width: 100%; margin: 0; accent-color: var(--teal); }
+.v17-scope .v17-param input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
+.v17-scope .v17-param-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.v17-scope .v17-param-actions .v17-btn { flex: 1 1 120px; min-width: 0; }
+
+/* ── 试卷扫描：离线阻断态（P1-1）──────────────────────────────────────── */
+/* 钉在顶栏下方居中：一眼可见，又不会压住底栏状态与右栏主操作。 */
+.v17-scope .v17-kernel-offline {
+  position: fixed;
+  z-index: 70;
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(720px, calc(100vw - 48px));
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--coral);
+  /* 阻断提示要压住底下的内容，用实色而不是半透明卡片。 */
+  background: var(--paper, #fffdf9);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.v17-scope .v17-kernel-offline > svg { flex: none; color: var(--coral-text); }
+.v17-scope .v17-kernel-offline-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.v17-scope .v17-kernel-offline-text strong { font-size: 13px; font-weight: 600; }
+.v17-scope .v17-kernel-offline-text span { color: var(--ink-2); }
+/* 离线时不能点的入口：给一致的「不可用」观感，而不是看起来还能点。 */
+.v17-scope .import:disabled,
+.v17-scope .text-btn:disabled,
+.v17-scope .drawer-import:disabled,
+.v17-scope .btn-secondary:disabled,
+.v17-scope .v17-idle-folder:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.v17-scope .v17-btn.is-disabled { opacity: 0.45; pointer-events: none; }
+
+/* ── 试卷扫描：字号层收口（P2-4）────────────────────────────────────────── */
+/* 页码：9px 在缩略图上对比度约 3.2:1，抬到 11px + 深墨 + 近白底（>4.5:1）。
+   这是扫描/证件照共用组件，两页一起改，别只修一边。 */
+.v17-scope .app:not(.is-idphoto):not(.is-print) .thumb em,
+.v17-scope .app.is-idphoto .thumb em,
+.v17-scope .file-pane.is-grid-view .thumb em,
+.v17-scope .docscan-file-pane.is-grid-view .thumb em {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.94);
+}
+/* 抽屉序号 / 汇总 / 未读角标：次要信息不小于 11px。 */
+.v17-scope .dnum { width: 18px; font-size: 11px; color: var(--ink-2); }
+.v17-scope .drawer-sum { font-size: 11px; color: var(--ink-2); }
+.v17-scope .drawer-head span { font-size: 11px; }
+.v17-scope .file-badge,
+.v17-scope .compact-history-count { font-size: 11px; }
+/* 说明与提示：正文下限 12px；紧凑档也不再压到 8.5px。 */
+.v17-scope .v17-scan-meta { font-size: 12px; }
+.v17-scope .v17-enhance-grid button { font-size: 12px; }
+.v17-scope .app:not(.is-idphoto):not(.is-print) .action-note,
+.v17-scope .app.is-compact:not(.is-idphoto):not(.is-print) .action-note {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+/* 第三栏层级：折内说明左对齐、收为 muted；底栏说明比按钮更安静 */
+.v17-scope .app:not(.is-idphoto):not(.is-print) .v17-fold-body .action-note {
+  margin: 2px 2px 0;
+  text-align: left;
+  color: var(--muted);
+}
+.v17-scope .app:not(.is-idphoto):not(.is-print) .insp-action {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.v17-scope .app:not(.is-idphoto):not(.is-print) .insp-action .action-note { margin: 0; color: var(--muted); }
+/* 值列右界统一：静态行预留与箭头槽同宽，避免右缘参差 */
+.v17-scope div.flat-row { padding-right: 25px; }
+
+/* 失败原因的技术细节：默认收起，展开才看到地址/英文原文。 */
+.v17-scope .v17-tech-detail { margin: 2px 2px 7px; font-size: 12px; color: var(--muted); }
+.v17-scope .v17-tech-detail summary { cursor: pointer; font-size: 12px; color: var(--ink-2); }
+.v17-scope .v17-tech-detail code {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface-control, rgba(0, 0, 0, 0.04));
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ── 试卷扫描：窄档抽屉改为不透明承载（P2-7）────────────────────────── */
+/* 1000 宽时抽屉半透明压在画布操作条上，两层文字互相干扰；这里改为实底并下移 6px 让开操作条。 */
+.v17-scope .is-compact .preview-pane.v17-scan-preview.file-open .file-drawer {
+  top: 104px;
+  /* 必须是实色：--surface-card-strong 是 0.72 半透明，压不住画布文字。 */
+  background: var(--paper, #fffdf9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 画布/提示上的小字（扫描与证件照共用）：徽标、曲边提示、导入提示、
+   缩放档位、空态文字统一抬到 11~12px。 */
+.v17-scope .v17-result-badge { font-size: 12px; }
+.v17-scope .v17-result-badge em { font-size: 11px; }
+.v17-scope .v17-curve-hint { font-size: 12px; }
+.v17-scope .import-hint { font-size: 12px; }
+.v17-scope .file-empty .text-btn { font-size: 12px; }
+.v17-scope .v17-edit-zoom .v17-view-seg button { font-size: 11px; }
+
+/* 文件行副信息与导入提示：次要信息下限 11px，提示 12px（扫描/证件照共用）。 */
+.v17-scope .file-meta { font-size: 11px; }
+.v17-scope .import-notes { font-size: 12px; }
+
+/* 证件照画布的拒绝态说明：上面 .v17-id-error 的 9px 会继承给这段人话提示，
+   与共享的 .stage-empty 11px 打架；这里按正文下限 12px 收口。 */
+.v17-scope .stage-empty.v17-id-error { font-size: 12px; }

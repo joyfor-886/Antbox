@@ -34,9 +34,21 @@ export const ENHANCE_LABEL: Record<EnhancePreset, string> = {
   photo: "不增强",
 }
 
-/** 从「自动」到「最激进」，最后是不增强的原图档。 */
+/** 按心智分组排两行：色彩基础（自动/彩色/灰度/黑白）+ 专项校正与关闭。 */
 export const ENHANCE_CHOICES: ReadonlyArray<EnhancePreset> =
-  ["auto", "white", "shadow", "contrast", "color", "gray", "bw", "photo"]
+  ["auto", "color", "gray", "bw", "white", "shadow", "contrast", "photo"]
+
+/** 档位语义放 tooltip：面板里只留一句操作提示，不再堆长段说明。 */
+export const ENHANCE_HINT: Record<EnhancePreset, string> = {
+  auto: "按彩色/灰度自动分路并去阴影",
+  color: "保留彩色",
+  gray: "整页转灰度",
+  bw: "会丢掉浅色底纹和铅笔字，只适合纯印刷体",
+  white: "校正整页色偏",
+  shadow: "专治半边暗",
+  contrast: "让字更实",
+  photo: "不做增强",
+}
 
 /** 拉直档位：auto 优先 UVDoc 模型、平纸/缺权重落文本行档；text 只跑文本行；uvdoc 只跑模型。 */
 export type DewarpMethod = "auto" | "text" | "uvdoc"
@@ -49,6 +61,67 @@ export const DEWARP_LABEL: Record<DewarpMethod, string> = {
 }
 
 export const DEWARP_CHOICES: ReadonlyArray<DewarpMethod> = ["auto", "text", "uvdoc"]
+
+export const DEWARP_HINT: Record<DewarpMethod, string> = {
+  auto: "能用模型时优先走模型，平纸或无字的页面自动改用文本行",
+  text: "纯按几何做、始终可用",
+  uvdoc: "只用模型；本机没装模型时只做裁切",
+}
+
+/** 增强滑杆（0–100），与内核 color.normalize_params 同口径；中点 50 = 历史默认观感。 */
+export type EnhanceParams = { shadow: number; contrast: number; white: number; bw: number }
+
+export function enhanceParamDefaults(mode: EnhancePreset): EnhanceParams {
+  return {
+    shadow: mode === "shadow" ? 100 : 50,
+    contrast: mode === "contrast" ? 100 : 50,
+    white: 100,
+    bw: 50,
+  }
+}
+
+export const ENHANCE_PARAM_SPECS: ReadonlyArray<{
+  key: keyof EnhanceParams
+  label: string
+  modes: ReadonlyArray<EnhancePreset>
+  hint: string
+}> = [
+  {
+    key: "shadow", label: "去阴影强度",
+    modes: ["auto", "white", "shadow", "contrast", "color", "gray", "bw"],
+    hint: "越大纸面光照抹得越平，半边暗更干净",
+  },
+  {
+    key: "contrast", label: "对比",
+    modes: ["auto", "white", "shadow", "contrast", "color", "gray", "bw"],
+    hint: "越大字越实、灰底越干净",
+  },
+  {
+    key: "white", label: "白平衡力度",
+    modes: ["white", "contrast"],
+    hint: "校正整页色偏的力度",
+  },
+  {
+    key: "bw", label: "黑白阈值",
+    modes: ["bw"],
+    hint: "调低保留铅笔浅字，调高纸面更干净",
+  },
+]
+
+/** 档位专属参数排第一、公共参数顺延；未列出的档位保持声明顺序。 */
+const PARAM_ORDER: Partial<Record<EnhancePreset, ReadonlyArray<keyof EnhanceParams>>> = {
+  white: ["white", "shadow", "contrast"],
+  contrast: ["contrast", "white", "shadow"],
+  shadow: ["shadow", "contrast"],
+  bw: ["bw", "shadow", "contrast"],
+}
+
+export function orderedEnhanceParams(mode: EnhancePreset) {
+  const specs = ENHANCE_PARAM_SPECS.filter((s) => s.modes.includes(mode))
+  const order = PARAM_ORDER[mode]
+  if (!order) return specs
+  return [...specs].sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))
+}
 
 /** 角点顺序固定 左上 / 右上 / 右下 / 左下；坐标 = **内核解码并 EXIF 归正后的像素**（不是 CSS px）。 */
 export type QuadPoint = [number, number]
@@ -252,6 +325,7 @@ export type EnhanceResponse = {
   applied: boolean
   reason?: string | null
   metrics?: { black_point?: number; white_point?: number; mean_gain?: number }
+  params?: EnhanceParams
   timings?: { enhance_ms?: number }
   note?: string
 }
@@ -430,6 +504,9 @@ export const REASON_HINT: Record<Exclude<DetectReason, null>, string> = {
   GEOMETRY_CHECK: "框看着正，但形状不像一页纸：这一类就是「看起来对、其实裁歪」，请人工确认。",
 }
 
+/** detect 的非文档标记：候选没有正文/纸边证据（人像、风景），不自动校正。 */
+export const NON_DOCUMENT_FLAG = "non_document_target"
+
 /**
  * §14.1：内核的 `reason_detail` 会带 `degenerate_quad` / `page_out_of_frame` / `MAD` 这类
  * 下划线内部标识，**不能直接上屏**。这里把已知的几何自检 flag 翻成人话；没登记的新码
@@ -440,6 +517,7 @@ export const GEOMETRY_FLAG_HINT: Record<string, string> = {
   page_out_of_frame: "有一边超出了照片范围，页面没拍全",
   target_too_small: "框住的区域太小，可能没对准试卷",
   nonpaper_target: "框住的东西不像一张纸，可能拍到了桌面或别的东西",
+  non_document_target: "这张看起来不是试卷/文档：没有正文和纸边证据，不会自动裁切",
   crop_line_inside_page: "检测到一条线穿过页面内部，可能裁掉了内容",
   aspect_ratio_off: "框出来的长宽比不像试卷",
   too_close_to_edge: "四角太贴近照片边缘，安全边不够",
