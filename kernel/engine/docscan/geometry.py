@@ -139,6 +139,18 @@ BLUR_KSIZE = 5                   # 找台阶前先压掉文字笔画，免得正
 # 「裁下去会切进内容」这三条判据 —— rectify 的 content_cut 就是它们命中过任何一条
 CONTENT_CUT_FLAGS = ("no_crop_boundary", "crop_line_inside_page", "crop_hides_content")
 
+# ---------- 非文档闸门（只拦「本来会自动放行」的候选）----------
+# 实测：能自动放行的文档样张正文 18–38 行；5 张人像 0–4 行；空白页靠纸面占比放行。
+# 只在「候选没有 flags」或「整帧候选」时量，避免给每页都加一次文本行估计。
+DOC_MIN_LINES = 5
+DOC_MIN_BANDS = 5              # 文本行检测失手时（合成/极简页）用宽而薄的墨带兜底
+DOC_PAPER_FRAC = 0.95
+DOC_EVIDENCE_LONG = 900        # 证据页长边；单次约 30–80ms
+DOC_BAND_W_FRAC = 0.25         # 墨带至少占页宽 25%
+DOC_BAND_H_MIN = 2             # 墨带高度下限（px）
+DOC_BAND_H_FRAC = 0.12         # 墨带高度上限：>12% 页高属于色块/衣物，不算字行
+DOC_BAND_MIN_AREA = 0.0015     # 墨带面积下限（占页面比例）
+
 
 def _as_rgb(rgb) -> np.ndarray:
     a = np.asarray(rgb)
@@ -389,6 +401,85 @@ def check_quad(rgb, quad) -> dict:
             "metrics": metrics}
 
 
+def _wide_ink_bands(page) -> int:
+    """宽而薄的墨带数量：文本行检测失手时（合成/极简页）的兜底证据。
+
+    只数「≥25% 页宽、2px ≤ 高 ≤ 12% 页高」的墨色连通块——人像的头发/衣服是
+    高块，不会混进来；真实正文行、极简横线条都能数到。
+    """
+    gray = _lum(page)
+    if gray.size == 0:
+        return 0
+    paper = max(110.0, float(np.percentile(gray, 75)))
+    ink = (gray < 0.60 * paper).astype(np.uint8)
+    _n, _labels, stats, _ = cv2.connectedComponentsWithStats(ink, 8)
+    H, W = gray.shape
+    count = 0
+    for _x, _y, w, h, area in stats[1:]:
+        if (w >= DOC_BAND_W_FRAC * W and DOC_BAND_H_MIN <= h <= DOC_BAND_H_FRAC * H
+                and area >= DOC_BAND_MIN_AREA * W * H):
+            count += 1
+    return count
+
+
+def _document_evidence(rgb, q, paper_frac: float, *, frame_quad: bool) -> dict:
+    """在候选四角围出的页面上量「像不像文档」：正文行数 + 纸面占比。
+
+    只做证据，不抛错：铺平到长边 DOC_EVIDENCE_LONG，跑一次文本行估计。
+    空白页没有正文，只有「整帧 + 近乎全纸面」才放行（整帧裁切等于原图）。
+    """
+    arr = _as_rgb(rgb)
+    q = np.asarray(q, np.float32).reshape(-1, 2)
+    if paper_frac >= DOC_PAPER_FRAC and frame_quad:
+        return {"text_lines": None, "wide_bands": None, "paper_frac": round(float(paper_frac), 3),
+                "document_like": True, "frame_quad": True, "skipped": "full_frame_paper"}
+    lens = [float(np.hypot(*(q[(i + 1) % 4] - q[i]))) for i in range(4)]
+    long_side = max(max(lens[0], lens[2]), max(lens[1], lens[3]), 1.0)
+    scale = min(1.0, DOC_EVIDENCE_LONG / long_side)
+    w = max(2, int(round(max(lens[0], lens[2]) * scale)))
+    h = max(2, int(round(max(lens[1], lens[3]) * scale)))
+    dst = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32)
+    M = cv2.getPerspectiveTransform(q, dst)
+    page = cv2.warpPerspective(arr, M, (w, h), flags=cv2.INTER_LINEAR,
+                               borderMode=cv2.BORDER_REPLICATE)
+    est = textdewarp.estimate(page)
+    lines = int(est.get("lines") or 0)
+    bands = _wide_ink_bands(page)
+    return {
+        "text_lines": lines,
+        "wide_bands": bands,
+        "paper_frac": round(float(paper_frac), 3),
+        "document_like": bool(lines >= DOC_MIN_LINES or bands >= DOC_MIN_BANDS
+                             or (paper_frac >= DOC_PAPER_FRAC and frame_quad)),
+        "frame_quad": frame_quad,
+        "size": [int(w), int(h)],
+    }
+
+
+def _apply_document_gate(arr, chk: dict, flags: list[str]) -> str | None:
+    """非文档闸门：只对「本来会干净放行」或「整帧候选」量证据。
+
+    命中后追加 `non_document_target` 并转人工；四角与成品照常可手动生成。
+    """
+    if chk.get("quad") is None:
+        return None
+    # 已有其它 flags 的页本来就要人工确认，不再多花一次文本行估计。
+    if chk["flags"] and "quad_is_frame" not in chk["flags"]:
+        return None
+    paper_frac = float(chk.get("metrics", {}).get("pixel", {}).get("inside_paper_frac", 0.0))
+    frame_quad = "quad_is_frame" in chk["flags"]
+    try:
+        ev = _document_evidence(arr, chk["quad"], paper_frac, frame_quad=frame_quad)
+    except Exception:                                   # noqa: BLE001 - 证据量不出不该把找边拖挂
+        return None
+    chk.setdefault("metrics", {})["document"] = ev
+    if ev["document_like"]:
+        return None
+    flags.append("non_document_target")
+    return (f"这张看起来不是试卷/文档（正文 {ev['text_lines']} 行、纸面占比 "
+            f"{ev['paper_frac']:.0%}），不会自动校正；可手动拖四角，或直接保留原图")
+
+
 # ================= 对外三个函数 =================
 
 def find_edges(rgb, *, model: str = EDGE_MODEL, confidence: float = CONF_THRESHOLD) -> dict:
@@ -400,6 +491,10 @@ def find_edges(rgb, *, model: str = EDGE_MODEL, confidence: float = CONF_THRESHO
       （没有跨尺度稳定性项，权重按 0.45/0.35 归一，见该函数 docstring）。
       模型不可用 / 四角被否决时**如实记 `quad_model`** 再落回经典档。
     * `auto`：引擎按「先模型档、不过则回经典档」执行，不需要调用方先解析成两档。
+
+    候选本来会干净放行（或整帧候选）时，再量一次「像不像文档」：铺平后正文行数
+    < DOC_MIN_LINES 且纸面占比 < DOC_PAPER_FRAC → 追加 `non_document_target` 转人工，
+    避免人像/风景被自动裁成试卷；手动四角与保留原图不受影响。
 
     返回里新增 `quad_source`（"model"|"classical"）与 `quad_model`（模型四角的可用性与
     否决原因），给界面显示「这次是谁给的四角」，字段只加不减。
@@ -432,9 +527,14 @@ def find_edges(rgb, *, model: str = EDGE_MODEL, confidence: float = CONF_THRESHO
                 flags = list(chk["flags"])
                 if conf < confidence:
                     flags.append("low_confidence")
+                t_gate = time.perf_counter()
+                non_doc = _apply_document_gate(arr, chk, flags)
+                timings["check"] += time.perf_counter() - t_gate
                 review = bool(flags)
                 if not review:
                     reason = None
+                elif non_doc:
+                    reason = non_doc
                 elif len(flags) == 1 and flags[0] == "low_confidence":
                     reason = f"边缘证据 {conf:.2f} 低于阈值 {confidence}"
                 else:
@@ -472,11 +572,16 @@ def find_edges(rgb, *, model: str = EDGE_MODEL, confidence: float = CONF_THRESHO
     flags = list(chk["flags"])
     if quad is not None and conf < confidence:
         flags.append("low_confidence")
+    t_gate = time.perf_counter()
+    non_doc = _apply_document_gate(arr, chk, flags)
+    timings["check"] += time.perf_counter() - t_gate
     review = bool(flags)
     if not review:
         reason = None
     elif quad is None or "page_out_of_frame" in flags:
         reason = chk["reason"]
+    elif non_doc:
+        reason = non_doc
     elif len(flags) == 1 and flags[0] == "low_confidence":
         reason = f"边缘证据 {conf:.2f} 低于阈值 {confidence}"
     else:

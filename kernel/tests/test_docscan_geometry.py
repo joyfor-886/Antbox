@@ -547,3 +547,56 @@ def test_geometry_artifact_gate():
     if _sample_file("own_img24"):
         acc, res = _live_row("own_img24")
         assert acc and not res["needs_review"], "own_img24 干净检出被误推人工确认"
+
+
+# ---------- 非文档闸门：人像/风景不许被自动裁成试卷 ----------
+
+def _inset_portrait():
+    """桌面 + 米色背景 + 深色身体 + 浅色脸：没有正文行，是「非文档」的稳定底座。"""
+    rgb = np.full((800, 600, 3), 90, np.uint8)
+    cv2.rectangle(rgb, (40, 40), (560, 760), (205, 180, 160), -1)
+    cv2.ellipse(rgb, (300, 460), (160, 280), 0, 0, 360, (55, 38, 35), -1)
+    cv2.circle(rgb, (300, 250), 85, (235, 200, 172), -1)
+    q = np.array([[40, 40], [560, 40], [560, 760], [40, 760]], np.float32)
+    return np.ascontiguousarray(rgb), q
+
+
+def _inset_text_page():
+    rgb = np.full((800, 600, 3), 90, np.uint8)
+    cv2.rectangle(rgb, (40, 40), (560, 760), (242, 242, 242), -1)
+    for y in range(80, 740, 60):
+        cv2.line(rgb, (80, y), (520, y), (22, 22, 22), 3)
+    q = np.array([[40, 40], [560, 40], [560, 760], [40, 760]], np.float32)
+    return np.ascontiguousarray(rgb), q
+
+
+def test_document_gate_flags_portrait():
+    rgb, q = _inset_portrait()
+    chk = G.check_quad(rgb, q)
+    assert not chk["flags"], "夹具本身应是几何干净的候选"
+    flags = list(chk["flags"])
+    reason = G._apply_document_gate(rgb, chk, flags)
+    assert "non_document_target" in flags
+    assert reason and "不是试卷" in reason
+    assert chk["metrics"]["document"]["document_like"] is False
+    assert chk["metrics"]["document"]["text_lines"] < G.DOC_MIN_LINES
+
+
+def test_document_gate_allows_text_page():
+    rgb, q = _inset_text_page()
+    chk = G.check_quad(rgb, q)
+    flags = list(chk["flags"])
+    reason = G._apply_document_gate(rgb, chk, flags)
+    assert "non_document_target" not in flags
+    assert reason is None
+    assert chk["metrics"]["document"]["document_like"] is True
+    assert chk["metrics"]["document"]["text_lines"] >= G.DOC_MIN_LINES
+
+
+def test_find_edges_never_auto_passes_portrait(monkeypatch):
+    rgb, q = _inset_portrait()
+    use_detect(monkeypatch, q, 0.9)
+    res = G.find_edges(rgb)
+    assert "non_document_target" in res["flags"]
+    assert res["needs_review"] is True, "人像候选不许自动放行"
+    assert "不是试卷" in (res["reason"] or "")
