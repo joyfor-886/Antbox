@@ -3136,6 +3136,52 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
 .v17-scope .v17-param-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .v17-scope .v17-param-actions .v17-btn { flex: 1 1 120px; min-width: 0; }
 
+/* 单页移除的 5 秒撤销条：非模态，浮在状态栏上方 */
+.v17-scope .v17-undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 58px;
+  z-index: 80;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-card-strong, var(--paper));
+  box-shadow: var(--shadow-card);
+  color: var(--ink-2);
+  font-size: 12px;
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+}
+.v17-scope .v17-undo-toast-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v17-scope .v17-undo-toast button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 0;
+  background: var(--teal-soft);
+  color: var(--teal-deep);
+  font-size: 12px;
+  font-weight: 600;
+}
+.v17-scope .v17-undo-toast button:hover { background: color-mix(in srgb, var(--teal) 18%, transparent); }
+.v17-scope .v17-undo-toast kbd {
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-control);
+  color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+}
+
 /* ── 试卷扫描：离线阻断态（P1-1）──────────────────────────────────────── */
 /* 钉在顶栏下方居中：一眼可见，又不会压住底栏状态与右栏主操作。 */
 .v17-scope .v17-kernel-offline {

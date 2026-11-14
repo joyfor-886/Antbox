@@ -294,6 +294,10 @@ export function useDocscanWorkspace() {
   /** 滑杆 live 重增强只打当前页：防抖计时器 + 选中页的同步真源。 */
   const paramTimerRef = useRef<number | null>(null)
   const selectedUidRef = useRef<string | null>(null)
+  /** 单页删除的 5 秒撤销窗口：页从可见队列摘掉，但文件与回显先保留。 */
+  const [pendingRemoval, setPendingRemoval] = useState<{ uid: string; filename: string; index: number } | null>(null)
+  const pendingRemovalRef = useRef<{ page: ScanPage; index: number; selectedBefore: string | null } | null>(null)
+  const pendingTimerRef = useRef<number | null>(null)
   const [dewarpMode, setDewarpModeState] = useState<DewarpMethod>("auto")
   /** 同上：拉直调用在异步链里，档位必须有 ref 这份同步真源。 */
   const dewarpModeRef = useRef<DewarpMethod>("auto")
@@ -323,6 +327,14 @@ export function useDocscanWorkspace() {
 
   useEffect(() => () => {
     if (paramTimerRef.current !== null) window.clearTimeout(paramTimerRef.current)
+    // 卸载时把待撤销的删除落盘，避免 store/objectURL 泄漏。
+    if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current)
+    const pending = pendingRemovalRef.current
+    if (pending) {
+      URL.revokeObjectURL(pending.page.localUrl)
+      storeRef.current.delete(pending.page.uid)
+      pendingRemovalRef.current = null
+    }
   }, [])
 
   const patch = useCallback((uid: string, next: Partial<ScanPage>) => {
@@ -947,19 +959,64 @@ export function useDocscanWorkspace() {
     [runDetect],
   )
 
+  /**
+   * 把上一次「待撤销删除」真正落盘：释放回显、删掉本地文件。
+   * 新删除、批量删除、清空与卸载都会先调它，保证同一时刻只有一个待撤销页。
+   */
+  const commitPendingRemoval = useCallback(() => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current)
+      pendingTimerRef.current = null
+    }
+    const pending = pendingRemovalRef.current
+    if (!pending) return
+    pendingRemovalRef.current = null
+    setPendingRemoval(null)
+    URL.revokeObjectURL(pending.page.localUrl)
+    storeRef.current.delete(pending.page.uid)
+  }, [])
+
+  /**
+   * 单页移除先进 5 秒撤销窗口：页从队列消失，但文件/成品保持可恢复。
+   * 批量移除不进撤销窗口（仍走原有二次确认）。
+   */
   const removePage = useCallback((uid: string) => {
+    commitPendingRemoval()
+    const page = dataRef.current.get(uid) ?? pagesRef.current.find((p) => p.uid === uid)
+    if (!page) return
+    const index = Math.max(0, pagesRef.current.findIndex((p) => p.uid === uid))
+    pendingRemovalRef.current = { page, index, selectedBefore: selectedUidRef.current }
     dataRef.current.delete(uid)
-    setPages((prev) => {
-      const target = prev.find((p) => p.uid === uid)
-      if (target) URL.revokeObjectURL(target.localUrl)
-      return prev.filter((p) => p.uid !== uid)
-    })
-    storeRef.current.delete(uid)
+    pagesRef.current = pagesRef.current.filter((p) => p.uid !== uid)
+    setPages((prev) => prev.filter((p) => p.uid !== uid))
     setSelectedUid((cur) => (cur === uid ? null : cur))
+    setPendingRemoval({ uid, filename: page.filename, index })
+    pendingTimerRef.current = window.setTimeout(() => commitPendingRemoval(), 5000)
+  }, [commitPendingRemoval])
+
+  /** 撤销上一次单页移除：按原位置插回，文件与成品保持原样。 */
+  const undoRemove = useCallback(() => {
+    const pending = pendingRemovalRef.current
+    if (!pending) return false
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current)
+      pendingTimerRef.current = null
+    }
+    pendingRemovalRef.current = null
+    setPendingRemoval(null)
+    const index = Math.min(pending.index, pagesRef.current.length)
+    const next = [...pagesRef.current]
+    next.splice(index, 0, pending.page)
+    pagesRef.current = next
+    dataRef.current.set(pending.page.uid, pending.page)
+    setPages(next)
+    if (pending.selectedBefore === pending.page.uid) setSelectedUid(pending.page.uid)
+    return true
   }, [])
 
   /** 批量移除：一次提交只触发一次渲染，语义与逐页移除一致（释放本地回显、清句柄）。 */
   const removePages = useCallback((uids: string[]) => {
+    commitPendingRemoval()
     const drop = new Set(uids)
     if (drop.size === 0) return
     pagesRef.current.forEach((page) => {
@@ -972,7 +1029,7 @@ export function useDocscanWorkspace() {
     pagesRef.current = pagesRef.current.filter((page) => !drop.has(page.uid))
     setPages((prev) => prev.filter((page) => !drop.has(page.uid)))
     setSelectedUid((cur) => (cur && drop.has(cur) ? null : cur))
-  }, [])
+  }, [commitPendingRemoval])
 
   // ── 最近批次快照（清空与路由切走共用）─────────────────────────────────────
   const buildSnapshot = useCallback((): DocscanBatchSnapshot => {
@@ -1009,6 +1066,7 @@ export function useDocscanWorkspace() {
   }, [enhanceMode, enhanceParams, orderedPages, settings])
 
   const clearAll = useCallback(() => {
+    commitPendingRemoval()
     // 先记后清：清空前快照 = 可找回的旧批（方案 B2 触发点 B）。
     if (pagesRef.current.length > 0) recordBatchNow("docscan", buildSnapshot())
     pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
@@ -1019,7 +1077,7 @@ export function useDocscanWorkspace() {
     setLastExport(null)
     setExportError(null)
     setImportNotes([])
-  }, [buildSnapshot])
+  }, [buildSnapshot, commitPendingRemoval])
 
   const movePage = useCallback((uid: string, direction: -1 | 1) => {
     setPages((prev) => {
@@ -1538,6 +1596,8 @@ export function useDocscanWorkspace() {
     addFiles,
     removePage,
     removePages,
+    pendingRemoval,
+    undoRemove,
     clearAll,
     movePage,
     setLiveQuad,

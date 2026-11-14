@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 
 import type { ScanPage } from "@/lib/docscan/use-docscan-workspace"
 import { KERNEL_DOWN_EVENT, humanizeKernelFailure, resultPreviewOf } from "@/lib/docscan/use-docscan-workspace"
@@ -63,6 +63,7 @@ function Thumb({ page, index }: { page: ScanPage; index: number }) {
 
 export function DocScanV17Page() {
   const ws = useDocscanWorkspaceContext()
+  const navigate = useNavigate()
   const inputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState<"all" | "review">("all")
@@ -77,6 +78,8 @@ export function DocScanV17Page() {
   const [resultNonce, setResultNonce] = useState(0)
   /** 编辑区视图：校正 / 擦除。擦除只在已有校正成品时可用。 */
   const [editorMode, setEditorMode] = useState<"correct" | "erase">("correct")
+  /** 空格按住时临时显示原图（松开回成品）。 */
+  const [compareHeld, setCompareHeld] = useState(false)
   const [dropUid, setDropUid] = useState<string | null>(null)
   /**
    * 检查器默认只展开「当前最相关」的一节：没校正时开校正，已出成品时开增强，
@@ -149,6 +152,10 @@ export function DocScanV17Page() {
   const selectedStatus = selected ? pageStatus(selected) : null
   /** 内核判定「不像试卷/文档」：主操作改为保留原图，不往校正流程里带。 */
   const nonDocument = !!selected && selected.flags.includes(NON_DOCUMENT_FLAG)
+  /** 确认当前页后还剩多少页待确认（主按钮角标）。 */
+  const remainingReview = selected ? reviewPages.filter((p) => p.uid !== selected.uid).length : 0
+  /** 全批都有成品、无待确认、无跳过页：主按钮切成「进入打印」。 */
+  const allReady = ws.pages.length > 0 && reviewPages.length === 0 && ws.outputPlan.skipped.length === 0
   /** 模型全就绪时是默认路径，不必占一行说明；只有回退/未加载才值得提醒。 */
   const modelNote = describeDocscanModels(kernelReport)
   const percent = ws.stats.total ? (ws.outputPlan.ready.length / ws.stats.total) * 100 : 0
@@ -287,6 +294,93 @@ export function DocScanV17Page() {
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
   }, [drawerOpen])
+
+  /** 主推进器：与右下主按钮同一动作，Enter 也走这里。 */
+  const runPrimary = () => {
+    if (!selected) return
+    if (allReady) {
+      navigate("/toolbox/print")
+      return
+    }
+    if (selected.rectified) {
+      confirmAndNext()
+      return
+    }
+    if (nonDocument) {
+      if (offline || !selected.imageSize || selected.status === "rectifying") return
+      ws.keepOriginal(selected.uid)
+      setResultNonce((n) => n + 1)
+      return
+    }
+    if (offline || !selected.quad || selected.status === "rectifying") return
+    ws.commitQuad(selected.uid, selected.quad)
+    setResultNonce((n) => n + 1)
+  }
+
+  /** ↑/↓/J/K 切页：只改选中，不触发校正。 */
+  const moveSelection = (delta: number) => {
+    if (ws.pages.length === 0) return
+    const index = ws.selectedUid ? ws.pages.findIndex((p) => p.uid === ws.selectedUid) : -1
+    const next = index < 0 ? 0 : Math.min(ws.pages.length - 1, Math.max(0, index + delta))
+    if (next !== index) ws.setSelectedUid(ws.pages[next].uid)
+  }
+
+  // 键盘监听读 ref，避免每次渲染重绑。
+  const primaryRef = useRef(runPrimary)
+  primaryRef.current = runPrimary
+  const moveSelectionRef = useRef(moveSelection)
+  moveSelectionRef.current = moveSelection
+
+  useEffect(() => {
+    const isTyping = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null
+      return !!el && (el.isContentEditable || !!el.closest("input, textarea, select, [contenteditable='true']"))
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (isTyping(target)) return
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z") {
+        if (ws.pendingRemoval) {
+          e.preventDefault()
+          ws.undoRemove()
+        }
+        return
+      }
+      if (drawerOpen || editorMode === "erase") return
+      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (target?.closest("button, a, [role='dialog']")) return
+        e.preventDefault()
+        primaryRef.current()
+        return
+      }
+      const key = e.key.toLowerCase()
+      if (e.key === "ArrowUp" || e.key === "ArrowDown" || key === "j" || key === "k") {
+        if (target?.closest(".v17-edit-paper, .v17-erase-editor, [role='dialog']")) return
+        e.preventDefault()
+        moveSelectionRef.current(e.key === "ArrowUp" || key === "k" ? -1 : 1)
+        return
+      }
+      if (e.code === "Space") {
+        if (!selected?.rectified) return
+        if (target?.closest("button, a, [role='dialog']")) return
+        e.preventDefault()
+        setCompareHeld(true)
+      }
+    }
+    const onKeyUp = (e: KeyboardEvent) => { if (e.code === "Space") setCompareHeld(false) }
+    const onBlur = () => setCompareHeld(false)
+    window.addEventListener("keydown", onKeyDown)
+    window.addEventListener("keyup", onKeyUp)
+    window.addEventListener("blur", onBlur)
+    return () => {
+      window.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("keyup", onKeyUp)
+      window.removeEventListener("blur", onBlur)
+    }
+  }, [drawerOpen, editorMode, selected?.rectified, ws.pendingRemoval, ws.undoRemove])
+
+  // 换页/切到擦除时松开对比态。
+  useEffect(() => { setCompareHeld(false) }, [ws.selectedUid, editorMode])
 
   const status = (
     <V17Statusbar
@@ -652,6 +746,7 @@ export function DocScanV17Page() {
                   rectifying={selected.status === "rectifying"}
                   rectifyDisabled={!selected.quad}
                   resultNonce={resultNonce}
+                  compare={compareHeld && !!selected.rectified}
                 />
               )}
             </>
@@ -670,16 +765,29 @@ export function DocScanV17Page() {
       <V17Inspector
         action={<>
           {selected?.rectified ? (
-            <V17Button
-              variant="primary"
-              size="lg"
-              full
-              icon={<Icon name="i-check" />}
-              trailing={<Icon name="i-arrow" className="ic arrow" />}
-              onClick={confirmAndNext}
-            >
-              确认并下一张
-            </V17Button>
+            allReady ? (
+              <V17Button
+                variant="primary"
+                size="lg"
+                full
+                icon={<Icon name="i-print" />}
+                trailing={<Icon name="i-arrow" className="ic arrow" />}
+                onClick={() => navigate("/toolbox/print")}
+              >
+                全批就绪 · 进入打印
+              </V17Button>
+            ) : (
+              <V17Button
+                variant="primary"
+                size="lg"
+                full
+                icon={<Icon name="i-check" />}
+                trailing={<Icon name="i-arrow" className="ic arrow" />}
+                onClick={confirmAndNext}
+              >
+                {remainingReview > 0 ? `确认并下一张 · 剩 ${remainingReview} 页` : "确认并完成"}
+              </V17Button>
+            )
           ) : nonDocument ? (
             <V17Button
               variant="primary"
@@ -688,7 +796,7 @@ export function DocScanV17Page() {
               icon={<Icon name="i-files" />}
               trailing={<Icon name="i-arrow" className="ic arrow" />}
               disabled={offline || !selected?.imageSize || selected?.status === "rectifying"}
-              onClick={() => { if (selected) { ws.keepOriginal(selected.uid); setResultNonce((n) => n + 1) } }}
+              onClick={runPrimary}
             >
               保留原图
             </V17Button>
@@ -700,7 +808,7 @@ export function DocScanV17Page() {
               icon={<Icon name="i-corners" />}
               trailing={<Icon name="i-arrow" className="ic arrow" />}
               disabled={offline || !selected?.quad || selected?.status === "rectifying"}
-              onClick={() => { if (selected?.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
+              onClick={runPrimary}
             >
               {!selected ? "先选一张照片" : offline ? "内核未连接" : selected.status === "rectifying" ? "正在校正…" : "按当前四角校正"}
             </V17Button>
@@ -991,6 +1099,16 @@ export function DocScanV17Page() {
       </V17Inspector>
       </>
       )}
+      {ws.pendingRemoval ? (
+        <div className="v17-undo-toast" role="status" aria-live="polite">
+          <span className="v17-undo-toast-text">
+            已移除第 {String(ws.pendingRemoval.index + 1).padStart(2, "0")} 页 · {ws.pendingRemoval.filename}
+          </span>
+          <button type="button" onClick={ws.undoRemove}>
+            撤销操作 <kbd>Ctrl+Z</kbd>
+          </button>
+        </div>
+      ) : null}
     </V17Shell>
   )
 }

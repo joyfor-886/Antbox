@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react"
 
 import { Icon } from "./sprite"
@@ -176,6 +176,7 @@ export function V17CornerEditor({
   rectifying = false,
   rectifyDisabled = false,
   resultNonce = 0,
+  compare = false,
 }: {
   page: ScanPage
   onChange: (quad: Quad) => void
@@ -194,6 +195,8 @@ export function V17CornerEditor({
   rectifyDisabled?: boolean
   /** 每次「确认校正」自增；用来把画布切到成品视图（拖动四角不触发）。 */
   resultNonce?: number
+  /** 按住空格时临时显示原图（松开恢复成品）；画布不渲染四角手柄。 */
+  compare?: boolean
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const [active, setActive] = useState<number | null>(null)
@@ -773,6 +776,27 @@ export function V17CornerEditor({
     return quad.map(([x, y]) => `${clamp((x / dims.width) * 100, 0, 100).toFixed(2)},${clamp((y / dims.height) * 100, 0, 100).toFixed(2)}`).join(" ")
   }, [quad, dims])
 
+  // 结果视图用的是成品尺寸；原图视图仍按原始照片比例。
+  // 按住空格对比时强制走原图，且不渲染四角手柄。
+  const showingResult = mode === "result" && !!resultUrl && !compare
+  const [fitScale, setFitScale] = useState(1)
+  // 标签显示真实显示比例：纸页在视口里被缩到多少，而不是把「适应」谎报成 100%。
+  useLayoutEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const measure = () => {
+      const natural = (showingResult && page.rectified ? page.rectified.width : dims?.width) ?? 0
+      const shown = el.getBoundingClientRect().width
+      if (natural <= 0 || shown <= 0) return
+      setFitScale(shown / viewRef.current.zoom / natural)
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [showingResult, page.rectified?.width, dims?.width])
+
   if (!dims) {
     const failed = page.status === "failed"
     return (
@@ -786,8 +810,6 @@ export function V17CornerEditor({
     )
   }
 
-  // 结果视图用的是成品尺寸；原图视图仍按原始照片比例。
-  const showingResult = mode === "result" && !!resultUrl
   const canvasDims: ImageDims = showingResult && page.rectified
     ? { width: page.rectified.width, height: page.rectified.height }
     : dims
@@ -836,7 +858,7 @@ export function V17CornerEditor({
           <img className="v17-edit-image" src={page.localUrl} alt={`${page.filename} 原图`} draggable={false} />
         ) : null}
         {/* 曲边模式下角点也是路径端点：保留手柄，贴着画幅的假端点要靠它现场拉回来。 */}
-        {!showingResult && (curveMode ? editQuad : quad) ? (
+        {!showingResult && !compare && (curveMode ? editQuad : quad) ? (
           <>
             {!curveMode ? (
               <>
@@ -933,7 +955,9 @@ export function V17CornerEditor({
           </div>
         ) : null}
         <button type="button" aria-label="缩小画布" onClick={() => zoomBy(1 / 1.25)}>−</button>
-        <b>{Math.round(view.zoom * 100)}%</b>
+        <b title="当前显示比例">
+          {view.zoom === 1 ? `适应 ${Math.round(fitScale * 100)}%` : `${Math.round(fitScale * view.zoom * 100)}%`}
+        </b>
         <button type="button" aria-label="放大画布" onClick={() => zoomBy(1.25)}>+</button>
         <button type="button" className="is-quiet" onClick={fitView} disabled={view.zoom === 1}>适应</button>
         {onRectify ? (
