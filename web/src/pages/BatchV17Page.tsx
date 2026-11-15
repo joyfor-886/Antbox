@@ -2473,6 +2473,80 @@ export function BatchV17Page() {
               </>
               ) : inspectorTab === "data" ? (
                 <div className="v17-batch-data">
+                  <div className="v17-batch-steps" role="list" aria-label="数据流程">
+                    {([
+                      [1, "名单", hasRoster],
+                      [2, "照片", hasPhotos],
+                      [3, "匹配", showMatchResults && !unreadyRecords.length],
+                    ] as Array<[number, string, boolean]>).map(([n, label, done]) => (
+                      <span key={n} role="listitem" aria-current={!done && ((n === 1 && !hasRoster) || (n === 2 && hasRoster && !hasPhotos) || (n === 3 && showMatchResults)) ? "step" : undefined} className={`v17-batch-step${done ? " is-done" : ""}${!done && ((n === 1 && !hasRoster) || (n === 2 && hasRoster && !hasPhotos) || (n === 3 && showMatchResults)) ? " is-current" : ""}`}>
+                        <i>{done ? <Icon name="i-check" /> : n}</i>{label}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="v17-batch-flow">
+                    <div className="v17-batch-sec-head">
+                      <span className="v17-batch-sec-title"><span className="v17-batch-step-no">1</span><Icon name="i-table" /><h3>名单</h3></span>
+                      {hasRoster ? <span className="v17-batch-count">{dataTable?.rows.length ?? 0} 行</span> : null}
+                    </div>
+                    <div className="v17-batch-rowline">
+                      <V17Button variant={hasRoster ? "secondary" : "primary"} size="sm" icon={<Icon name="i-import" />} onClick={() => dataInputRef.current?.click()}>导入 Excel/CSV</V17Button>
+                      <V17Button variant="secondary" size="sm" icon={<Icon name="i-export" />} onClick={exportDataSheet}>导出数据表</V17Button>
+                      {hasRoster ? <V17Button variant="ghost" size="sm" icon={<Icon name="i-trash" />} onClick={clearBatchData}>清空</V17Button> : null}
+                      <input ref={dataInputRef} type="file" accept=".xlsx,.xls,.csv" hidden
+                        onChange={(e) => { void onDataFile(e.target.files?.[0]); e.currentTarget.value = "" }} />
+                    </div>
+                    <p className="v17-batch-note">
+                      {hasRoster ? `${dataFileName} · ${dataTable?.rows.length ?? 0} 行 · ${dataTable?.columns.length ?? 0} 列` : "支持 Excel/CSV；没有名单可先导出数据表填写。"}
+                    </p>
+                  </div>
+
+                  <div className="v17-batch-flow">
+                    <div className="v17-batch-sec-head">
+                      <span className="v17-batch-sec-title"><span className="v17-batch-step-no">2</span><Icon name="i-folder" /><h3>照片</h3></span>
+                    </div>
+                    <div className="v17-batch-rowline">
+                      <V17Button variant={hasPhotos ? "secondary" : "primary"} size="sm" icon={<Icon name="i-folder" />} onClick={() => folderInputRef.current?.click()}>选择照片文件夹</V17Button>
+                      <span className="v17-batch-note">{photos.length ? `${photos.length} 张` : "未导入"}</span>
+                      <input
+                        ref={(el) => {
+                          folderInputRef.current = el
+                          if (el) { el.setAttribute("webkitdirectory", ""); el.setAttribute("directory", "") }
+                        }}
+                        type="file" multiple accept="image/*" hidden
+                        onChange={(e) => { onPhotoFolder(e.target.files); e.currentTarget.value = "" }}
+                      />
+                    </div>
+                    {hasRoster ? (
+                      <>
+                        <label className="v17-batch-field-row">
+                          <span>主照片列</span>
+                          <select className="v17-batch-input" value={photoColumn} onChange={(e) => updatePhotoColumn(e.target.value)}>
+                            <option value="">不指定</option>
+                            {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </label>
+                        {photoFields.length > 1 ? (
+                          <div className="v17-batch-map-block">
+                            <div className="v17-batch-map-head"><Icon name="i-image" /><b>照片框映射</b><span>{photoFields.length} 个</span></div>
+                            {photoFields.map((f, idx) => (
+                              <label key={f.id} className="v17-batch-field-row v17-batch-map-row">
+                                <span><Icon name="i-image" />照片框 {idx + 1} · {fieldLabel(f)} <em className="v17-batch-key">{f.key}</em></span>
+                                <select className="v17-batch-input" value={photoFieldMap[f.key] ?? ""}
+                                  onChange={(e) => updatePhotoFieldMapping(f.key, e.target.value)}>
+                                  <option value="">自动匹配（主照片）</option>
+                                  {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                                </select>
+                              </label>
+                            ))}
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
+                    <p className="v17-batch-note">文件名先精确、再包含；多张命中进异常。</p>
+                  </div>
+
                   {candidates.length ? (
                     <div className="v17-batch-suggest">
                       <div className="v17-batch-sec-head">
@@ -2486,6 +2560,7 @@ export function BatchV17Page() {
                         </span>
                       </div>
                       <p className="v17-batch-note">识别只给建议：拖字段进虚线框自动贴合，或点框落位；类别/列随时改，已落位字段同步。</p>
+                      {!hasRoster ? <p className="v17-batch-note is-warn">还没有名单：先在上方导入 Excel/CSV，「绑定列」才有可选项。</p> : null}
                       {candidates.map((c) => (
                         <div key={c.id} className="v17-batch-suggest-item">
                           <header>
@@ -2534,199 +2609,129 @@ export function BatchV17Page() {
                       ))}
                     </div>
                   ) : null}
-                  {!template.fields.length ? (
-                    <div className="v17-batch-empty-state">
-                      <span className="v17-batch-empty-icon"><Icon name="i-batch" /></span>
-                      <h3>模板还没有字段</h3>
-                      <p>先在模板里加文字或照片框，再回来导入名单。</p>
-                      <V17Button variant="primary" size="sm" icon={<Icon name="i-plus" />}
-                        onClick={() => { setInspectorTab("template"); setViewMode("item") }}>去模板加字段</V17Button>
+
+                  {hasRoster && textFields.length ? (
+                    <div className="v17-batch-flow">
+                      <div className="v17-batch-sec-head">
+                        <span className="v17-batch-sec-title"><Icon name="i-text" /><h3>字段映射</h3></span>
+                        <span className="v17-batch-count">{textFields.length} 个</span>
+                      </div>
+                      {textFields.map((f, idx) => (
+                        <label key={f.id} className="v17-batch-field-row v17-batch-map-row">
+                          <span><Icon name="i-text" />文字 {idx + 1} · {fieldLabel(f)} <em className="v17-batch-key">{f.key}</em></span>
+                          <select className="v17-batch-input" value={columnMap[f.key] ?? ""} onChange={(e) => updateMapping(f.key, e.target.value)}>
+                            <option value="">未映射</option>
+                            {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </label>
+                      ))}
                     </div>
-                  ) : (
-                    <>
-                      <div className="v17-batch-steps" role="list" aria-label="数据流程">
-                        {([
-                          [1, "名单", hasRoster],
-                          [2, "照片", hasRoster && hasPhotos],
-                          [3, "匹配", showMatchResults && !unreadyRecords.length],
-                        ] as Array<[number, string, boolean]>).map(([n, label, done]) => (
-                          <span key={n} role="listitem" aria-current={!done && ((n === 1 && !hasRoster) || (n === 2 && hasRoster && !hasPhotos) || (n === 3 && showMatchResults)) ? "step" : undefined} className={`v17-batch-step${done ? " is-done" : ""}${!done && ((n === 1 && !hasRoster) || (n === 2 && hasRoster && !hasPhotos) || (n === 3 && showMatchResults)) ? " is-current" : ""}`}>
-                            <i>{done ? <Icon name="i-check" /> : n}</i>{label}
-                          </span>
-                        ))}
+                  ) : null}
+
+                  {!template.fields.length ? (
+                    <div className="v17-batch-flow">
+                      <div className="v17-batch-sec-head">
+                        <span className="v17-batch-sec-title"><Icon name="i-batch" /><h3>字段</h3></span>
                       </div>
-
-                      <div className="v17-batch-flow">
-                        <div className="v17-batch-sec-head">
-                          <span className="v17-batch-sec-title"><span className="v17-batch-step-no">1</span><Icon name="i-table" /><h3>名单</h3></span>
-                          {hasRoster ? <span className="v17-batch-count">{dataTable?.rows.length ?? 0} 行</span> : null}
-                        </div>
-                        <div className="v17-batch-rowline">
-                          <V17Button variant={hasRoster ? "secondary" : "primary"} size="sm" icon={<Icon name="i-import" />} onClick={() => dataInputRef.current?.click()}>导入 Excel/CSV</V17Button>
-                          <V17Button variant="secondary" size="sm" icon={<Icon name="i-export" />} onClick={exportDataSheet}>导出数据表</V17Button>
-                          {hasRoster ? <V17Button variant="ghost" size="sm" icon={<Icon name="i-trash" />} onClick={clearBatchData}>清空</V17Button> : null}
-                          <input ref={dataInputRef} type="file" accept=".xlsx,.xls,.csv" hidden
-                            onChange={(e) => { void onDataFile(e.target.files?.[0]); e.currentTarget.value = "" }} />
-                        </div>
-                        <p className="v17-batch-note">
-                          {hasRoster ? `${dataFileName} · ${dataTable?.rows.length ?? 0} 行 · ${dataTable?.columns.length ?? 0} 列` : "支持 Excel/CSV；没有名单可先导出数据表填写。"}
-                        </p>
+                      <p className="v17-batch-note">还没有字段：导入名单后，用上方「载入点建议」一键生成，或到模板手动加文字/照片框，再回来绑定列。</p>
+                      <div className="v17-batch-rowline">
+                        <V17Button variant="secondary" size="sm" icon={<Icon name="i-plus" />}
+                          onClick={() => { setInspectorTab("template"); setViewMode("item") }}>去模板加字段</V17Button>
                       </div>
+                    </div>
+                  ) : null}
 
-                      {hasRoster ? (
-                        <div className="v17-batch-flow">
-                          <div className="v17-batch-sec-head">
-                            <span className="v17-batch-sec-title"><span className="v17-batch-step-no">2</span><Icon name="i-folder" /><h3>照片</h3></span>
-                          </div>
-                          <div className="v17-batch-rowline">
-                            <V17Button variant={hasPhotos ? "secondary" : "primary"} size="sm" icon={<Icon name="i-folder" />} onClick={() => folderInputRef.current?.click()}>选择照片文件夹</V17Button>
-                            <span className="v17-batch-note">{photos.length ? `${photos.length} 张` : "未导入"}</span>
-                            <input
-                              ref={(el) => {
-                                folderInputRef.current = el
-                                if (el) { el.setAttribute("webkitdirectory", ""); el.setAttribute("directory", "") }
-                              }}
-                              type="file" multiple accept="image/*" hidden
-                              onChange={(e) => { onPhotoFolder(e.target.files); e.currentTarget.value = "" }}
-                            />
-                          </div>
-                          <label className="v17-batch-field-row">
-                            <span>主照片列</span>
-                            <select className="v17-batch-input" value={photoColumn} onChange={(e) => updatePhotoColumn(e.target.value)}>
-                              <option value="">不指定</option>
-                              {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
-                            </select>
-                          </label>
-                          {photoFields.length > 1 ? (
-                            <div className="v17-batch-map-block">
-                              <div className="v17-batch-map-head"><Icon name="i-image" /><b>照片框映射</b><span>{photoFields.length} 个</span></div>
-                              {photoFields.map((f, idx) => (
-                                <label key={f.id} className="v17-batch-field-row v17-batch-map-row">
-                                  <span><Icon name="i-image" />照片框 {idx + 1} · {fieldLabel(f)} <em className="v17-batch-key">{f.key}</em></span>
-                                  <select className="v17-batch-input" value={photoFieldMap[f.key] ?? ""}
-                                    onChange={(e) => updatePhotoFieldMapping(f.key, e.target.value)}>
-                                    <option value="">自动匹配（主照片）</option>
-                                    {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
-                                  </select>
-                                </label>
-                              ))}
-                            </div>
-                          ) : null}
-                          <p className="v17-batch-note">文件名先精确、再包含；多张命中进异常。</p>
-                        </div>
-                      ) : null}
-
-                      {hasRoster && textFields.length ? (
-                        <div className="v17-batch-flow">
-                          <div className="v17-batch-sec-head">
-                            <span className="v17-batch-sec-title"><Icon name="i-text" /><h3>字段映射</h3></span>
-                            <span className="v17-batch-count">{textFields.length} 个</span>
-                          </div>
-                          {textFields.map((f, idx) => (
-                            <label key={f.id} className="v17-batch-field-row v17-batch-map-row">
-                              <span><Icon name="i-text" />文字 {idx + 1} · {fieldLabel(f)} <em className="v17-batch-key">{f.key}</em></span>
-                              <select className="v17-batch-input" value={columnMap[f.key] ?? ""} onChange={(e) => updateMapping(f.key, e.target.value)}>
-                                <option value="">未映射</option>
-                                {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
-                              </select>
-                            </label>
-                          ))}
-                        </div>
-                      ) : null}
-
-                      {showMatchResults ? (
-                        <div className="v17-batch-flow">
-                          <div className="v17-batch-sec-head">
-                            <span className="v17-batch-sec-title"><Icon name={unreadyRecords.length ? "i-alert" : "i-check"} /><h3>匹配结果</h3></span>
-                            <span className={`v17-batch-count${unreadyRecords.length ? " is-warn" : ""}`}>{unreadyRecords.length ? `${unreadyRecords.length} 条异常` : "全部就绪"}</span>
-                          </div>
-                          <div className="v17-batch-data-sum">
-                            <span>{records.filter((r) => r.status === "ready").length} 就绪</span>
-                            <span>{records.filter((r) => r.status === "ambiguous").length} 多候选</span>
-                            <span>{records.filter((r) => r.status === "missing").length} 缺照片</span>
-                          </div>
-                          {unreadyRecords.length ? (
-                            hasPhotos ? (
-                              <div className="v17-batch-exceptions">
-                                {records.map((r, i) => r.status === "ready" ? null : (
-                                  <div key={r.id} className="v17-batch-exc">
-                                    <button type="button" className="v17-batch-exc-head" onClick={() => setSelectedRecordId(r.id)}>
-                                      <b>{labelOf(r, i)}</b><em>{recordStatusLabel(r.status)}</em>
-                                    </button>
-                                    {r.photoIssues.map((issue) => (
-                                      <div key={issue.key} className="v17-batch-exc-field">
-                                        <span className="v17-batch-exc-label">{photoFieldLabel(issue.key)}</span>
-                                        {issue.status === "ambiguous" ? (
-                                          <select className="v17-batch-input" defaultValue="" onChange={(e) => {
-                                            const ph = issue.candidates.find((p) => p.name === e.target.value)
-                                            if (ph) assignRecordFieldPhoto(r.id, issue.key, ph)
-                                          }}>
-                                            <option value="">选择一张候选…</option>
-                                            {issue.candidates.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
-                                          </select>
-                                        ) : (
-                                          <label className="v17-batch-exc-file">
-                                            <input type="file" accept="image/*" hidden
-                                              onChange={(e) => { onRecordFieldPhotoFile(r.id, issue.key, e.target.files?.[0]); e.currentTarget.value = "" }} />
-                                            <span>指定照片</span>
-                                          </label>
-                                        )}
-                                      </div>
-                                    ))}
+                  {showMatchResults ? (
+                    <div className="v17-batch-flow">
+                      <div className="v17-batch-sec-head">
+                        <span className="v17-batch-sec-title"><Icon name={unreadyRecords.length ? "i-alert" : "i-check"} /><h3>匹配结果</h3></span>
+                        <span className={`v17-batch-count${unreadyRecords.length ? " is-warn" : ""}`}>{unreadyRecords.length ? `${unreadyRecords.length} 条异常` : "全部就绪"}</span>
+                      </div>
+                      <div className="v17-batch-data-sum">
+                        <span>{records.filter((r) => r.status === "ready").length} 就绪</span>
+                        <span>{records.filter((r) => r.status === "ambiguous").length} 多候选</span>
+                        <span>{records.filter((r) => r.status === "missing").length} 缺照片</span>
+                      </div>
+                      {unreadyRecords.length ? (
+                        hasPhotos ? (
+                          <div className="v17-batch-exceptions">
+                            {records.map((r, i) => r.status === "ready" ? null : (
+                              <div key={r.id} className="v17-batch-exc">
+                                <button type="button" className="v17-batch-exc-head" onClick={() => setSelectedRecordId(r.id)}>
+                                  <b>{labelOf(r, i)}</b><em>{recordStatusLabel(r.status)}</em>
+                                </button>
+                                {r.photoIssues.map((issue) => (
+                                  <div key={issue.key} className="v17-batch-exc-field">
+                                    <span className="v17-batch-exc-label">{photoFieldLabel(issue.key)}</span>
+                                    {issue.status === "ambiguous" ? (
+                                      <select className="v17-batch-input" defaultValue="" onChange={(e) => {
+                                        const ph = issue.candidates.find((p) => p.name === e.target.value)
+                                        if (ph) assignRecordFieldPhoto(r.id, issue.key, ph)
+                                      }}>
+                                        <option value="">选择一张候选…</option>
+                                        {issue.candidates.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+                                      </select>
+                                    ) : (
+                                      <label className="v17-batch-exc-file">
+                                        <input type="file" accept="image/*" hidden
+                                          onChange={(e) => { onRecordFieldPhotoFile(r.id, issue.key, e.target.files?.[0]); e.currentTarget.value = "" }} />
+                                        <span>指定照片</span>
+                                      </label>
+                                    )}
                                   </div>
                                 ))}
                               </div>
-                            ) : <p className="v17-batch-note">先选择照片文件夹，异常明细会在这里展开。</p>
-                          ) : null}
-                          {selectedRecord ? (
-                            <div className="v17-batch-rowline">
-                              <V17Button variant="ghost" size="sm" icon={<Icon name="i-image" />} onClick={() => recordPhotoInputRef.current?.click()}>为当前记录指定照片</V17Button>
-                              <input ref={recordPhotoInputRef} type="file" accept="image/*" hidden
-                                onChange={(e) => { onRecordPhotoFile(e.target.files?.[0]); e.currentTarget.value = "" }} />
-                              <span className="v17-batch-note">{labelOf(selectedRecord, selectedRecordIndex)}</span>
+                            ))}
+                          </div>
+                        ) : <p className="v17-batch-note">先选择照片文件夹，异常明细会在这里展开。</p>
+                      ) : null}
+                      {selectedRecord ? (
+                        <div className="v17-batch-rowline">
+                          <V17Button variant="ghost" size="sm" icon={<Icon name="i-image" />} onClick={() => recordPhotoInputRef.current?.click()}>为当前记录指定照片</V17Button>
+                          <input ref={recordPhotoInputRef} type="file" accept="image/*" hidden
+                            onChange={(e) => { onRecordPhotoFile(e.target.files?.[0]); e.currentTarget.value = "" }} />
+                          <span className="v17-batch-note">{labelOf(selectedRecord, selectedRecordIndex)}</span>
+                        </div>
+                      ) : <p className="v17-batch-note">从左侧选一条记录，可以单独补照片。</p>}
+                    </div>
+                  ) : null}
+
+                  {hasRoster ? (
+                    <div className="v17-batch-flow">
+                      <button type="button" className="v17-batch-advanced-toggle" onClick={() => setAdvancedOpen((v) => !v)} aria-expanded={advancedOpen}>
+                        <span><Icon name="i-sliders" /><b>高级匹配</b></span>
+                        <Icon name="i-chev" className={`ic${advancedOpen ? " is-open" : ""}`} />
+                      </button>
+                      {advancedOpen ? (
+                        <div className="v17-batch-advanced">
+                          <label className="v17-batch-field-row">
+                            <span>照片文件名规则 <em className="v17-batch-inline-hint">每行一条，{"{列名}"} 取单元格</em></span>
+                            <textarea className="v17-batch-textarea" value={photoPatterns} rows={3}
+                              placeholder={"{姓名}_{职务}\n{姓名}_{部门}\n{姓名}"}
+                              onChange={(e) => setPhotoPatterns(e.target.value)} />
+                          </label>
+                          {photoFields.length === 1 ? (
+                            <div className="v17-batch-map-block">
+                              <div className="v17-batch-map-head"><Icon name="i-image" /><b>照片框映射</b></div>
+                              <label className="v17-batch-field-row v17-batch-map-row">
+                                <span><Icon name="i-image" />{fieldLabel(photoFields[0])} <em className="v17-batch-key">{photoFields[0].key}</em></span>
+                                <select className="v17-batch-input" value={photoFieldMap[photoFields[0].key] ?? ""}
+                                  onChange={(e) => updatePhotoFieldMapping(photoFields[0].key, e.target.value)}>
+                                  <option value="">自动匹配（主照片）</option>
+                                  {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                                </select>
+                              </label>
                             </div>
-                          ) : <p className="v17-batch-note">从左侧选一条记录，可以单独补照片。</p>}
+                          ) : null}
+                          <div className="v17-batch-rowline">
+                            <V17Button variant="secondary" size="sm" icon={<Icon name="i-sliders" />} onClick={applyDefaultPatterns}>按映射生成规则</V17Button>
+                            <V17Button variant="secondary" size="sm" icon={<Icon name="i-rescan" />} onClick={applyPhotoRules}>重新匹配</V17Button>
+                          </div>
+                          <p className="v17-batch-note">规则先精确、再包含；照片按文件名匹配，不读 EXIF。</p>
                         </div>
                       ) : null}
-
-                      {hasRoster ? (
-                      <div className="v17-batch-flow">
-                        <button type="button" className="v17-batch-advanced-toggle" onClick={() => setAdvancedOpen((v) => !v)} aria-expanded={advancedOpen}>
-                          <span><Icon name="i-sliders" /><b>高级匹配</b></span>
-                          <Icon name="i-chev" className={`ic${advancedOpen ? " is-open" : ""}`} />
-                        </button>
-                        {advancedOpen ? (
-                          <div className="v17-batch-advanced">
-                            <label className="v17-batch-field-row">
-                              <span>照片文件名规则 <em className="v17-batch-inline-hint">每行一条，{"{列名}"} 取单元格</em></span>
-                              <textarea className="v17-batch-textarea" value={photoPatterns} rows={3}
-                                placeholder={"{姓名}_{职务}\n{姓名}_{部门}\n{姓名}"}
-                                onChange={(e) => setPhotoPatterns(e.target.value)} />
-                            </label>
-                            {photoFields.length === 1 ? (
-                              <div className="v17-batch-map-block">
-                                <div className="v17-batch-map-head"><Icon name="i-image" /><b>照片框映射</b></div>
-                                <label className="v17-batch-field-row v17-batch-map-row">
-                                  <span><Icon name="i-image" />{fieldLabel(photoFields[0])} <em className="v17-batch-key">{photoFields[0].key}</em></span>
-                                  <select className="v17-batch-input" value={photoFieldMap[photoFields[0].key] ?? ""}
-                                    onChange={(e) => updatePhotoFieldMapping(photoFields[0].key, e.target.value)}>
-                                    <option value="">自动匹配（主照片）</option>
-                                    {dataTable?.columns.map((c) => <option key={c} value={c}>{c}</option>)}
-                                  </select>
-                                </label>
-                              </div>
-                            ) : null}
-                            <div className="v17-batch-rowline">
-                              <V17Button variant="secondary" size="sm" icon={<Icon name="i-sliders" />} onClick={applyDefaultPatterns}>按映射生成规则</V17Button>
-                              <V17Button variant="secondary" size="sm" icon={<Icon name="i-rescan" />} onClick={applyPhotoRules}>重新匹配</V17Button>
-                            </div>
-                            <p className="v17-batch-note">规则先精确、再包含；照片按文件名匹配，不读 EXIF。</p>
-                          </div>
-                        ) : null}
-                      </div>
-                      ) : null}
-                    </>
-                  )}
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="v17-batch-impose">

@@ -3706,20 +3706,6 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
 .v17-scope .v17-batch-advanced { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
 .v17-scope .v17-batch-inline-hint { margin-left: 4px; font-style: normal; font-size: 10px; color: var(--faint); }
 .v17-scope .v17-batch-count.is-warn { color: var(--coral-text); background: var(--coral-bg); }
-.v17-scope .v17-batch-empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 26px 16px;
-  border: 1px dashed var(--line-2);
-  border-radius: 10px;
-  text-align: center;
-}
-.v17-scope .v17-batch-empty-icon { width: 40px; height: 40px; border-radius: 11px; background: var(--teal-soft); color: var(--teal-deep); display: grid; place-items: center; }
-.v17-scope .v17-batch-empty-icon .ic { width: 20px; height: 20px; }
-.v17-scope .v17-batch-empty-state h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
-.v17-scope .v17-batch-empty-state p { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
 .v17-scope .v17-batch-avatar {
   width: 24px;
   height: 24px;
