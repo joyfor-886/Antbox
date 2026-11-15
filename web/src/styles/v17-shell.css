@@ -1377,6 +1377,19 @@
 .v17-scope .v17-idle-spec > button:hover { background: var(--surface-control-hover); color: var(--ink); }
 .v17-scope .v17-idle-spec .v17-idle-spec-more { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .v17-scope .v17-idle-spec .v17-idle-spec-more .ic { width: 14px; height: 14px; }
+.v17-scope .v17-idle-spec > select {
+  height: 32px;
+  max-width: 340px;
+  padding: 0 10px;
+  border-radius: var(--ui-radius-sm);
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: var(--ui-text-sm);
+}
+.v17-scope .v17-batch-landing .v17-idle-card { width: min(680px, 100%); }
+.v17-scope .v17-batch-idle-note { margin: 0; font-size: var(--ui-text-2xs); color: var(--muted); }
 
 /* Whole-page drop target */
 .v17-scope .v17-drop-overlay {
@@ -3301,3 +3314,860 @@ html.is-antbox-desktop .v17-scope .sidebar .side-brand button {
 /* 证件照画布的拒绝态说明：上面 .v17-id-error 的 9px 会继承给这段人话提示，
    与共享的 .stage-empty 11px 打架；这里按正文下限 12px 收口。 */
 .v17-scope .stage-empty.v17-id-error { font-size: 12px; }
+
+/* ==========================================================================
+   批量套打 v1：模板编辑器（底图 + 字段 + 样例数据 + 单件导出）
+   ========================================================================== */
+.v17-scope .preview-pane.v17-batch-preview {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 14px 16px 8px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.12), rgba(224, 248, 240, 0.05));
+}
+.v17-scope .v17-batch-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.v17-scope .v17-batch-tool-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.v17-scope .v17-batch-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
+.v17-scope .v17-batch-tool-left > .v17-btn { flex: none; }
+.v17-scope .v17-batch-zoom { display: flex; align-items: center; gap: 4px; flex: none; }
+.v17-scope .v17-batch-zoom button {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.v17-scope .v17-batch-zoom button:hover { background: var(--surface-control-hover); color: var(--ink); }
+.v17-scope .v17-batch-zoom b { min-width: 44px; text-align: center; font-size: 11px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.v17-scope .v17-batch-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
+  padding: 0;
+  scrollbar-width: none;
+  border-radius: 16px;
+  background:
+    linear-gradient(45deg, rgba(20, 70, 62, 0.045) 25%, transparent 25%, transparent 75%, rgba(20, 70, 62, 0.045) 75%) 0 0 / 18px 18px,
+    linear-gradient(45deg, rgba(20, 70, 62, 0.045) 25%, transparent 25%, transparent 75%, rgba(20, 70, 62, 0.045) 75%) 9px 9px / 18px 18px,
+    var(--surface-card);
+}
+.v17-scope .v17-batch-stage::-webkit-scrollbar { display: none; }
+.v17-scope .v17-batch-space {
+  margin: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.v17-scope .v17-batch-page-scaler { position: relative; flex: none; }
+.v17-scope .v17-batch-stage.is-panning,
+.v17-scope .v17-batch-stage.is-panning .v17-batch-page,
+.v17-scope .v17-batch-stage.is-panning .v17-batch-field { cursor: grabbing !important; }
+.v17-scope .v17-batch-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: #fff;
+  box-shadow: 0 18px 48px rgba(20, 62, 56, 0.2);
+  transform-origin: center center;
+  overflow: visible;
+  user-select: none;
+}
+.v17-scope .v17-batch-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+.v17-scope .v17-batch-bg-empty {
+  position: absolute;
+  inset: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed rgba(20, 70, 62, 0.28);
+  border-radius: 10px;
+  background: transparent;
+  color: #8a9a94;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.v17-scope .v17-batch-bg-empty:hover {
+  border-color: var(--teal);
+  background: rgba(15, 122, 117, 0.05);
+  color: var(--teal-deep);
+}
+.v17-scope .v17-batch-bg-empty b { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.v17-scope .v17-batch-bg-empty span { font-size: 11px; color: var(--muted); }
+.v17-scope .v17-batch-bg-empty em { font-style: normal; font-size: 10px; color: var(--muted); opacity: 0.8; }
+.v17-scope .v17-batch-bg-empty .ic { width: 22px; height: 22px; }
+.v17-scope .v17-batch-field {
+  position: absolute;
+  box-sizing: border-box;
+  cursor: move;
+  touch-action: none;
+}
+.v17-scope .v17-batch-field.is-on { z-index: 3; }
+.v17-scope .v17-batch-field-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.v17-scope .v17-batch-field-frame rect,
+.v17-scope .v17-batch-field-frame path {
+  fill: none;
+  stroke: rgba(15, 122, 117, 0.42);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.v17-scope .v17-batch-field:hover .v17-batch-field-frame rect,
+.v17-scope .v17-batch-field:hover .v17-batch-field-frame path { stroke: rgba(15, 122, 117, 0.62); }
+.v17-scope .v17-batch-field.is-on .v17-batch-field-frame rect,
+.v17-scope .v17-batch-field.is-on .v17-batch-field-frame path { stroke: rgba(9, 94, 88, 0.8); }
+.v17-scope .v17-batch-handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid rgba(12, 110, 102, 0.95);
+  box-shadow: 0 1px 2px rgba(10, 40, 36, 0.25);
+  z-index: 6;
+  touch-action: none;
+}
+.v17-scope .v17-batch-handle.is-n { left: 50%; top: 0; transform: translate(-50%, -50%); cursor: ns-resize; }
+.v17-scope .v17-batch-handle.is-s { left: 50%; bottom: 0; transform: translate(-50%, 50%); cursor: ns-resize; }
+.v17-scope .v17-batch-handle.is-e { right: 0; top: 50%; transform: translate(50%, -50%); cursor: ew-resize; }
+.v17-scope .v17-batch-handle.is-w { left: 0; top: 50%; transform: translate(-50%, -50%); cursor: ew-resize; }
+.v17-scope .v17-batch-handle.is-nw { left: 0; top: 0; transform: translate(-50%, -50%); cursor: nwse-resize; }
+.v17-scope .v17-batch-handle.is-ne { right: 0; top: 0; transform: translate(50%, -50%); cursor: nesw-resize; }
+.v17-scope .v17-batch-handle.is-sw { left: 0; bottom: 0; transform: translate(-50%, 50%); cursor: nesw-resize; }
+.v17-scope .v17-batch-handle.is-se { right: 0; bottom: 0; transform: translate(50%, 50%); cursor: nwse-resize; }
+.v17-scope .v17-batch-rot-line {
+  position: absolute;
+  left: 50%;
+  top: -18px;
+  width: 1px;
+  height: 18px;
+  transform: translateX(-50%);
+  background: rgba(12, 110, 102, 0.55);
+  pointer-events: none;
+  z-index: 5;
+}
+.v17-scope .v17-batch-handle.is-rot {
+  left: 50%;
+  top: -18px;
+  transform: translate(-50%, -50%);
+  cursor: grab;
+}
+.v17-scope .v17-batch-handle.is-rot::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: rgba(12, 110, 102, 0.88);
+}
+.v17-scope .v17-batch-handle.is-rot:active { cursor: grabbing; }
+.v17-scope .v17-batch-handle.is-radius {
+  left: 10px;
+  top: 10px;
+  border-radius: 3px;
+  border-color: rgba(196, 168, 105, 0.95);
+  cursor: nwse-resize;
+}
+.v17-scope .v17-batch-handle.is-radius::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 1px;
+  background: rgba(196, 168, 105, 0.92);
+}
+.v17-scope .v17-batch-text { width: 100%; height: 100%; display: flex; overflow: hidden; pointer-events: none; }
+.v17-scope .v17-batch-text > span { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.v17-scope .v17-batch-photo { width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #edf1ee; }
+.v17-scope .v17-batch-photo img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.v17-scope .v17-batch-photo-empty { color: #7b8c86; font-size: 10px; pointer-events: none; }
+.v17-scope .v17-batch-marquee {
+  position: absolute;
+  z-index: 4;
+  border: 1px solid rgba(15, 122, 117, 0.85);
+  background: rgba(15, 122, 117, 0.08);
+  pointer-events: none;
+}
+.v17-scope .v17-batch-menu {
+  position: fixed;
+  z-index: 130;
+  width: 240px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-card-strong);
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.v17-scope .v17-batch-menu-head { padding: 5px 8px 7px; display: flex; align-items: baseline; gap: 5px; font-size: 11px; color: var(--muted); overflow: hidden; }
+.v17-scope .v17-batch-menu-head em { font-style: normal; font-size: 10px; color: var(--faint); }
+.v17-scope .v17-batch-menu > button {
+  height: 30px;
+  padding: 0 9px;
+  text-align: left;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.v17-scope .v17-batch-menu > button:hover { background: var(--surface-control-hover); color: var(--ink); }
+.v17-scope .v17-batch-menu > button.is-danger { color: var(--coral-text); }
+.v17-scope .v17-batch-menu-align {
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line-2);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+}
+.v17-scope .v17-batch-menu-align button {
+  height: 26px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  background: var(--surface-control);
+}
+.v17-scope .v17-batch-menu-align button:hover { background: var(--teal-soft); color: var(--teal-deep); }
+.v17-scope .v17-batch-align { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.v17-scope .v17-batch-align-btn {
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-size: 11px;
+}
+.v17-scope .v17-batch-align-btn:hover { border-color: var(--teal); background: var(--teal-soft); color: var(--teal-deep); }
+.v17-scope .v17-batch-selected-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.v17-scope .v17-batch-selected-list span {
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--surface-control);
+  color: var(--muted);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v17-scope .v17-batch-footnote { flex: none; margin: 8px 2px 0; font-size: 11px; color: var(--muted); }
+
+.v17-scope .v17-batch-files { padding: 16px 12px 12px; }
+.v17-scope .v17-batch-scroll { height: 100%; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.v17-scope .v17-batch-sec { display: flex; flex-direction: column; gap: 8px; }
+.v17-scope .v17-batch-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.v17-scope .v17-batch-sec-head h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.v17-scope .v17-batch-lib { display: flex; flex-direction: column; gap: 6px; }
+.v17-scope .v17-batch-tpl {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  overflow: hidden;
+}
+.v17-scope .v17-batch-tpl.is-on { border-color: var(--teal); background: var(--selected-bg, var(--teal-soft)); }
+.v17-scope .v17-batch-tpl-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 7px;
+  text-align: left;
+  color: var(--ink-2);
+}
+.v17-scope .v17-batch-tpl-main b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
+.v17-scope .v17-batch-tpl-main span { font-size: 10.5px; color: var(--muted); }
+.v17-scope .v17-batch-tpl-del {
+  flex: none;
+  width: 28px;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  border-left: 1px solid var(--line-2);
+}
+.v17-scope .v17-batch-tpl-del:hover { color: var(--coral-text); background: var(--coral-bg); }
+.v17-scope .v17-batch-tpl-del .ic { width: 12px; height: 12px; }
+.v17-scope .v17-batch-sec-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.v17-scope .v17-batch-sec-title > .ic { width: 14px; height: 14px; flex: none; color: var(--teal); opacity: 0.82; }
+.v17-scope .v17-batch-step-no {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--teal-soft);
+  color: var(--teal-deep);
+  display: grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+.v17-scope .v17-batch-steps {
+  display: flex;
+  align-items: center;
+  padding: 2px 0 0;
+}
+.v17-scope .v17-batch-step {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: default;
+}
+.v17-scope .v17-batch-step + .v17-batch-step::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 1px;
+  margin-right: 5px;
+  background: var(--line-2);
+}
+.v17-scope .v17-batch-step.is-done + .v17-batch-step::before { background: color-mix(in srgb, var(--teal) 45%, transparent); }
+.v17-scope .v17-batch-step > i {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 9px;
+  color: var(--muted);
+}
+.v17-scope .v17-batch-step > i .ic { width: 9px; height: 9px; }
+.v17-scope .v17-batch-step.is-current { color: var(--ink-2); }
+.v17-scope .v17-batch-step.is-current > i { border-color: var(--teal); color: var(--teal-deep); }
+.v17-scope .v17-batch-step.is-done > i { border-color: var(--teal); background: var(--teal); color: #fff; }
+.v17-scope .v17-batch-flow { display: flex; flex-direction: column; gap: 7px; padding-top: 10px; border-top: 1px solid var(--line-2); }
+.v17-scope .v17-batch-map-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-control);
+}
+.v17-scope .v17-batch-map-head { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--muted); }
+.v17-scope .v17-batch-map-head .ic { width: 12px; height: 12px; }
+.v17-scope .v17-batch-map-head b { font-size: 10.5px; font-weight: 600; color: var(--ink-2); }
+.v17-scope .v17-batch-map-head > span { margin-left: auto; color: var(--faint); font-size: 9.5px; }
+.v17-scope .v17-batch-map-row > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.v17-scope .v17-batch-map-row > span > .ic { width: 12px; height: 12px; flex: none; color: var(--muted); }
+.v17-scope .v17-batch-advanced-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.v17-scope .v17-batch-advanced-toggle > span { display: flex; align-items: center; gap: 6px; }
+.v17-scope .v17-batch-advanced-toggle .ic { width: 14px; height: 14px; transition: transform 0.16s var(--ease); }
+.v17-scope .v17-batch-advanced-toggle .ic.is-open { transform: rotate(90deg); }
+.v17-scope .v17-batch-advanced { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.v17-scope .v17-batch-inline-hint { margin-left: 4px; font-style: normal; font-size: 10px; color: var(--faint); }
+.v17-scope .v17-batch-count.is-warn { color: var(--coral-text); background: var(--coral-bg); }
+.v17-scope .v17-batch-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 26px 16px;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  text-align: center;
+}
+.v17-scope .v17-batch-empty-icon { width: 40px; height: 40px; border-radius: 11px; background: var(--teal-soft); color: var(--teal-deep); display: grid; place-items: center; }
+.v17-scope .v17-batch-empty-icon .ic { width: 20px; height: 20px; }
+.v17-scope .v17-batch-empty-state h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.v17-scope .v17-batch-empty-state p { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
+.v17-scope .v17-batch-avatar {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(15, 122, 117, 0.35);
+  background: var(--teal-soft);
+  color: var(--teal-deep);
+}
+.v17-scope .v17-batch-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.v17-scope .v17-batch-avatar b { font-size: 11px; font-weight: 600; }
+.v17-scope .v17-batch-avatar.is-missing,
+.v17-scope .v17-batch-avatar.is-ambiguous { border-color: var(--coral); background: var(--coral-bg); color: var(--coral-text); }
+.v17-scope .v17-batch-tpl-thumb {
+  width: 44px;
+  height: 30px;
+  flex: none;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-card);
+  color: var(--faint);
+}
+.v17-scope .v17-batch-tpl-thumb img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.v17-scope .v17-batch-tpl-thumb .ic { width: 16px; height: 16px; }
+.v17-scope .v17-batch-tpl-meta { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.v17-scope .v17-batch-note { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
+
+.v17-scope .v17-batch-inspector .insp-scroll { padding: 16px 14px 8px; }
+.v17-scope .v17-batch-props { display: flex; flex-direction: column; gap: 10px; }
+.v17-scope .v17-batch-mini-actions { display: flex; align-items: center; gap: 4px; }
+.v17-scope .v17-batch-field-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.v17-scope .v17-batch-field-row > span { font-size: 11px; color: var(--muted); }
+.v17-scope .v17-batch-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.v17-scope .v17-batch-grid3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.v17-scope .v17-batch-input {
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink);
+  font-size: 12px;
+  outline: none;
+}
+.v17-scope .v17-batch-input:focus { border-color: var(--teal); }
+.v17-scope .v17-batch-textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink);
+  font: 12px/1.5 ui-monospace, "SF Mono", monospace;
+  resize: vertical;
+  outline: none;
+}
+.v17-scope .v17-batch-textarea:focus { border-color: var(--teal); }
+.v17-scope .v17-batch-input:focus-visible,
+.v17-scope .v17-batch-textarea:focus-visible,
+.v17-scope .v17-batch-recordsnav select:focus-visible { outline: 2px solid color-mix(in srgb, var(--teal) 55%, transparent); outline-offset: 1px; }
+.v17-scope .v17-batch-color { width: 100%; height: 30px; padding: 3px; border-radius: 8px; border: 1px solid var(--glass-border); background: var(--surface-control); }
+.v17-scope .v17-batch-rowline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.v17-scope .v17-batch-action .action-note { text-align: center; }
+
+/* 批量套打：数据导入 / 匹配 / 异常表 / 记录导航 */
+.v17-scope .v17-batch-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+}
+.v17-scope .v17-batch-tabs button {
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.v17-scope .v17-batch-tabs button.is-on { background: var(--teal-soft); color: var(--teal-deep); font-weight: 600; }
+.v17-scope .v17-batch-count { font-size: 11px; color: var(--muted); }
+.v17-scope .v17-batch-data-sum { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); }
+.v17-scope .v17-batch-records { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.v17-scope .v17-batch-record {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  text-align: left;
+}
+.v17-scope .v17-batch-record:hover { background: var(--surface-control-hover); }
+.v17-scope .v17-batch-record.is-on { border-color: var(--teal); background: var(--selected-bg, var(--teal-soft)); }
+.v17-scope .v17-batch-record b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500; }
+.v17-scope .v17-batch-record em { flex: none; font-style: normal; font-size: 10px; color: var(--muted); }
+.v17-scope .v17-batch-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.v17-scope .v17-batch-dot.is-ready { background: var(--green); }
+.v17-scope .v17-batch-dot.is-missing { background: var(--coral); }
+.v17-scope .v17-batch-dot.is-ambiguous { background: var(--crop); }
+.v17-scope .v17-batch-recordsnav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.v17-scope .v17-batch-recordsnav select {
+  max-width: 230px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-size: 11px;
+}
+.v17-scope .v17-batch-recordsnav button {
+  width: 26px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+}
+.v17-scope .v17-batch-recordsnav > span { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.v17-scope .v17-batch-exceptions { display: flex; flex-direction: column; gap: 6px; }
+.v17-scope .v17-batch-exc {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-control);
+}
+.v17-scope .v17-batch-exc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  text-align: left;
+  color: var(--ink-2);
+}
+.v17-scope .v17-batch-exc-head b { font-size: 11.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v17-scope .v17-batch-exc-head em { flex: none; font-style: normal; font-size: 10.5px; color: var(--coral-text); }
+.v17-scope .v17-batch-exc-field { display: flex; flex-direction: column; gap: 4px; padding-top: 2px; }
+.v17-scope .v17-batch-exc-label { font-size: 10px; color: var(--muted); }
+.v17-scope .v17-batch-exc-file {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px dashed var(--line-2);
+  color: var(--teal-deep);
+  font-size: 11px;
+  cursor: pointer;
+}
+.v17-scope .v17-batch-exc-file:hover { border-color: var(--teal); background: var(--teal-soft); }
+.v17-scope .v17-batch-field-key { margin-left: 4px; font-size: 11px; font-weight: 500; color: var(--muted); }
+.v17-scope .v17-batch-key { margin-left: 4px; font-style: normal; font-size: 10px; color: var(--faint); }
+.v17-scope .v17-batch-rename {
+  position: fixed;
+  z-index: 120;
+  width: 240px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--teal);
+  background: var(--surface-card-strong);
+  color: var(--ink);
+  font: 12px/1.2 inherit;
+  box-shadow: var(--shadow-card);
+  outline: none;
+}
+.v17-scope .v17-batch-photo-empty em { display: block; margin-top: 3px; font-style: normal; font-size: 9px; color: var(--faint); }
+
+/* 批量套打：单件/拼版切换、整版预览、拼版设置 */
+.v17-scope .v17-batch-viewseg {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+}
+.v17-scope .v17-batch-viewseg button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.v17-scope .v17-batch-viewseg button .ic { width: 13px; height: 13px; }
+.v17-scope .v17-batch-viewseg button.is-on { background: var(--teal-soft); color: var(--teal-deep); font-weight: 600; }
+.v17-scope .v17-batch-sheetnav { display: flex; align-items: center; gap: 4px; flex: none; }
+.v17-scope .v17-batch-sheetnav button {
+  width: 26px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+}
+.v17-scope .v17-batch-sheetnav button:disabled { opacity: 0.4; }
+.v17-scope .v17-batch-sheetnav > span { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.v17-scope .v17-batch-sheet-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
+  padding: 0;
+  border-radius: 16px;
+  background: var(--surface-card);
+  scrollbar-width: none;
+}
+.v17-scope .v17-batch-sheet-stage::-webkit-scrollbar { display: none; }
+.v17-scope .v17-batch-sheet-space {
+  margin: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.v17-scope .v17-batch-sheet-scaler { position: relative; flex: none; }
+.v17-scope .v17-batch-sheet-stage.is-panning,
+.v17-scope .v17-batch-sheet-stage.is-panning .v17-batch-sheet { cursor: grabbing !important; }
+.v17-scope .v17-batch-sheet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: #ffffff;
+  box-shadow: 0 18px 48px rgba(20, 62, 56, 0.2);
+  transform-origin: top left;
+  overflow: hidden;
+}
+.v17-scope .v17-batch-sheet-img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: fill; }
+.v17-scope .v17-batch-sheet-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: #fff;
+}
+.v17-scope .v17-batch-sheet-busy {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-card-strong);
+  color: var(--muted);
+  box-shadow: 0 1px 4px rgba(20, 62, 56, 0.15);
+}
+.v17-scope .v17-batch-sheet-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.v17-scope .v17-batch-sheet.is-product .v17-batch-slot {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  pointer-events: none;
+}
+.v17-scope .v17-batch-sheet.is-product .v17-batch-slot b,
+.v17-scope .v17-batch-sheet.is-product .v17-batch-slot em { display: none; }
+.v17-scope .v17-batch-sheet-exc {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border-radius: 50%;
+  background: var(--coral);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 1px 4px rgba(20, 62, 56, 0.25);
+}
+.v17-scope .v17-batch-slot {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px dashed rgba(15, 122, 117, 0.55);
+  background: rgba(15, 122, 117, 0.045);
+  overflow: hidden;
+  padding: 2px 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.v17-scope .v17-batch-slot.is-empty { border-color: rgba(20, 70, 62, 0.18); background: transparent; }
+.v17-scope .v17-batch-slot.is-exc { border-color: var(--coral); background: var(--coral-bg); }
+.v17-scope .v17-batch-slot.is-exc b { color: var(--coral-text); }
+.v17-scope .v17-batch-slot.is-exc em { color: var(--coral-text); }
+.v17-scope .v17-batch-slot b { font-size: 9px; font-weight: 700; color: var(--teal-deep); line-height: 1; }
+.v17-scope .v17-batch-slot em {
+  font-style: normal;
+  font-size: 8px;
+  line-height: 1.2;
+  color: #4b5b56;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v17-scope .v17-batch-sheet-label {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  font-size: 9px;
+  color: #7a8a84;
+  pointer-events: none;
+}
+.v17-scope .v17-batch-sheet-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.v17-scope .v17-batch-impose { display: flex; flex-direction: column; gap: 8px; }
+.v17-scope .v17-batch-tabs button { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.v17-scope .v17-batch-tabs button .ic { width: 12px; height: 12px; }
+.v17-scope .v17-batch-checks label .ic { width: 13px; height: 13px; color: var(--muted); }
+.v17-scope .v17-batch-align-btn { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.v17-scope .v17-batch-align-btn .ic { width: 13px; height: 13px; color: var(--muted); }
+.v17-scope .v17-batch-align-btn:hover .ic { color: var(--teal-deep); }
+.v17-scope .v17-batch-menu > button { display: flex; align-items: center; gap: 7px; }
+.v17-scope .v17-batch-menu > button .ic { width: 14px; height: 14px; color: var(--muted); }
+.v17-scope .v17-batch-menu > button.is-danger .ic { color: var(--coral-text); }
+.v17-scope .v17-batch-menu-align button { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.v17-scope .v17-batch-menu-align button .ic { width: 12px; height: 12px; }
+.v17-scope .v17-batch-zoom button .ic { width: 12px; height: 12px; }
+.v17-scope .v17-batch-zoom button { display: inline-flex; align-items: center; gap: 3px; }
+.v17-scope .v17-batch-checks { display: flex; flex-wrap: wrap; gap: 12px; }
+.v17-scope .v17-batch-checks label { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.v17-scope .v17-batch-checks input { accent-color: var(--teal); }
+.v17-scope .v17-batch-impose-sum { display: flex; flex-direction: column; gap: 2px; padding: 8px 9px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-control); }
+.v17-scope .v17-batch-impose-sum b { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.v17-scope .v17-batch-impose-sum span { font-size: 11px; color: var(--muted); }
+.v17-scope .v17-batch-impose-sum b.is-error { color: var(--coral-text); }
+.v17-scope .v17-batch-note.is-warn { color: var(--coral-text); }
+
+/* ── 批量套打：智能参考线（L1）与载入点/标签候选（L2） ─────────────────── */
+.v17-scope .v17-batch-magnet , .v17-scope .v17-batch-detect {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  height: 28px; padding: 0 9px; border-radius: 8px;
+  border: 1px solid var(--glass-border); background: var(--surface-control);
+  color: var(--ink-2); font-size: 12px; white-space: nowrap;
+}
+.v17-scope .v17-batch-magnet .ic , .v17-scope .v17-batch-detect .ic { width: 13px; height: 13px; }
+.v17-scope .v17-batch-magnet:hover , .v17-scope .v17-batch-detect:hover { background: var(--surface-control-hover); color: var(--ink); }
+.v17-scope .v17-batch-magnet.is-on , .v17-scope .v17-batch-detect.is-on { background: var(--teal-soft); border-color: color-mix(in srgb, var(--teal) 45%, transparent); color: var(--teal-deep); font-weight: 600; }
+.v17-scope .v17-batch-magnet:focus-visible , .v17-scope .v17-batch-detect:focus-visible { outline: 2px solid color-mix(in srgb, var(--teal) 55%, transparent); outline-offset: 1px; }
+.v17-scope .v17-batch-magnet:disabled , .v17-scope .v17-batch-detect:disabled { opacity: .45; cursor: not-allowed; }
+.v17-scope .v17-batch-magnet:disabled:hover , .v17-scope .v17-batch-detect:disabled:hover { background: var(--surface-control); color: var(--ink-2); }
+
+.v17-scope .v17-batch-guides { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
+.v17-scope .v17-batch-guide-line { position: absolute; }
+.v17-scope .v17-batch-guide-line.is-x { top: 0; bottom: 0; width: 1px; }
+.v17-scope .v17-batch-guide-line.is-y { left: 0; right: 0; height: 1px; }
+.v17-scope .v17-batch-guide-line.is-field { background: #e8397e; box-shadow: 0 0 4px rgba(232, 57, 126, .55); }
+.v17-scope .v17-batch-guide-line.is-page { background: #2f7de1; box-shadow: 0 0 4px rgba(47, 125, 225, .5); }
+.v17-scope .v17-batch-guide-line.is-slot { background: #e08a00; box-shadow: 0 0 4px rgba(224, 138, 0, .5); }
+.v17-scope .v17-batch-guide-badge {
+  position: absolute; padding: 2px 6px; border-radius: 5px;
+  font-size: 10px; line-height: 1.4; font-weight: 600; white-space: nowrap;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums;
+  background: rgba(18, 22, 21, .92); color: #f2f5f4;
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .28);
+}
+.v17-scope .v17-batch-guide-badge.is-pos { transform: translate(6px, calc(-100% - 8px)); }
+.v17-scope .v17-batch-guide-badge.is-size { transform: translate(8px, 8px); }
+.v17-scope .v17-batch-guide-badge.is-gap {
+  transform: translate(-50%, -50%);
+  background: rgba(58, 39, 4, .92); color: #ffd58a; border-color: rgba(224, 138, 0, .55);
+}
+
+/* 载入点候选：画在会缩放的页面里，边框/字号按 zoom 反向补偿保持屏幕 1px/10px */
+.v17-scope .v17-batch-loadslot {
+  position: absolute; cursor: pointer; border-style: dashed; border-color: #e08a00;
+  background: rgba(224, 138, 0, .07); border-radius: 2px;
+}
+.v17-scope .v17-batch-loadslot:hover { background: rgba(224, 138, 0, .18); }
+.v17-scope .v17-batch-loadslot b {
+  position: absolute; left: 0; top: 0; transform: translateY(-100%);
+  padding: 1px 5px; border-radius: 4px 4px 4px 0; white-space: nowrap;
+  background: rgba(58, 39, 4, .92); color: #ffd58a; font-weight: 600;
+}
+.v17-scope .v17-batch-loadlabel {
+  position: absolute; cursor: pointer; border-style: dashed; border-color: #2f7de1;
+  background: rgba(47, 125, 225, .07); border-radius: 2px;
+}
+.v17-scope .v17-batch-loadlabel:hover { background: rgba(47, 125, 225, .18); }
+.v17-scope .v17-batch-loadlabel b {
+  position: absolute; left: 0; bottom: 0; transform: translateY(100%);
+  padding: 1px 5px; border-radius: 0 4px 4px 4px; white-space: nowrap;
+  background: rgba(15, 32, 56, .92); color: #bcd7ff; font-weight: 600;
+}
+
+/* 数据页：标签识别建议面板 */
+.v17-scope .v17-batch-suggest { display: flex; flex-direction: column; gap: 6px; }
+.v17-scope .v17-batch-suggest-head-actions { display: flex; align-items: center; gap: 5px; }
+.v17-scope .v17-batch-suggest-item select.v17-batch-suggest-type { flex: 0 0 62px; }
+.v17-scope .v17-batch-suggest-item {
+  display: flex; flex-direction: column; gap: 5px; padding: 8px 9px;
+  border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface-control);
+}
+.v17-scope .v17-batch-suggest-item > header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.v17-scope .v17-batch-suggest-item > header b { font-size: 12px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v17-scope .v17-batch-suggest-item > header em { font-style: normal; font-size: 10px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.v17-scope .v17-batch-suggest-item .v17-batch-suggest-meta { font-size: 10px; color: var(--muted); }
+.v17-scope .v17-batch-suggest-item .v17-batch-suggest-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.v17-scope .v17-batch-suggest-item select {
+  height: 24px; min-width: 0; flex: 1; padding: 0 6px; border-radius: 6px;
+  border: 1px solid var(--glass-border); background: var(--surface-control); color: var(--ink-2); font-size: 11px;
+}
+.v17-scope .v17-batch-suggest-item select:focus-visible { outline: 2px solid color-mix(in srgb, var(--teal) 55%, transparent); outline-offset: 1px; }

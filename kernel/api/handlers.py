@@ -281,9 +281,9 @@ def upload(store: "staging_mod.Staging", body: bytes, content_type: str) -> dict
     part = file_parts[0]
     module = next((p.data.decode("utf-8", "replace") for p in parts
                    if p.name == "module" and not p.is_file), None)
-    if module not in (None, "", "idphoto", "docscan"):
+    if module not in (None, "", "idphoto", "docscan", "batch"):
         raise KernelError("BAD_REQUEST",
-                          f"module 只认 idphoto / docscan，收到 {module!r}", retryable=False)
+                          f"module 只认 idphoto / docscan / batch，收到 {module!r}", retryable=False)
 
     stored = store.put(part.data, filename=part.filename or "upload.bin",
                        mime=part.content_type or "application/octet-stream",

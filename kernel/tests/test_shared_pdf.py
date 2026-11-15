@@ -259,3 +259,19 @@ def test_out_name_strips_illegal_chars_and_pads():
     assert pdf.out_name('李四/坏*名', date(2026, 1, 2), 12, "PDF").startswith("李四坏名_20260102_12.")
     assert pdf.out_name("   ", date(2026, 1, 2), "007").endswith("_007.pdf")
     assert pdf.out_name("王五", date(2026, 1, 2), 7).count("_") == 2
+
+
+# ---------- 自定义纸张（批量套打/拼版） ----------
+
+def test_to_pdf_custom_page_mm_writes_media_box(tmp_path):
+    """page_mm 给定后页面尺寸必须按 mm 写进 MediaBox，不能用 A4 预设。"""
+    out = tmp_path / "custom.pdf"
+    pdf.to_pdf([_content(1000, 1500)], out, page_mm=(100.0, 150.0), title="套打")
+    data = out.read_bytes()
+    # 100mm=283.46pt / 150mm=425.20pt
+    assert b"/MediaBox [0 0 283.46 425.20]" in data
+
+
+def test_to_pdf_custom_page_mm_rejects_out_of_range(tmp_path):
+    with pytest.raises(ValueError):
+        pdf.to_pdf([_content(100, 100)], tmp_path / "bad.pdf", page_mm=(5.0, 100.0))

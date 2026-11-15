@@ -15,13 +15,14 @@ M4 宿主 `CapabilityRegistry` 广播的也必须是它（名字带版本、无�
 """
 
 from kernel.api.errors import KernelError
-from kernel.capabilities import docscan, generative, idphoto
+from kernel.capabilities import batch, docscan, generative, idphoto
 from kernel.capabilities.registry import Registry
 
 REGISTRY = Registry()
 idphoto.register(REGISTRY)
 docscan.register(REGISTRY)
 generative.register(REGISTRY)   # 实验模块：默认 not_implemented 桩，P1/P2 接线
+batch.register(REGISTRY)        # 批量套打：载入点几何 + 标签 OCR/字体建议
 
 
 def _kernel_status(ctx, input: dict) -> dict:

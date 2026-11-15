@@ -556,6 +556,58 @@ def test_export_pdf_letter_paper_changes_the_page_size(ctx):
     assert out["placements"][0][0]["canvas"] == list(pdf.page_px("letter", imageio.TARGET_DPI))
 
 
+# ═══════════════════════ export_sheets（批量套打拼版） ═══════════════════
+EXPORT_SHEETS = "toolbox.docscan.export_sheets@1.0"
+
+
+def _sheet_handle(ctx, w, h):
+    buf = BytesIO()
+    Image.fromarray(np.full((h, w, 3), 255, np.uint8)).save(buf, format="PNG")
+    return upload(ctx, buf.getvalue(), f"sheet-{w}x{h}.png").id
+
+
+def test_export_sheets_custom_page_multi_page(ctx):
+    """整版图按 page_mm@300dpi 预拼；这里只写壳：页数、纸张、PDF MediaBox 三样都要对。"""
+    h1 = _sheet_handle(ctx, 1200, 600)     # 2:1
+    h2 = _sheet_handle(ctx, 1200, 600)
+    out = call(ctx, EXPORT_SHEETS, {"images": [h1, h2],
+                                    "layout": {"page_mm": [200, 100], "filename": "套打-2版.pdf"}})
+    assert {"result", "filename", "pages", "page_mm", "bytes"} <= set(out)
+    assert out["pages"] == 2 and out["page_mm"] == [200, 100]
+    assert out["filename"] == "套打-2版.pdf"
+    assert out["result"]["mime"] == "application/pdf"
+    raw = ctx.staging.resolve(out["result"]["id"]).path.read_bytes()
+    assert raw.startswith(b"%PDF-1.4") and raw.rstrip().endswith(b"%%EOF")
+    assert raw.count(b"/MediaBox [0 0 566.93 283.46]") == 2, "每页都要用自定义纸张，不是 A4 预设"
+    assert raw.count(b"\nstream\n") == raw.count(b"\nendstream") >= 3
+
+
+def test_export_sheets_rejects_sheet_ratio_that_does_not_match_paper(ctx):
+    """整版图比例和纸张不一致会直接拒收 —— 内核不做二次拉伸（糊字）。"""
+    h = _sheet_handle(ctx, 1200, 600)
+    err = expect_error(ctx, EXPORT_SHEETS, {"images": [h], "layout": {"page_mm": [210, 297]}})
+    assert err.code == "BAD_REQUEST"
+    assert "比例" in err.message and "不做拉伸" in err.message
+
+
+@pytest.mark.parametrize("layout,msg", [
+    ({"page_mm": [5, 100]}, "10–2000"),
+    ({"page_mm": [200]}, "page_mm"),
+    ({"page_mm": "200x100"}, "page_mm"),
+    ({"page_mm": [200, "宽"]}, "两个数字"),
+])
+def test_export_sheets_bad_page_mm_is_bad_request(ctx, layout, msg):
+    h = _sheet_handle(ctx, 1200, 600)
+    err = expect_error(ctx, EXPORT_SHEETS, {"images": [h], "layout": layout})
+    assert err.code == "BAD_REQUEST" and msg in err.message
+
+
+def test_export_sheets_needs_layout_object_and_handles(ctx):
+    h = _sheet_handle(ctx, 1200, 600)
+    assert expect_error(ctx, EXPORT_SHEETS, {"images": [h], "layout": "200x100"}).code == "BAD_REQUEST"
+    assert expect_error(ctx, EXPORT_SHEETS, {"images": [], "layout": {"page_mm": [200, 100]}}).code == "BAD_REQUEST"
+
+
 # ═══════════════════════════ 拉直：文本行档常驻，模型档可选 ═══════════════
 def test_dewarp_is_always_ready_with_text_method():
     """拉直不再随 torch 缺席降级：文本行档无模型随包可用，模型档只是可选。"""

@@ -1,6 +1,7 @@
 import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom"
 
 import { DocScanV17Page } from "@/pages/DocScanV17Page"
+import { BatchV17Page } from "@/pages/BatchV17Page"
 import { IdPhotoV17Page } from "@/pages/IdPhotoV17Page"
 import { PrintV17Page } from "@/pages/PrintV17Page"
 import { WorkspaceProviders } from "@/lib/workspaces"
@@ -57,6 +58,7 @@ export function App() {
           <Route path="/toolbox/docscan" element={<DocScanV17Page />} />
           <Route path="/toolbox/print" element={<PrintV17Page />} />
           <Route path="/toolbox/idphoto" element={<IdPhotoV17Page />} />
+          <Route path="/toolbox/batch" element={<BatchV17Page />} />
           <Route path="/" element={<Navigate to="/toolbox/idphoto" replace />} />
           <Route path="/toolbox" element={<Navigate to="/toolbox/idphoto" replace />} />
           <Route path="*" element={<NotFoundV17 />} />

@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "updated": "2026-11-14",
+  "templates": [
+    {
+      "id": "staff-card",
+      "name": "工作证",
+      "background": "templates/staff-card-85x54.png",
+      "widthMm": 85.6,
+      "heightMm": 54,
+      "dpi": 300,
+      "fields": [
+        { "type": "photo", "xMm": 17, "yMm": 18, "wMm": 23, "hMm": 29, "fit": "cover", "radiusMm": 2 },
+        { "type": "text", "key": "name", "xMm": 44, "yMm": 17.5, "wMm": 38, "hMm": 10, "fontSizePt": 14, "fontWeight": 700 },
+        { "type": "text", "key": "dept", "xMm": 44, "yMm": 31.5, "wMm": 34, "hMm": 8, "fontSizePt": 10 },
+        { "type": "text", "key": "id", "xMm": 44, "yMm": 41.5, "wMm": 30, "hMm": 6, "fontSizePt": 8 }
+      ]
+    },
+    {
+      "id": "event-badge",
+      "name": "会议胸牌",
+      "background": "templates/event-badge-90x130.png",
+      "widthMm": 90,
+      "heightMm": 130,
+      "dpi": 300,
+      "fields": [
+        { "type": "photo", "xMm": 15, "yMm": 31, "wMm": 60, "hMm": 62, "fit": "cover", "radiusMm": 2.2 },
+        { "type": "text", "key": "name", "xMm": 10, "yMm": 97, "wMm": 70, "hMm": 9, "fontSizePt": 20, "fontWeight": 700, "align": "center" },
+        { "type": "text", "key": "title", "xMm": 10, "yMm": 107.5, "wMm": 70, "hMm": 6.5, "fontSizePt": 11, "align": "center" },
+        { "type": "text", "key": "dept", "xMm": 10, "yMm": 114, "wMm": 70, "hMm": 6, "fontSizePt": 10, "align": "center" }
+      ]
+    },
+    {
+      "id": "pass-card",
+      "name": "通行证",
+      "background": "templates/pass-card-120x60.png",
+      "widthMm": 120,
+      "heightMm": 60,
+      "dpi": 300,
+      "fields": [
+        { "type": "photo", "xMm": 8, "yMm": 29.5, "wMm": 18, "hMm": 23, "fit": "cover", "radiusMm": 1.8 },
+        { "type": "text", "key": "name", "xMm": 40, "yMm": 13, "wMm": 72, "hMm": 11, "fontSizePt": 16, "fontWeight": 700 },
+        { "type": "text", "key": "title", "xMm": 40, "yMm": 25, "wMm": 72, "hMm": 8, "fontSizePt": 10 },
+        { "type": "text", "key": "dept", "xMm": 40, "yMm": 34, "wMm": 72, "hMm": 8, "fontSizePt": 10 }
+      ]
+    }
+  ],
+  "data": {
+    "roster": "data/roster.xlsx",
+    "csv": "data/roster-subset.csv",
+    "columns": ["姓名", "部门", "职务", "工号", "照片文件名"],
+    "photoColumn": "照片文件名"
+  },
+  "photos": {
+    "folder": "photos",
+    "count": 8,
+    "edgeCases": {
+      "exact": ["张三_销售部.jpg", "Alex Chen_产品部.png"],
+      "containsSuffix": "李四_技术部_2.jpg",
+      "ambiguous": ["王五_销售部_1.jpg", "王五_销售部_2.jpg"],
+      "singleName": "周敏.jpg",
+      "hyphen": "孙悦-人事部.jpg",
+      "explicitColumn": "emp-A005.jpg",
+      "missing": "赵六",
+      "ignoredNonImage": "_ignore-me.txt"
+    }
+  },
+  "expectations": {
+    "matching": {
+      "afterRosterAndPhotos": { "ready": 6, "ambiguous": 1, "missing": 1 },
+      "withoutPhotoColumn": { "ready": 5, "ambiguous": 1, "missing": 2 },
+      "afterManualResolve": { "ready": 8, "ambiguous": 0, "missing": 0 }
+    },
+    "records": [
+      { "name": "张三", "default": "ready", "reason": "姓名+部门精确" },
+      { "name": "李四", "default": "ready", "reason": "带序号文件按包含命中" },
+      { "name": "王五", "default": "ambiguous", "reason": "两张同名候选" },
+      { "name": "赵六", "default": "missing", "reason": "无照片" },
+      { "name": "陈艾丽", "default": "ready", "withoutPhotoColumn": "missing", "reason": "显式照片文件名列自动选中" },
+      { "name": "Alex Chen", "default": "ready", "reason": "英文名+空格归一化" },
+      { "name": "周敏", "default": "ready", "reason": "姓名单名精确" },
+      { "name": "孙悦", "default": "ready", "reason": "连字符归一化" }
+    ],
+    "impositionA4": [
+      { "template": "staff-card", "orientation": "portrait", "rows": 5, "cols": 2, "perSheet": 10, "sheetsFor8": 1 },
+      { "template": "event-badge", "orientation": "portrait", "rows": 2, "cols": 2, "perSheet": 4, "sheetsFor8": 2 },
+      { "template": "pass-card", "orientation": "landscape", "rows": 3, "cols": 2, "perSheet": 6, "sheetsFor8": 2, "note": "强制竖版时成品旋转 90°，仍 6 张/版" }
+    ]
+  }
+}

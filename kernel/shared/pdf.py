@@ -203,12 +203,16 @@ def _page_image(item, *, dpi: int, quality: int) -> tuple[bytes, int, int, str]:
 
 
 def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
-           quality: int = imageio.JPEG_QUALITY, title: str | None = None) -> Path:
+           quality: int = imageio.JPEG_QUALITY, title: str | None = None,
+           page_mm: tuple[float, float] | None = None) -> Path:
     """把若干页（ndarray 或 JPEG/PNG 路径）合成一个 PDF。
 
     版面与边距在 `compose_page`/`compose_sheet` 里已经算完，这里**不再做任何缩放**：
     每页图像恰好铺满页面（像素尺寸与页面像素尺寸一致）。打印机再缩放一次
     就是 §F12 禁止的「二次缩放糊字」。
+
+    `page_mm` 给定时用自定义纸张（宽mm, 高mm，10–2000）；不给时沿用 page 预设。
+    批量套打/拼版走这一条：浏览器先按目标纸张 @300dpi 拼好整版图，这里只写 PDF 壳。
     """
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -216,7 +220,16 @@ def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
     if not items:
         raise ValueError("没有页可写 PDF")
 
-    wpt, hpt = page_pt(page, landscape=items[0][1] > items[0][2])
+    if page_mm is not None:
+        try:
+            w_mm, h_mm = float(page_mm[0]), float(page_mm[1])
+        except (TypeError, ValueError, IndexError):
+            raise ValueError(f"page_mm 必须是 [宽mm, 高mm]，收到 {page_mm!r}") from None
+        if not (10.0 <= w_mm <= 2000.0 and 10.0 <= h_mm <= 2000.0):
+            raise ValueError(f"page_mm 超出 10–2000mm：{w_mm}×{h_mm}")
+        wpt, hpt = round(w_mm * PT_PER_MM, 2), round(h_mm * PT_PER_MM, 2)
+    else:
+        wpt, hpt = page_pt(page, landscape=items[0][1] > items[0][2])
     n = len(items)
     first_page, first_content, first_img = 3, 3 + n, 3 + 2 * n
     kids = " ".join(f"{first_page + i} 0 R" for i in range(n)).encode()

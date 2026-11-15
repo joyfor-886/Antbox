@@ -158,7 +158,7 @@ export function V17Statusbar({ left, center, right }: { left: ReactNode; center:
 }
 
 export function V17Sidebar({ active = "docscan", onSettings, onFeedback }: {
-  active?: "docscan" | "idphoto"
+  active?: "docscan" | "idphoto" | "batch"
   onSettings?: () => void
   onFeedback?: () => void
 }) {
@@ -182,6 +182,10 @@ export function V17Sidebar({ active = "docscan", onSettings, onFeedback }: {
           <span className="ws-ico"><Icon name="i-docscan" /></span>
           <span className="ws-text"><b>试卷扫描</b><em>拍照 · 校正 · 打印</em></span>
         </Link>
+        <Link className={`ws-tag${active === "batch" ? " is-on" : ""}`} to="/toolbox/batch" aria-label="批量套打" title="批量套打 · 模板 / 名单 / 拼版" aria-current={active === "batch" ? "page" : undefined}>
+          <span className="ws-ico"><Icon name="i-batch" /></span>
+          <span className="ws-text"><b>批量套打</b><em>模板 · 名单 · 拼版</em></span>
+        </Link>
       </div>
 
       <RecentBatches />
@@ -200,7 +204,7 @@ export function V17Sidebar({ active = "docscan", onSettings, onFeedback }: {
 }
 
 type V17ShellProps = {
-  variant?: "docscan" | "idphoto" | "print"
+  variant?: "docscan" | "idphoto" | "print" | "batch"
   eyebrow: string
   title: string
   badge?: ReactNode
@@ -284,7 +288,7 @@ export function V17Shell({
 
       <div className={`app${variant === "print" ? " is-print" : ""}${variant === "idphoto" ? " is-idphoto" : ""}`} ref={appRef}>
         <V17Sidebar
-          active={variant === "idphoto" ? "idphoto" : "docscan"}
+          active={variant === "idphoto" ? "idphoto" : variant === "batch" ? "batch" : "docscan"}
           onSettings={() => setSettingsOpen(true)}
           onFeedback={() => setFeedbackOpen(true)}
         />

@@ -2006,6 +2006,9 @@
   grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 280px;
   grid-template-rows: 56px minmax(0, 1fr) 32px;
 }
+/* 图标态：顶栏与内容行贴合，卡片顶贴顶栏底；rail/logo 位置保持不变。 */
+.v17-scope .app.is-compact:not(.is-print),
+.v17-scope .app.is-nav-collapsed:not(.is-print) { row-gap: 0; }
 .v17-scope .is-compact .file-pane { display: none; }
 .v17-scope .is-compact .splitter:not([data-split="nav"]) { display: none; }
 .v17-scope .is-compact .file-dock {

@@ -848,6 +848,64 @@ def export_pdf(ctx, input: dict) -> dict:
     return out
 
 
+def export_sheets(ctx, input: dict) -> dict:
+    """`toolbox.docscan.export_sheets@1.0`：已拼好的整版图 → 自定义纸张多页 PDF。
+
+    拼版在浏览器侧完成（按 `page_mm` @300dpi 出整版图）；这里**只写 PDF 壳**，
+    不再缩放/加边距。整版图比例与纸张不一致时直接拒收，绝不静默拉伸。
+    """
+    from kernel.shared import pdf
+
+    items = [ctx.image(h) for h in _handles(input)]
+    layout = input.get("layout")
+    if not isinstance(layout, dict):
+        raise KernelError("BAD_REQUEST", "layout 必须是对象 {page_mm:[宽mm,高mm], filename?}",
+                          retryable=False)
+    page_mm = layout.get("page_mm")
+    if not (isinstance(page_mm, (list, tuple)) and len(page_mm) == 2):
+        raise KernelError("BAD_REQUEST", "layout.page_mm 必须是 [宽mm, 高mm]", retryable=False,
+                          details={"got": str(page_mm)[:120]})
+    try:
+        w_mm, h_mm = float(page_mm[0]), float(page_mm[1])
+    except (TypeError, ValueError):
+        raise KernelError("BAD_REQUEST", "page_mm 必须是两个数字", retryable=False) from None
+    if not (10.0 <= w_mm <= 2000.0 and 10.0 <= h_mm <= 2000.0):
+        raise KernelError("BAD_REQUEST", f"page_mm 要在 10–2000mm，收到 {w_mm}×{h_mm}",
+                          retryable=False)
+
+    target_ratio = w_mm / h_mm
+    for i, it in enumerate(items):
+        r = it.result
+        if r.width <= 0 or r.height <= 0:
+            raise KernelError("BAD_REQUEST", f"第 {i + 1} 张整版图是空的", retryable=False)
+        ratio = r.width / r.height
+        if abs(ratio - target_ratio) > 0.01:
+            raise KernelError(
+                "BAD_REQUEST",
+                f"第 {i + 1} 张整版图比例 {ratio:.4f} 与纸张 {target_ratio:.4f} 不一致；"
+                "浏览器拼版要按 page_mm@300dpi 出图，内核不做拉伸",
+                retryable=False)
+
+    filename = str(layout.get("filename") or pdf.out_name("套打", index=1))
+    out_file = _tmp_path(".pdf")
+    try:
+        made = pdf.to_pdf([it.rgb for it in items], out_file, dpi=imageio.TARGET_DPI,
+                          page_mm=(w_mm, h_mm), title=filename)
+        handle = ctx.put_artifact(out_file, filename=filename, mime="application/pdf",
+                                  module=MODULE)
+    except Exception:
+        out_file.unlink(missing_ok=True)
+        raise
+    return {
+        "result": handle,
+        "filename": filename,
+        "pages": len(items),
+        "page_mm": [round(w_mm, 2), round(h_mm, 2)],
+        "bytes": int(handle["bytes"]),
+        "pdf": str(made),
+    }
+
+
 # ── 注册 ───────────────────────────────────────────────────────────────────
 def register(reg: Registry) -> None:
     from kernel.engine.docscan import geometry, quadmodel
@@ -882,6 +940,12 @@ def register(reg: Registry) -> None:
                              "fit: contain|stretch, filename: 可选}"},
             note="已接线 shared/pdf.export（/Contents 裸流 bug 已修）；D-1：主数字报 "
                  "conservative_dpi，printable_dpi 一并回显，按最差那页算")
+    reg.add(name="toolbox.docscan.export_sheets", version="1.0", module=MODULE,
+            title="自定义纸张整版 PDF（拼版后入）", handler=export_sheets, weights=(),
+            input={"images": "[整版图句柄, …]（按 page_mm@300dpi 预先拼好）",
+                   "layout": "{page_mm: [宽mm, 高mm], filename: 可选}"},
+            note="shared/pdf 只写 PDF 壳；拼版在浏览器侧完成，不缩放/不加边距；"
+                 "整版图比例与纸张不一致直接拒收，不静默拉伸")
 
     reg.add(name="toolbox.docscan.dewarp", version="1.0", module=MODULE,
             title="弯曲拉直（文本行 / UVDoc）", handler=dewarp, weights=(),

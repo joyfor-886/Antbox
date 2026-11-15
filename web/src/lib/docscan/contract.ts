@@ -8,6 +8,7 @@ import type { KernelFailure, KernelStatusReport } from "@/lib/kernel-client"
 export const CAP_DETECT = "toolbox.docscan.detect@1.0"
 export const CAP_RECTIFY = "toolbox.docscan.rectify@1.0"
 export const CAP_EXPORT = "toolbox.docscan.export_pdf@1.0"
+export const CAP_EXPORT_SHEETS = "toolbox.docscan.export_sheets@1.0"
 export const CAP_DEWARP = "toolbox.docscan.dewarp@1.0"
 export const CAP_DETECT_CURVES = "toolbox.docscan.detect_curves@1.0"
 export const CAP_SNAP_CURVES = "toolbox.docscan.snap_curves@1.0"
@@ -356,6 +357,15 @@ export type ExportResponse = {
   limited_by_page?: number
   layout?: { paper: string; margin_mm: number; fit: string; dpi?: number }
   pages_detail?: Array<{ page: number; conservative_dpi: number; level?: string; message?: string }>
+}
+
+/** 自定义纸张整版 PDF（拼版后入）；page_mm = [宽mm, 高mm]。 */
+export type ExportSheetsResponse = {
+  result: { id: string; previewUrl?: string; name?: string }
+  filename: string
+  pages: number
+  page_mm: [number, number]
+  bytes?: number
 }
 
 /** 内核信封里附带的警告（`data.warnings`）：NEEDS_REVIEW / PROVIDER_FALLBACK 等。 */

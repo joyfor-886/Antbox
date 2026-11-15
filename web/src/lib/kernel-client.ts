@@ -66,8 +66,8 @@ export type ImageHandle = {
 };
 
 export type UploadImageOptions = {
-  /** 业务模块，内核据此选权重/校验（idphoto | docscan）。 */
-  module?: 'idphoto' | 'docscan';
+  /** 业务模块，内核据此选权重/校验（idphoto | docscan | batch）。 */
+  module?: 'idphoto' | 'docscan' | 'batch';
   signal?: AbortSignal;
 };
 
