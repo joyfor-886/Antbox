@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
+import { resultFullUrlOf } from "@/lib/imagefix/use-imagefix-workspace"
+import { artifactDownloadUrl } from "@/lib/imagefix/contract"
 import { UpscaleCompare } from "@/ui/UpscaleCompare"
 
 /**
@@ -42,7 +44,6 @@ export function EraseEditor({
 }) {
   const rect = page.rectified
   const erased = rect?.erased
-  const baseUrl = erased?.applied ? erased.previewUrl : undefined
   const canvasRef = useRef<HTMLDivElement>(null)
   const drawing = useRef<{ points: Array<[number, number]>; radius: number } | null>(null)
   const [live, setLive] = useState<Stroke | null>(null)
@@ -117,7 +118,8 @@ export function EraseEditor({
     )
   }
 
-  const imgUrl = baseUrl ?? rect.enhanced?.previewUrl ?? rect.dewarped?.previewUrl ?? rect.previewUrl ?? page.localUrl
+  const imgUrl = resultFullUrlOf(page) ?? page.localUrl
+  const beforeUrl = (erased?.eraseBaseHandle ? artifactDownloadUrl({ id: erased.eraseBaseHandle }) : null) ?? erased?.beforeUrl ?? null
   const brushColor = mode === "restore" ? "rgba(60,140,230,.55)" : "rgba(230,80,60,.55)"
 
   return (
@@ -133,14 +135,14 @@ export function EraseEditor({
           <span>保护印刷线</span>
         </label>
         <div className="ab-erase-spacer" />
-        <button type="button" className="ab-model-btn is-quiet" onClick={onUndo} disabled={busy || !canUndo} title="撤销上一笔">撤销</button>
+        <button type="button" className="ab-model-btn is-quiet" onClick={onUndo} disabled={busy || !canUndo} title="撤销上一笔（⌘Z / Ctrl+Z）；重做 ⇧⌘Z / Ctrl+Y">撤销</button>
         <button type="button" className="ab-model-btn is-quiet" onClick={onBack}>返回</button>
       </div>
 
-      {mode === "compare" && erased?.applied && erased.beforeUrl && erased.previewUrl ? (
+      {mode === "compare" && erased?.applied && beforeUrl && imgUrl ? (
         <UpscaleCompare
-          beforeUrl={erased.beforeUrl}
-          afterUrl={erased.previewUrl}
+          beforeUrl={beforeUrl}
+          afterUrl={imgUrl}
           beforeWidth={dims.width}
           beforeHeight={dims.height}
           afterWidth={dims.width}
@@ -177,7 +179,7 @@ export function EraseEditor({
       <div className="ab-erase-footer">
         <span>
           {erased?.applied
-            ? `已擦 ${erased.strokes ?? 0} 笔；${mode === "restore" ? "涂回的会从擦除区扣掉" : "可继续涂或撤销"}`
+            ? `已擦 ${erased.strokes ?? 0} 笔；${mode === "restore" ? "涂回的会从擦除区扣掉" : "可继续涂、撤销或重做"}`
             : null}
         </span>
         <span className="ab-erase-export">

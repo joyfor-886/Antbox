@@ -404,8 +404,14 @@ def detect_curves(ctx, input: dict) -> dict:
     res = edgefit.detect(ref.rgb, quad)
 
     # P2-A：edgefit 给的是「角点连线上的边」，卷边/角点贴画幅时会整体偏在纸边外侧。
-    # 再以**它给的曲线**为基线做一次法线方向吸附；失败的边原样保留。
-    snap = edgesnap.snap_curves(ref.rgb, res["curves"], quad=res["quad"])
+    # 自动入口先把 4 点曲线展开为 17 个吸附节点，保留局部 S 弯；手动吸附接口仍保持原语义。
+    snap_seeds = {key: edgesnap.cubic_to_polyline(np.asarray(res["curves"][key], np.float32), 17)
+                  for key in edgefit.EDGES}
+    snap = edgesnap.snap_curves(ref.rgb, snap_seeds, quad=res["quad"])
+    for key in edgefit.EDGES:
+        if not snap["edges"][key]["applied"]:
+            # 没吸上的边只还原表示，不把“换了采样方式”误报成一次有效吸附。
+            snap["curves"][key] = res["curves"][key]
 
     edges = {}
     effective = 0
@@ -441,8 +447,9 @@ def detect_curves(ctx, input: dict) -> dict:
         "timings": {"detect_ms": float(res["elapsed_ms"]),
                     "snap_ms": float(snap["elapsed_ms"])},
         "source": _image_block(ref),
-        "note": "curves 坐标 = 本图（原始照片）像素，每条 4 点 = 起点/C1/C2/终点；"
-                "先沿边找纸边再做一次吸附（snap），仍不可信的边是直边种子，请让用户手动拖",
+        "note": "curves 坐标 = 本图（原始照片）像素；吸附成功的边返回 17 节点轨迹，"
+                "未吸附的边保留 4 点贝塞尔种子（起点/C1/C2/终点）；"
+                "仍不可信的边请让用户手动拖",
     }
 
 
@@ -484,6 +491,62 @@ def _curves_input(input: dict, width: int, height: int) -> dict:
         arr[:, 1] = np.clip(arr[:, 1], 0.0, float(height - 1))
         out[key] = arr.astype(np.float32)
     return out
+
+
+def _ranges_input(input: dict) -> dict | None:
+    """局部重吸区间：`ranges = {edge: [u0, u1]}`，u 是沿该边弧长归一化到 0~1 的位置。
+
+    None = 整边吸附（老行为）。给了 ranges 时只改写这些边段的曲线，段外与其它边
+    原样回显，避免一次全局吸附把用户刚手调好的形状整体推翻。
+    """
+    raw = input.get("ranges")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not raw:
+        raise KernelError("BAD_REQUEST", "`ranges` 要写成 {edge: [u0, u1]}，u 取 0~1",
+                          retryable=False)
+    out = {}
+    for key, value in raw.items():
+        if key not in CURVE_EDGES:
+            raise KernelError("BAD_REQUEST",
+                              f"`ranges` 的边名只能是 {list(CURVE_EDGES)}",
+                              retryable=False)
+        arr = np.asarray(value, dtype=np.float64)
+        if arr.shape != (2,) or not np.isfinite(arr).all():
+            raise KernelError("BAD_REQUEST", f"`ranges.{key}` 要是两个 0~1 的数",
+                              retryable=False)
+        u0, u1 = float(arr[0]), float(arr[1])
+        if not (0.0 <= u0 < u1 <= 1.0):
+            raise KernelError("BAD_REQUEST",
+                              f"`ranges.{key}` 要求 0 ≤ u0 < u1 ≤ 1，收到 {value!r}",
+                              retryable=False)
+        out[key] = (u0, u1)
+    return out
+
+
+def _blend_range(orig, snapped, u0: float, u1: float, feather: float = 0.08):
+    """只在 [u0,u1] 内采用吸附结果，两端余弦羽化回原曲线；两个角点位置不动。
+
+    羽化是必须的：DP 路径在区间边界会有一个跳跃，硬切会让成品在纸边上出现台阶。
+    """
+    a = np.asarray(orig, np.float32)
+    b = np.asarray(snapped, np.float32)
+    if a.shape != b.shape or a.ndim != 2 or len(a) < 2:
+        return a
+    arc = np.r_[0.0, np.cumsum(np.hypot(*np.diff(a, axis=0).T))]
+    total = float(arc[-1])
+    if total <= 1e-6:
+        return a
+    u = arc / total
+    f = max(1e-4, float(feather))
+    w = np.zeros_like(u)
+    w[(u >= u0) & (u <= u1)] = 1.0
+    lo = (u < u0) & (u > u0 - f)
+    w[lo] = 0.5 * (1.0 - np.cos(np.pi * (u[lo] - (u0 - f)) / f))
+    hi = (u > u1) & (u < u1 + f)
+    w[hi] = 0.5 * (1.0 + np.cos(np.pi * (u[hi] - u1) / f))
+    w[0] = w[-1] = 0.0                      # 端点 = 用户确认的角点，局部吸附不挪它
+    return (w[:, None] * b + (1.0 - w)[:, None] * a).astype(np.float32)
 
 
 def _folds_input(input: dict, width: int, height: int):
@@ -637,17 +700,59 @@ def snap_curves(ctx, input: dict) -> dict:
     交互配套：用户粗拖四角 / 边中段松手后调这个，只修控制点、不动角点（贴画幅的
     角点会自动放开并回报重算后的 `corners`）。认不出的边如实 `applied=false` 且
     原样回显输入曲线 —— 不拿假边界硬套。
+
+    可选 `ranges`（局部重吸）：{edge: [u0, u1]}。给了它就**只改这些边段的曲线**，
+    段外用余弦羽化回到手调结果，其余边原样回显并标 `skipped=true`，角点也保持
+    输入值 —— 用户刚调好的整体形状不会被一次吸附推翻。
     """
     from kernel.engine.imagefix import edgesnap
 
     ref = ctx.image_from(input)
     payload = _curves_input(input, ref.result.width, ref.result.height)
+    ranges = _ranges_input(input)
     quad = None
     if input.get("quad") is not None:
         from kernel.engine.imagefix import geometry
         quad = geometry.order_points(_quad_input(input))
     t0 = time.perf_counter()
     res = edgesnap.snap_curves(ref.rgb, payload, quad=quad)
+    if ranges is not None:
+        q = np.asarray(res["quad"], np.float32) if quad is None else np.asarray(quad, np.float32)
+        out_curves = {}
+        edges_out = {}
+        applied_n = 0
+        for key in CURVE_EDGES:
+            orig = np.asarray(payload[key], np.float32)
+            if key not in ranges:
+                out_curves[key] = orig.round(2).tolist()
+                edges_out[key] = {"applied": False, "reason": None, "coverage": 0.0,
+                                  "shift_px": 0.0, "residual_px": None, "confidence": 0.0,
+                                  "skipped": True}
+                continue
+            row = dict(res["edges"][key])
+            if row["applied"]:
+                out_curves[key] = _blend_range(orig, res["curves"][key], *ranges[key]).round(2).tolist()
+                applied_n += 1
+            else:
+                out_curves[key] = orig.round(2).tolist()   # 没吸上：如实保留手调结果
+            row.pop("skipped", None)
+            edges_out[key] = row
+        return {
+            "curves": out_curves,
+            "edges": edges_out,
+            "corners": [[round(float(x), 2), round(float(y), 2)] for x, y in q],
+            "quad": [[round(float(x), 2), round(float(y), 2)] for x, y in q],
+            "quad_changed": False,
+            "applied": applied_n > 0,
+            "snapped_edges": applied_n,
+            "band_frac": res["band_frac"],
+            "ranges": {k: [float(v[0]), float(v[1])] for k, v in ranges.items()},
+            "metrics": {**res["metrics"], "ranges": {k: list(v) for k, v in ranges.items()}},
+            "source": _image_block(ref),
+            "timings": {"snap_ms": _ms(time.perf_counter() - t0), "engine_ms": res["elapsed_ms"]},
+            "note": "局部吸附：只改写请求的边段（u0~u1，两端羽化），段外与其它边原样保留；"
+                    "角点不动。applied=false = 这一段没认出来，保留手调形状",
+        }
     return {
         "curves": res["curves"],
         "edges": res["edges"],
@@ -1316,7 +1421,9 @@ def register(reg: Registry) -> None:
             title="曲边吸附到真纸边（只读）", handler=snap_curves, weights=(),
             input={"image": "句柄（**原始照片**）",
                    "curves": "{top,right,bottom,left}，每条 2~64 个 [x,y]（当前曲线）",
-                   "quad": "[[x,y]×4]（可选：纸四角，用于估纸色；缺省由 curves 推）"},
+                   "quad": "[[x,y]×4]（可选：纸四角，用于估纸色；缺省由 curves 推）",
+                   "ranges": "（可选）{edge: [u0,u1]}，u=沿边弧长 0~1；只重吸这些边段，"
+                             "段外羽化回原曲线、其余边原样回显、角点不动"},
             note="已接线 kernel/engine/imagefix/edgesnap.py（geometry 段）：纸色 ΔE 场 + 内外上下文对比 + "
                  "一维动态规划 + 鲁棒三次贝塞尔；正文横线两侧都是纸、响应≈0，不会被当纸边；"
                  "认不出的边 applied=false 并原样回显；可选模型初值走 quadmodel"

@@ -264,6 +264,14 @@ export function BatchPage() {
   const manualPhotosRef = useRef(new Map<string, PhotoFile>())
   const rebuildRef = useRef<(table: DataTable, photoList: PhotoFile[], map: Record<string, string>, patterns: string, photoCol: string, photoColumns: Record<string, string>) => void>(() => {})
   const undoTimerRef = useRef<number | null>(null)
+  /** 字段编辑历史：拖动/缩放会连发几十帧，按 260ms 合并成一步。 */
+  const fieldHistoryRef = useRef<{ past: BatchTemplateField[][]; future: BatchTemplateField[][]; current: BatchTemplateField[] }>({
+    past: [], future: [], current: template.fields,
+  })
+  const fieldBurstRef = useRef<BatchTemplateField[] | null>(null)
+  const fieldBurstTimerRef = useRef<number | null>(null)
+  const fieldReplayRef = useRef(false)
+
   const marqueeRef = useRef<MarqueeState | null>(null)
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
@@ -281,6 +289,90 @@ export function BatchPage() {
   snapOnRef.current = snapOn
   const candidatesRef = useRef(candidates)
   candidatesRef.current = candidates
+
+  /** 字段编辑历史只存 fields：底图/纸尺寸不进历史，避免撤销后底图对不上。 */
+  const flushFieldHistory = () => {
+    if (fieldBurstTimerRef.current) {
+      window.clearTimeout(fieldBurstTimerRef.current)
+      fieldBurstTimerRef.current = null
+    }
+    const base = fieldBurstRef.current
+    fieldBurstRef.current = null
+    if (!base) return
+    const hist = fieldHistoryRef.current
+    if (JSON.stringify(base) === JSON.stringify(hist.current)) return
+    hist.past.push(base)
+    if (hist.past.length > 30) hist.past.shift()
+    hist.future = []
+  }
+
+  const resetFieldHistory = (fields: BatchTemplateField[]) => {
+    if (fieldBurstTimerRef.current) {
+      window.clearTimeout(fieldBurstTimerRef.current)
+      fieldBurstTimerRef.current = null
+    }
+    fieldBurstRef.current = null
+    fieldHistoryRef.current = { past: [], future: [], current: fields }
+    fieldReplayRef.current = true
+  }
+
+  const undoFields = () => {
+    flushFieldHistory()
+    const hist = fieldHistoryRef.current
+    const prev = hist.past.pop()
+    if (!prev) {
+      setStatus("没有可撤销的编辑")
+      return
+    }
+    hist.future.push(hist.current)
+    fieldReplayRef.current = true
+    setTemplate((t) => ({ ...t, fields: prev }))
+    setUndoDelete(null)
+    setSelectedIds([])
+    setStatus("已撤销上一步")
+  }
+
+  const redoFields = () => {
+    flushFieldHistory()
+    const hist = fieldHistoryRef.current
+    const next = hist.future.pop()
+    if (!next) {
+      setStatus("没有可重做的编辑")
+      return
+    }
+    hist.past.push(hist.current)
+    fieldReplayRef.current = true
+    setTemplate((t) => ({ ...t, fields: next }))
+    setSelectedIds([])
+    setStatus("已重做")
+  }
+
+  useEffect(() => {
+    const hist = fieldHistoryRef.current
+    const wasReplay = fieldReplayRef.current
+    fieldReplayRef.current = false
+    const prev = hist.current
+    hist.current = template.fields
+    if (wasReplay) return
+    if (JSON.stringify(prev) === JSON.stringify(template.fields)) return
+    if (!fieldBurstRef.current) fieldBurstRef.current = prev
+    if (fieldBurstTimerRef.current) window.clearTimeout(fieldBurstTimerRef.current)
+    fieldBurstTimerRef.current = window.setTimeout(() => {
+      fieldBurstTimerRef.current = null
+      const base = fieldBurstRef.current
+      fieldBurstRef.current = null
+      if (!base) return
+      const h = fieldHistoryRef.current
+      if (JSON.stringify(base) === JSON.stringify(h.current)) return
+      h.past.push(base)
+      if (h.past.length > 30) h.past.shift()
+      h.future = []
+    }, 260)
+  }, [template.fields])
+
+  useEffect(() => () => {
+    if (fieldBurstTimerRef.current) window.clearTimeout(fieldBurstTimerRef.current)
+  }, [])
 
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null
   const selected = selectedId ? template.fields.find((f) => f.id === selectedId) ?? null : null
@@ -758,19 +850,13 @@ export function BatchPage() {
 
   const undoDeleteFields = () => {
     if (!undoDelete) return
-    const items = [...undoDelete.items].sort((a, b) => a.index - b.index)
-    setTemplate((t) => {
-      const fields = [...t.fields]
-      for (const item of items) fields.splice(Math.min(item.index, fields.length), 0, item.field)
-      return { ...t, fields }
-    })
-    setSelectedIds(undoDelete.ids)
-    setUndoDelete(null)
     if (undoTimerRef.current) {
       window.clearTimeout(undoTimerRef.current)
       undoTimerRef.current = null
     }
-    setStatus("已撤销删除")
+    setUndoDelete(null)
+    // 删除已经进了字段历史：走通用撤销，和 Cmd+Z 同一条路径。
+    undoFields()
   }
 
   const startRename = (field: BatchTemplateField, rect?: DOMRect) => {
@@ -807,9 +893,13 @@ export function BatchPage() {
         if (!template.fields.length) return
         e.preventDefault()
         selectAllFields()
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && undoDelete) {
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault()
-        undoDeleteFields()
+        if (e.shiftKey) redoFields()
+        else undoFields()
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault()
+        redoFields()
       }
     }
     window.addEventListener("keydown", onKey)
@@ -1440,7 +1530,9 @@ export function BatchPage() {
     try {
       const rec = await getStoredTemplate(id)
       if (!rec) { setStatus("模板不存在"); return }
-      setTemplate(normalizeFieldKeys(rec.template))
+      const loaded = normalizeFieldKeys(rec.template)
+      resetFieldHistory(loaded.fields)
+      setTemplate(loaded)
       setPhotoFieldMap({})
       manualPhotosRef.current.clear()
       selectNone()
@@ -1477,7 +1569,9 @@ export function BatchPage() {
   }
 
   const newTemplate = () => {
-    setTemplate(createTemplate())
+    const fresh = createTemplate()
+    resetFieldHistory(fresh.fields)
+    setTemplate(fresh)
     selectNone()
     setBackground(null)
     setPhotoFieldMap({})
@@ -2025,7 +2119,7 @@ export function BatchPage() {
       {undoDelete ? (
         <div className="ab-undo-toast" role="status" aria-live="polite">
           <span className="ab-undo-toast-text">已删除 {undoDelete.items.length} 个字段</span>
-          <button type="button" onClick={undoDeleteFields}>撤销 <kbd>Ctrl+Z</kbd></button>
+          <button type="button" onClick={undoDeleteFields}>撤销 <kbd>⌘Z / Ctrl+Z</kbd></button>
         </div>
       ) : null}
       {batchIdle ? (

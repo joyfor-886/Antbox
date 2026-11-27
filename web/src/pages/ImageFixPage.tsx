@@ -497,12 +497,29 @@ export function ImageFixPage() {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (isTyping(target)) return
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z") {
-        if (ws.pendingRemoval) {
-          e.preventDefault()
-          ws.undoRemove()
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === "z") {
+          if (!e.shiftKey && ws.pendingRemoval) {
+            e.preventDefault()
+            ws.undoRemove()
+          } else if (editorMode === "erase") {
+            // 去手写：撤销/重做都走和工具栏按钮同一条路径；重算中不叠命令。
+            e.preventDefault()
+            if (selected?.status === "rectifying") return
+            if (ws.selectedUid) {
+              if (e.shiftKey) ws.redoErase(ws.selectedUid)
+              else ws.undoErase(ws.selectedUid)
+            }
+          }
+          return
         }
-        return
+        if (key === "y" && editorMode === "erase") {
+          e.preventDefault()
+          if (selected?.status === "rectifying") return
+          if (ws.selectedUid) ws.redoErase(ws.selectedUid)
+          return
+        }
       }
       if (drawerOpen || editorMode === "erase") return
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -535,7 +552,7 @@ export function ImageFixPage() {
       window.removeEventListener("keyup", onKeyUp)
       window.removeEventListener("blur", onBlur)
     }
-  }, [drawerOpen, editorMode, selected?.rectified, ws.pendingRemoval, ws.undoRemove])
+  }, [drawerOpen, editorMode, selected?.rectified, ws.pendingRemoval, ws.undoRemove, ws.undoErase, ws.redoErase, selected?.status])
 
   // 换页/切到擦除时松开对比态。
   useEffect(() => { setCompareHeld(false) }, [ws.selectedUid, editorMode])
@@ -1056,13 +1073,14 @@ export function ImageFixPage() {
                     setResultNonce((n) => n + 1)
                   }}
                   onDetectCurves={(quad) => ws.detectCurves(selected.uid, quad)}
-                  onSnapCurves={(curves, quad) => ws.snapCurves(selected.uid, curves, quad)}
+                  onSnapCurves={(curves, quad, ranges) => ws.snapCurves(selected.uid, curves, quad, ranges)}
                   rectifying={selected.status === "rectifying"}
                   rectifyDisabled={!selected.quad}
                   resultNonce={resultNonce}
                   autoSnapNonce={autoSnapNonce}
                   resetBorderNonce={resetBorderNonce}
                   compare={compareHeld && !!selected.rectified}
+                  undoSuspended={!!ws.pendingRemoval || drawerOpen}
                 />
               )}
             </>
@@ -1599,7 +1617,7 @@ export function ImageFixPage() {
             已移除第 {String(ws.pendingRemoval.index + 1).padStart(2, "0")} 页 · {ws.pendingRemoval.filename}
           </span>
           <button type="button" onClick={ws.undoRemove}>
-            撤销操作 <kbd>Ctrl+Z</kbd>
+            撤销操作 <kbd>⌘Z / Ctrl+Z</kbd>
           </button>
         </div>
       ) : null}

@@ -18,6 +18,7 @@ import {
   type QuadPoint,
   type ScanCurves,
   type SnapCurvesResponse,
+  type SnapRanges,
 } from "@/lib/imagefix/contract"
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
 import { humanizeKernelFailure } from "@/lib/imagefix/use-imagefix-workspace"
@@ -31,8 +32,18 @@ const CURVE_EDGES: ReadonlyArray<{ edge: CurveEdge; label: string; short: string
 ]
 
 /** 贴边过点锚点：100% 落在纸边上；sharp=false 走平滑向心样条，sharp=true 保留折角。 */
-type EdgePin = { pt: QuadPoint; sharp: boolean }
+type EdgePin = {
+  pt: QuadPoint
+  sharp: boolean
+  /** 自动吸附出的采样点（几何点，不是用户插入的锚点）。 */
+  auto?: boolean
+  /** 从自动轨迹里选出来的可拖手柄：几何仍是密轨迹，手柄只负责塑形。 */
+  handle?: boolean
+}
 type EdgePins = Record<CurveEdge, EdgePin[]>
+
+/** 边框编辑的一步：四角 + 四条边的锚点 + 折痕线。 */
+type BorderSnapshot = { quad: Quad; pins: EdgePins; folds: FoldLine[] }
 
 const EDGE_FROM_TO: Record<CurveEdge, [number, number]> = {
   top: [0, 1], right: [1, 2], bottom: [2, 3], left: [3, 0],
@@ -107,22 +118,79 @@ function pointToLineDist(p: QuadPoint, a: QuadPoint, b: QuadPoint): number {
   return Math.abs(dx * (p[1] - a[1]) - dy * (p[0] - a[0])) / len
 }
 
-function simplifyPolyline(pts: QuadPoint[], eps: number): QuadPoint[] {
-  if (pts.length <= 2) return pts
-  let maxD = 0, idx = 0
-  const a = pts[0], b = pts[pts.length - 1]
-  for (let i = 1; i < pts.length - 1; i += 1) {
-    const d = pointToLineDist(pts[i], a, b)
-    if (d > maxD) { maxD = d; idx = i }
+/**
+ * 从一条边（含两个角点）里挑出可拖手柄：曲率大的地方优先，间距不小于 `minFrac`。
+ *
+ * 这是「几何密、交互疏」的关键：17 点轨迹照旧参与出图，但界面上只给 4~6 个把手。
+ * `tol` 是收手的偏差阈值（像素）：剩余轨迹离「手柄连线」已在 1.5px 内就不再加密，
+ * 否则会退化回 17 个点全可拖。
+ */
+export function pickHandleIndices(poly: QuadPoint[], minFrac = 0.18, tol = 1.5): number[] {
+  if (poly.length <= 4) return []
+  const arc = [0]
+  for (let i = 1; i < poly.length; i += 1) {
+    arc.push(arc[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]))
   }
-  if (maxD <= eps) return [a, b]
-  const left = simplifyPolyline(pts.slice(0, idx + 1), eps)
-  const right = simplifyPolyline(pts.slice(idx), eps)
-  return [...left.slice(0, -1), ...right]
+  const total = arc[arc.length - 1]
+  if (!(total > 0)) return []
+  const picked = [0, poly.length - 1]
+  while (true) {
+    let best = -1
+    let bestD = 0
+    for (let i = 1; i < poly.length - 1; i += 1) {
+      if (picked.includes(i)) continue
+      if (picked.some((j) => Math.abs(arc[j] - arc[i]) < minFrac * total)) continue
+      let d = Infinity
+      for (let s = 0; s < picked.length - 1; s += 1) {
+        if (i < picked[s] || i > picked[s + 1]) continue
+        d = Math.min(d, pointToLineDist(poly[i], poly[picked[s]], poly[picked[s + 1]]))
+      }
+      if (d > bestD) { bestD = d; best = i }
+    }
+    if (best < 0 || bestD <= tol) break
+    picked.push(best)
+    picked.sort((a, b) => a - b)
+  }
+  return picked.filter((i) => i > 0 && i < poly.length - 1)
 }
 
-/** 内核返回的单边曲线 → 贴边过点锚点（4 点贝塞尔取弯峰，≥5 点折线抽稀至 ≤4 个关键锚点）。 */
-function pinsFromCurve(raw: QuadPoint[] | undefined): EdgePin[] {
+/** 一条边（角点 + 采样点 + 角点）的累计弧长；下标 0 和末位是角点。 */
+export function edgeArc(pins: EdgePin[], from: QuadPoint, to: QuadPoint): number[] {
+  const pts: QuadPoint[] = [from, ...pins.map((pin) => pin.pt), to]
+  const arc = [0]
+  for (let i = 1; i < pts.length; i += 1) {
+    arc.push(arc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
+  }
+  return arc
+}
+
+/**
+ * 拖一个手柄 = 带动邻域一起走（余弦钟形权重），角点不动。
+ *
+ * 只在手柄附近 ±`radiusFrac` 边长内形变：一次拖动把一段弧整体推顺，
+ * 而不是只挪一个点拉出尖刺。`arc` 与 `base` 的对应关系是 pin i ↔ arc[i+1]。
+ */
+export function deformPins(
+  base: EdgePin[],
+  arc: number[],
+  anchorIndex: number,
+  delta: QuadPoint,
+  radiusFrac = 0.24,
+): EdgePin[] {
+  const total = arc[arc.length - 1] ?? 0
+  if (!(total > 0) || anchorIndex < 0 || anchorIndex >= base.length) return base
+  const radius = Math.max(8, radiusFrac * total)
+  const anchorArc = arc[anchorIndex + 1]
+  return base.map((pin, i) => {
+    const d = Math.abs(arc[i + 1] - anchorArc)
+    if (d >= radius) return { ...pin }
+    const w = 0.5 * (1 + Math.cos((Math.PI * d) / radius))
+    return { ...pin, pt: [pin.pt[0] + delta[0] * w, pin.pt[1] + delta[1] * w] as QuadPoint }
+  })
+}
+
+/** 内核返回的单边曲线 → 锚点；≥5 点的自动吸附轨迹逐点保留，不再二次抽稀。 */
+export function pinsFromCurve(raw: QuadPoint[] | undefined): EdgePin[] {
   if (!Array.isArray(raw) || raw.length <= 2) return []
   const pts = raw.map((p) => [Number(p[0]), Number(p[1])] as QuadPoint)
   if (pts.some((p) => !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) return []
@@ -143,27 +211,15 @@ function pinsFromCurve(raw: QuadPoint[] | undefined): EdgePin[] {
     if (maxBow < 12) return [{ pt: m2, sharp: false }]
     return [{ pt: m1, sharp: false }, { pt: m3, sharp: false }]
   }
-  // ≥5 点折线：先用 RDP 抽稀，避免边缘堆满十几个密集点；最多保留 4 个关键锚点。
-  const chord = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1])
-  let simp = simplifyPolyline(pts, Math.max(4.0, chord * 0.012))
-  if (simp.length > 6) {
-    simp = simplifyPolyline(pts, Math.max(8.0, chord * 0.025)).slice(0, 6)
-    simp[simp.length - 1] = pts[pts.length - 1]
-  }
-  if (simp.length <= 2) return []
-  const pins: EdgePin[] = []
-  for (let i = 1; i < simp.length - 1; i += 1) {
-    const v1x = simp[i][0] - simp[i - 1][0], v1y = simp[i][1] - simp[i - 1][1]
-    const v2x = simp[i + 1][0] - simp[i][0], v2y = simp[i + 1][1] - simp[i][1]
-    const n1 = Math.hypot(v1x, v1y), n2 = Math.hypot(v2x, v2y)
-    let sharp = false
-    if (n1 > 1e-3 && n2 > 1e-3) {
-      const cos = clamp((v1x * v2x + v1y * v2y) / (n1 * n2), -1, 1)
-      sharp = Math.acos(cos) > (12 * Math.PI) / 180
-    }
-    pins.push({ pt: simp[i], sharp })
-  }
-  return pins
+  // 自动吸附的折线逐点保留：sharp=true 让采样按直线段过点，显示与应用都不再被平滑回去。
+  // 其中曲率大的少数几个点标成 handle：几何不动，只是把它们当塑形把手。
+  const handles = pickHandleIndices(pts)
+  return pts.slice(1, -1).map((pt, i) => ({
+    pt,
+    sharp: true,
+    auto: true,
+    handle: handles.includes(i + 1),
+  }))
 }
 
 function pinsFromCurves(raw: DetectCurvesResponse["curves"] | undefined): EdgePins {
@@ -176,7 +232,7 @@ function pinsFromCurves(raw: DetectCurvesResponse["curves"] | undefined): EdgePi
 }
 
 /** 角点 + 贴边锚点 → 送给内核 `dewarp_curves` / `snap_curves` 的过点轨迹。 */
-function curvesOf(q: Quad, pins: EdgePins): ScanCurves {
+export function curvesOf(q: Quad, pins: EdgePins): ScanCurves {
   const build = (edge: CurveEdge): QuadPoint[] => {
     const [from, to] = EDGE_FROM_TO[edge]
     const a = q[from], b = q[to]
@@ -221,6 +277,21 @@ function snapNote(res: SnapCurvesResponse): string {
   return `已吸附 ${ok.join("、")}${tail}`
 }
 
+/** 局部重吸只报请求过的边段：吸上了、挪了多少；没吸上就如实说，不拿整边结果充数。 */
+function localSnapNote(res: SnapCurvesResponse, ranges: SnapRanges): string {
+  const ok: string[] = []
+  const bad: string[] = []
+  for (const { edge, short } of CURVE_EDGES) {
+    if (!ranges[edge]) continue
+    const row = res.edges?.[edge]
+    if (row?.applied) ok.push(`${short} ${Number(row.shift_px ?? 0).toFixed(1)}px`)
+    else bad.push(short)
+  }
+  if (!ok.length) return `这一段没认出来（${bad.join("、")}）：保留你手调的形状`
+  const tail = bad.length ? `；${bad.join("、")}这一段没认出来` : ""
+  return `已重吸 ${ok.join("、")}，只改了这一段${tail}`
+}
+
 /**
  * 工作台纸张上的四角编辑器。
  * 交互逻辑与旧 CornerEditor 同源：百分比定位、rAF 拖动、松手 commit、方向键微调、Esc 回退。
@@ -239,6 +310,7 @@ export function CornerEditor({
   autoSnapNonce = 0,
   resetBorderNonce = 0,
   compare = false,
+  undoSuspended = false,
 }: {
   page: ScanPage
   onChange: (quad: Quad) => void
@@ -248,8 +320,8 @@ export function CornerEditor({
   onApplyCurves?: (curves: ScanCurves, folds?: FoldLine[]) => void
   /** 自动贴合四边曲面与折角（只读）。 */
   onDetectCurves?: (quad: Quad) => Promise<DetectCurvesResponse | null>
-  /** 把边线吸到真实纸边上（只读）。 */
-  onSnapCurves?: (curves: ScanCurves, quad?: Quad) => Promise<SnapCurvesResponse | null>
+  /** 把边线吸到真实纸边上（只读）。`ranges` = 只重吸这些边段。 */
+  onSnapCurves?: (curves: ScanCurves, quad?: Quad, ranges?: SnapRanges) => Promise<SnapCurvesResponse | null>
   rectifying?: boolean
   rectifyDisabled?: boolean
   /** 每次「确认校正」自增；用来把画布切到成品视图（拖动四角不触发）。 */
@@ -260,6 +332,8 @@ export function CornerEditor({
   resetBorderNonce?: number
   /** 按住空格时临时显示原图（松开恢复成品）；画布不渲染手柄。 */
   compare?: boolean
+  /** 页面级撤销（如刚移除一页）优先时，边框历史先让位，避免一次按键撤两处。 */
+  undoSuspended?: boolean
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const [active, setActive] = useState<number | null>(null)
@@ -280,10 +354,20 @@ export function CornerEditor({
   const [borderTouched, setBorderTouched] = useState(false)
   const [localCorners, setLocalCorners] = useState<Quad | null>(null)
   const [activePin, setActivePin] = useState<string | null>(null)
+  /** 选中的自动手柄：用于「吸这段」只重吸它附近的区间。 */
+  const [selectedPin, setSelectedPin] = useState<{ edge: CurveEdge; index: number } | null>(null)
   const [detecting, setDetecting] = useState(false)
   const [snapping, setSnapping] = useState(false)
   const [curveNote, setCurveNote] = useState<string | null>(null)
-  const pinDrag = useRef<{ edge: CurveEdge; index: number; grab: QuadPoint; moved: boolean } | null>(null)
+  const pinDrag = useRef<{
+    edge: CurveEdge
+    index: number
+    grab: QuadPoint
+    moved: boolean
+    /** 拖动开始时的边快照：弹性形变每次都从快照算，避免误差累积。 */
+    base: EdgePin[]
+    arc: number[]
+  } | null>(null)
   const [folds, setFolds] = useState<FoldLine[]>([])
   const foldsRef = useRef<FoldLine[]>([])
   const [foldMode, setFoldMode] = useState(false)
@@ -408,8 +492,16 @@ export function CornerEditor({
   pinsRef.current = pins
   cornersRef.current = editQuad
   const runSnapRef = useRef<(() => Promise<void>) | null>(null)
+  /** 边框历史：拖动中连发几十帧，按 300ms 合并成一步；只记几何，不记只读的吸附请求。 */
+  const borderHistoryRef = useRef<{ past: BorderSnapshot[]; future: BorderSnapshot[]; current: BorderSnapshot | null }>({
+    past: [], future: [], current: null,
+  })
+  const borderBurstRef = useRef<BorderSnapshot | null>(null)
+  const borderBurstTimerRef = useRef<number | null>(null)
+  const borderReplayRef = useRef(false)
 
-  const runSnap = useCallback(async () => {
+
+  const runSnap = useCallback(async (ranges?: SnapRanges) => {
     if (!onSnapCurves || !dims) return
     const startQuad = cornersRef.current
     const startPins = pinsRef.current
@@ -417,13 +509,13 @@ export function CornerEditor({
     const run = curveRun.current
     setSnapping(true)
     try {
-      const res = await onSnapCurves(curvesOf(startQuad, startPins), startQuad)
+      const res = await onSnapCurves(curvesOf(startQuad, startPins), startQuad, ranges)
       if (curveRun.current !== run) return
       if (!res) {
         setCurveNote("吸附没跑起来：边界保留在你拖到的位置")
         return
       }
-      const nextCorners = res.quad_changed ? asQuad(res.corners) : null
+      const nextCorners = res.quad_changed && !ranges ? asQuad(res.corners) : null
       if (nextCorners) {
         const clamped = clampQuad(nextCorners, dims)
         cornersRef.current = clamped
@@ -432,6 +524,8 @@ export function CornerEditor({
       if (res.applied) {
         const nextPins: EdgePins = { ...startPins }
         for (const { edge } of CURVE_EDGES) {
+          // 局部重吸只改请求的边；别的边原样保留，别把用户刚调好的形状带走。
+          if (ranges && !ranges[edge]) continue
           if (!res.edges?.[edge]?.applied) continue
           const row = res.curves?.[edge]
           if (!Array.isArray(row)) continue
@@ -439,8 +533,10 @@ export function CornerEditor({
         }
         pinsRef.current = nextPins
         setPins(nextPins)
+        // 重吸后手柄位置重排，旧的选中下标已失效。
+        setSelectedPin(null)
       }
-      setCurveNote(snapNote(res))
+      setCurveNote(ranges ? localSnapNote(res, ranges) : snapNote(res))
     } catch {
       if (curveRun.current === run) setCurveNote("吸附失败：边界保留在你拖到的位置")
     } finally {
@@ -526,6 +622,8 @@ export function CornerEditor({
     if (!targetQuad || !onDetectCurves) return
     const run = curveRun.current + 1
     curveRun.current = run
+    // 作废旧吸附后，它的 finally 不会再清锁；这里必须释放，否则新结果仍无法应用。
+    setSnapping(false)
     setMode("edit")
     setCurveNote(null)
     setDetecting(true)
@@ -545,8 +643,9 @@ export function CornerEditor({
         pinsRef.current = nextPins
         setPins(nextPins)
         setBorderTouched(true)
+        setSelectedPin(null)
         setCurveNote(res.detected_edges === 4
-          ? "已自动贴合四条纸边：可直接拖动边线微调"
+          ? "已自动贴合四条纸边：拖手柄微调，选中后可「吸这段」"
           : `已贴合 ${res.detected_edges} / 4 条边，其余可直接拽线贴边`)
       })
       .catch(() => {
@@ -578,6 +677,7 @@ export function CornerEditor({
     setBorderTouched(false)
     setLocalCorners(null)
     setActivePin(null)
+    setSelectedPin(null)
     setFoldMode(false)
     setFoldDraft(null)
     foldDrag.current = null
@@ -593,13 +693,37 @@ export function CornerEditor({
     onRectify?.()
   }, [borderTouched, editQuad, folds, hasAnyPins, onApplyCurves, onRectify, pins])
 
+  /** 选中的手柄附近 → 只重吸这一小段（u 为沿边弧长比例）。 */
+  const rangeAtPin = (edge: CurveEdge, index: number, span = 0.2): [number, number] => {
+    const quad = cornersRef.current ?? editQuad
+    const pins = pinsRef.current[edge]
+    if (!quad) return [0, 1]
+    const [from, to] = EDGE_FROM_TO[edge]
+    const arc = edgeArc(pins, quad[from], quad[to])
+    const total = arc[arc.length - 1] || 1
+    const u = (arc[index + 1] ?? 0) / total
+    return [Math.max(0, u - span), Math.min(1, u + span)]
+  }
+
   const startPin = (edge: CurveEdge, index: number) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (!dims) return
+    const quad = cornersRef.current ?? editQuad
+    if (!quad) return
     e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
-    pinDrag.current = { edge, index, grab: toImage(e.clientX, e.clientY), moved: false }
+    const [from, to] = EDGE_FROM_TO[edge]
+    const base = pinsRef.current[edge].map((pin) => ({ ...pin, pt: [...pin.pt] as QuadPoint }))
+    pinDrag.current = {
+      edge,
+      index,
+      grab: toImage(e.clientX, e.clientY),
+      moved: false,
+      base,
+      arc: edgeArc(base, quad[from], quad[to]),
+    }
     setActivePin(`${edge}:${index}`)
+    setSelectedPin({ edge, index })
   }
 
   const movePin = (edge: CurveEdge, index: number) => (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -612,10 +736,13 @@ export function CornerEditor({
       clamp(point[0], 0, dims.width - 1),
       clamp(point[1], 0, dims.height - 1),
     ]
-    const cur = pinsRef.current
-    if (!cur) return
-    const nextList = cur[edge].map((item, i) => (i === index ? { ...item, pt: clamped } : item))
-    const next = { ...cur, [edge]: nextList }
+    const delta: QuadPoint = [clamped[0] - drag.grab[0], clamped[1] - drag.grab[1]]
+    // 自动轨迹：一个手柄带一段邻域（余弦窗），整段弧一起走；用户插的稀疏锚点仍按单点移动。
+    const elastic = drag.base.some((pin) => pin.auto)
+    const nextList = elastic
+      ? deformPins(drag.base, drag.arc, index, delta)
+      : drag.base.map((item, i) => (i === index ? { ...item, pt: clamped } : item))
+    const next = { ...pinsRef.current, [edge]: nextList }
     pinsRef.current = next
     setPins(next)
   }
@@ -627,6 +754,13 @@ export function CornerEditor({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
     if (!drag) return
     if (!drag.moved) {
+      const pin = pinsRef.current[drag.edge][drag.index]
+      if (pin?.auto) {
+        // 自动手柄不切弧/折：它是轨迹上的塑形把手，单击只用来选段。
+        setSelectedPin({ edge: drag.edge, index: drag.index })
+        setCurveNote("已选这段：点「吸这段」只重吸这一小段")
+        return
+      }
       // 单击锚点（未拖动）→ 切换平滑弧点 ● ↔ 折角点 ◆
       const cur = pinsRef.current
       if (!cur) return
@@ -638,35 +772,62 @@ export function CornerEditor({
       setCurveNote(isSharp ? "已切为折角锚点：保留折痕拐角" : "已切为平滑弧点：自动贴合弧边")
       return
     }
-    void runSnap()
+    // 松手只重吸刚动过的这一小段，不整边重来。
+    void runSnap({ [drag.edge]: rangeAtPin(drag.edge, drag.index) })
   }
 
-  /** 直接按住某条边线拖拽：在指针落点即时插入锚点并跟手拖动。 */
+  /** 直接按住某条边线拖拽：已贴合过的边抓最近采样点塑形，空边才插新锚点。 */
   const startEdgeDrag = (edge: CurveEdge) => (e: ReactPointerEvent<SVGPathElement>) => {
     if (!editQuad || !dims) return
     e.preventDefault()
     e.stopPropagation()
     const p = toImage(e.clientX, e.clientY)
     const spec = CURVE_EDGES.find((c) => c.edge === edge)!
-    const anchors = [editQuad[spec.from], ...pinsRef.current[edge].map((item) => item.pt), editQuad[spec.to]]
-    let insertAt = 0
-    let bestD = Infinity
-    for (let segIdx = 0; segIdx < anchors.length - 1; segIdx += 1) {
-      const segPts = evalEdgePoints(anchors[segIdx], anchors[segIdx + 1], [], 2)
-      for (let j = 0; j < segPts.length - 1; j += 1) {
-        const proj = projectOnSegment(p, segPts[j], segPts[j + 1])
-        if (proj.d < bestD) { bestD = proj.d; insertAt = segIdx }
+    const list = pinsRef.current[edge]
+    const a = editQuad[spec.from]
+    const b = editQuad[spec.to]
+    if (list.length) {
+      // 自动轨迹：按指针落点找最近的那颗采样点，整段弹性形变；不插点（插进去会和邻点打架）。
+      const pts = [a, ...list.map((item) => item.pt), b]
+      let segIdx = 0
+      let bestT = 0
+      let bestD = Infinity
+      for (let s = 0; s < pts.length - 1; s += 1) {
+        const proj = projectOnSegment(p, pts[s], pts[s + 1])
+        if (proj.d < bestD) { bestD = proj.d; segIdx = s; bestT = proj.t }
       }
+      let pinIdx: number
+      if (segIdx === 0) pinIdx = 0
+      else if (segIdx === pts.length - 2) pinIdx = list.length - 1
+      else pinIdx = bestT <= 0.5 ? segIdx - 1 : segIdx
+      const base = list.map((pin) => ({ ...pin, pt: [...pin.pt] as QuadPoint }))
+      e.currentTarget.setPointerCapture(e.pointerId)
+      pinDrag.current = {
+        edge,
+        index: pinIdx,
+        grab: p,
+        moved: true,
+        base,
+        arc: edgeArc(base, a, b),
+      }
+      setActivePin(`${edge}:${pinIdx}`)
+      setSelectedPin({ edge, index: pinIdx })
+      return
     }
     const clamped: QuadPoint = [clamp(p[0], 0, dims.width - 1), clamp(p[1], 0, dims.height - 1)]
-    const nextList = [...pinsRef.current[edge]]
-    nextList.splice(insertAt, 0, { pt: clamped, sharp: false })
-    const next = { ...pinsRef.current, [edge]: nextList }
+    const next = { ...pinsRef.current, [edge]: [{ pt: clamped, sharp: false }] }
     pinsRef.current = next
     setPins(next)
     e.currentTarget.setPointerCapture(e.pointerId)
-    pinDrag.current = { edge, index: insertAt, grab: clamped, moved: true }
-    setActivePin(`${edge}:${insertAt}`)
+    pinDrag.current = {
+      edge,
+      index: 0,
+      grab: clamped,
+      moved: true,
+      base: [{ pt: clamped, sharp: false }],
+      arc: edgeArc([{ pt: clamped, sharp: false }], a, b),
+    }
+    setActivePin(`${edge}:0`)
   }
 
   const moveEdgeDrag = (edge: CurveEdge) => (e: ReactPointerEvent<SVGPathElement>) => {
@@ -674,7 +835,11 @@ export function CornerEditor({
     if (!drag || drag.edge !== edge || !dims) return
     const point = toImage(e.clientX, e.clientY)
     const clamped: QuadPoint = [clamp(point[0], 0, dims.width - 1), clamp(point[1], 0, dims.height - 1)]
-    const nextList = pinsRef.current[edge].map((item, i) => (i === drag.index ? { ...item, pt: clamped } : item))
+    const delta: QuadPoint = [clamped[0] - drag.grab[0], clamped[1] - drag.grab[1]]
+    const elastic = drag.base.some((pin) => pin.auto)
+    const nextList = elastic
+      ? deformPins(drag.base, drag.arc, drag.index, delta)
+      : drag.base.map((item, i) => (i === drag.index ? { ...item, pt: clamped } : item))
     const next = { ...pinsRef.current, [edge]: nextList }
     pinsRef.current = next
     setPins(next)
@@ -685,7 +850,14 @@ export function CornerEditor({
     pinDrag.current = null
     setActivePin(null)
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
-    if (drag?.moved) void runSnap()
+    if (drag?.moved) {
+      const list = pinsRef.current[drag.edge]
+      if (list.some((pin) => pin.auto)) {
+        void runSnap({ [drag.edge]: rangeAtPin(drag.edge, drag.index) })
+        return
+      }
+      void runSnap()
+    }
   }
   const addPinNearEdge = useCallback((clientX: number, clientY: number) => {
     if (!pinsRef.current || !editQuad || !dims) return
@@ -707,13 +879,18 @@ export function CornerEditor({
       }
     }
     if (!best || best.d > far) return
+    const label = CURVE_EDGES.find((c) => c.edge === best!.edge)?.short ?? ""
     const cur = pinsRef.current
+    if (cur[best.edge].some((pin) => pin.auto)) {
+      // 自动轨迹已经是密采样：再插锚点只会和邻点打架。改为提示用手柄塑形。
+      setCurveNote(`${label}已有自动轨迹：拖手柄即可整段塑形，点「吸这段」只重吸一段`)
+      return
+    }
     const nextList = [...cur[best.edge]]
     nextList.splice(best.insertAt, 0, { pt: best.point, sharp: false })
     const next = { ...cur, [best.edge]: nextList }
     pinsRef.current = next
     setPins(next)
-    const label = CURVE_EDGES.find((c) => c.edge === best.edge)?.short ?? ""
     setCurveNote(`${label}已加锚点：拖动贴边，单击可切换平滑弧/折角，双击删除`)
   }, [dims, editQuad, toImage])
 
@@ -725,6 +902,13 @@ export function CornerEditor({
     setPins(next)
     setCurveNote("已删除该锚点")
   }
+
+  /** 只把选中手柄附近这一小段重新吸到纸边：不改整边，也不动角点。 */
+  const absorbSegment = useCallback(() => {
+    const sel = selectedPin
+    if (!sel || !dims) return
+    void runSnap({ [sel.edge]: rangeAtPin(sel.edge, sel.index, 0.24) })
+  }, [dims, runSnap, selectedPin])
 
   /** 闭合轮廓 + 每条边独立路径（百分比坐标，viewBox 0~100）。 */
   const { curvedOutline, edgePaths } = useMemo(() => {
@@ -762,18 +946,154 @@ export function CornerEditor({
     setDetecting(false)
     setSnapping(false)
     setCurveNote(null)
-    pinsRef.current = emptyPins()
-    setPins(emptyPins())
-    setBorderTouched(false)
+    // 已应用过曲边的成品，切回来时把当时的轨迹接回来：不然「调整边框」只剩四个中点，
+    // 让人以为贴好的边丢了，又得重吸一遍。
+    const savedCurves = page.rectified?.dewarped?.curves
+    const savedPins = savedCurves ? pinsFromCurves(savedCurves) : emptyPins()
+    pinsRef.current = savedPins
+    setPins(savedPins)
+    setBorderTouched(!!savedCurves)
     setLocalCorners(null)
     setActivePin(null)
+    setSelectedPin(null)
     const savedFolds = page.rectified?.dewarped?.folds ?? []
     foldsRef.current = savedFolds
     setFolds(savedFolds)
     setFoldMode(false)
     setFoldDraft(null)
     foldDrag.current = null
+    borderHistoryRef.current = { past: [], future: [], current: null }
+    borderBurstRef.current = null
+    borderReplayRef.current = false
+    if (borderBurstTimerRef.current) {
+      window.clearTimeout(borderBurstTimerRef.current)
+      borderBurstTimerRef.current = null
+    }
   }, [page.uid])
+
+  // ── 边框撤销/重做（和证件照、批量套打同一套键位）────────────────────────
+  const flushBorderHistory = () => {
+    if (borderBurstTimerRef.current) {
+      window.clearTimeout(borderBurstTimerRef.current)
+      borderBurstTimerRef.current = null
+    }
+    const base = borderBurstRef.current
+    borderBurstRef.current = null
+    if (!base) return
+    const hist = borderHistoryRef.current
+    if (JSON.stringify(base) === JSON.stringify(hist.current)) return
+    hist.past.push(base)
+    if (hist.past.length > 30) hist.past.shift()
+    hist.future = []
+  }
+
+  const applyBorderSnapshot = (snap: BorderSnapshot) => {
+    const q = dims ? clampQuad(snap.quad, dims) : snap.quad
+    // 还在跑的吸附/找边结果不再回填，否则会把刚撤销的形状又盖回去。
+    curveRun.current += 1
+    setSnapping(false)
+    setDetecting(false)
+    borderReplayRef.current = true
+    cornersRef.current = q
+    setLocalCorners(q)
+    pinsRef.current = snap.pins
+    setPins(snap.pins)
+    foldsRef.current = snap.folds
+    setFolds(snap.folds)
+    setBorderTouched(true)
+    setSelectedPin(null)
+    setActivePin(null)
+    // 只改页面上的四角，不在这里自动重出成品；用户点「确认校正」时才提交。
+    onChange(q)
+    const hist = borderHistoryRef.current
+    hist.current = snap
+    borderBurstRef.current = null
+    if (borderBurstTimerRef.current) {
+      window.clearTimeout(borderBurstTimerRef.current)
+      borderBurstTimerRef.current = null
+    }
+  }
+
+  const undoBorder = () => {
+    if (!editQuad || !dims || rectifying) return
+    const startQuad = editQuad
+    flushBorderHistory()
+    const hist = borderHistoryRef.current
+    const prev = hist.past.pop()
+    if (!prev) {
+      setCurveNote("没有可撤销的边框修改")
+      return
+    }
+    hist.future.push(hist.current ?? { quad: startQuad, pins, folds })
+    applyBorderSnapshot(prev)
+    setCurveNote("已撤销上一步边框修改")
+  }
+
+  const redoBorder = () => {
+    if (!editQuad || !dims || rectifying) return
+    const startQuad = editQuad
+    flushBorderHistory()
+    const hist = borderHistoryRef.current
+    const next = hist.future.pop()
+    if (!next) {
+      setCurveNote("没有可重做的边框修改")
+      return
+    }
+    hist.past.push(hist.current ?? { quad: startQuad, pins, folds })
+    applyBorderSnapshot(next)
+    setCurveNote("已重做边框修改")
+  }
+
+  useEffect(() => {
+    if (!editQuad) return
+    const currentQuad = editQuad
+    const hist = borderHistoryRef.current
+    const wasReplay = borderReplayRef.current
+    borderReplayRef.current = false
+    const snap: BorderSnapshot = { quad: currentQuad, pins, folds }
+    const prev = hist.current
+    hist.current = snap
+    if (wasReplay || !prev) return
+    if (JSON.stringify(prev) === JSON.stringify(snap)) return
+    if (!borderBurstRef.current) borderBurstRef.current = prev
+    if (borderBurstTimerRef.current) window.clearTimeout(borderBurstTimerRef.current)
+    borderBurstTimerRef.current = window.setTimeout(() => {
+      borderBurstTimerRef.current = null
+      const base = borderBurstRef.current
+      borderBurstRef.current = null
+      if (!base) return
+      const h = borderHistoryRef.current
+      if (JSON.stringify(base) === JSON.stringify(h.current)) return
+      h.past.push(base)
+      if (h.past.length > 30) h.past.shift()
+      h.future = []
+    }, 300)
+  }, [editQuad, pins, folds])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (mode !== "edit" || undoSuspended) return
+      const target = e.target as HTMLElement | null
+      if (target && (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']"))) return
+      const mod = e.metaKey || e.ctrlKey
+      if (!mod || e.altKey) return
+      const key = e.key.toLowerCase()
+      if (key === "z") {
+        e.preventDefault()
+        if (e.shiftKey) redoBorder()
+        else undoBorder()
+      } else if (key === "y") {
+        e.preventDefault()
+        redoBorder()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+
+  useEffect(() => () => {
+    if (borderBurstTimerRef.current) window.clearTimeout(borderBurstTimerRef.current)
+  }, [])
 
   useEffect(() => {
     if (resultNonce <= lastNonce.current) return
@@ -910,6 +1230,8 @@ export function CornerEditor({
   const canvasDims: ImageDims = showingResult && page.rectified
     ? { width: page.rectified.width, height: page.rectified.height }
     : dims
+  // 采样小点只是参考：缩小视察时不画，免得 60 个点糊在纸边上；放大到 150% 才显示。
+  const showTrajectory = view.zoom >= 1.5
 
   return (
     <div className="stage ab-edit-stage">
@@ -1042,7 +1364,14 @@ export function CornerEditor({
                       setPins(next)
                       setBorderTouched(true)
                       e.currentTarget.setPointerCapture(e.pointerId)
-                      pinDrag.current = { edge, index: 0, grab: toImage(e.clientX, e.clientY), moved: false }
+                      pinDrag.current = {
+                        edge,
+                        index: 0,
+                        grab: toImage(e.clientX, e.clientY),
+                        moved: false,
+                        base: [{ pt: mid, sharp: false }],
+                        arc: edgeArc([{ pt: mid, sharp: false }], editQuad[from], editQuad[to]),
+                      }
                       setActivePin(`${edge}:0`)
                     }}
                     onPointerMove={movePin(edge, 0)}
@@ -1051,23 +1380,40 @@ export function CornerEditor({
                   />
                 )]
               }
-              return pins[edge].map((pin, i) => (
-                <button
-                  key={`${edge}:${i}`}
-                  type="button"
-                  className={`handle ab-crop-handle is-bend${pin.sharp ? " is-sharp" : ""}${activePin === `${edge}:${i}` ? " is-active" : ""}`}
-                  style={{ left: `${(pin.pt[0] / dims.width) * 100}%`, top: `${(pin.pt[1] / dims.height) * 100}%` }}
-                  aria-label={`${label}${pin.sharp ? "折角" : "弧边"}锚点${i + 1}`}
-                  title={`${label}${pin.sharp ? "折角" : "弧边"}锚点 · 拖动贴边，单击切换弧/折，双击删除`}
-                  onPointerDown={startPin(edge, i)}
-                  onPointerMove={movePin(edge, i)}
-                  onPointerUp={endPin}
-                  onPointerCancel={endPin}
-                  onDoubleClick={(e) => { e.preventDefault(); e.stopPropagation(); removePin(edge, i) }}
-                  onFocus={() => setActivePin(`${edge}:${i}`)}
-                  onBlur={() => setActivePin(null)}
-                />
-              ))
+              return pins[edge].map((pin, i) => {
+                if (pin.auto && !pin.handle) {
+                  if (!showTrajectory) return null
+                  return (
+                    <span
+                      key={`${edge}:${i}`}
+                      className="ab-edge-trajectory-dot"
+                      style={{ left: `${(pin.pt[0] / dims.width) * 100}%`, top: `${(pin.pt[1] / dims.height) * 100}%` }}
+                      aria-hidden="true"
+                    />
+                  )
+                }
+                const isAuto = !!pin.auto
+                const selected = selectedPin?.edge === edge && selectedPin?.index === i
+                return (
+                  <button
+                    key={`${edge}:${i}`}
+                    type="button"
+                    className={`handle ab-crop-handle is-bend${isAuto ? " is-auto" : pin.sharp ? " is-sharp" : ""}${activePin === `${edge}:${i}` ? " is-active" : ""}${selected ? " is-selected" : ""}`}
+                    style={{ left: `${(pin.pt[0] / dims.width) * 100}%`, top: `${(pin.pt[1] / dims.height) * 100}%` }}
+                    aria-label={isAuto ? `${label}塑形手柄${i + 1}` : `${label}${pin.sharp ? "折角" : "弧边"}锚点${i + 1}`}
+                    title={isAuto
+                      ? `${label}塑形手柄 · 拖动会带动一段弧线；单击选中后可「吸这段」`
+                      : `${label}${pin.sharp ? "折角" : "弧边"}锚点 · 拖动贴边，单击切换弧/折，双击删除`}
+                    onPointerDown={startPin(edge, i)}
+                    onPointerMove={movePin(edge, i)}
+                    onPointerUp={endPin}
+                    onPointerCancel={endPin}
+                    onDoubleClick={isAuto ? undefined : (e) => { e.preventDefault(); e.stopPropagation(); removePin(edge, i) }}
+                    onFocus={() => setActivePin(`${edge}:${i}`)}
+                    onBlur={() => setActivePin(null)}
+                  />
+                )
+              })
             })}
             {foldMode ? (
               <div
@@ -1100,50 +1446,61 @@ export function CornerEditor({
               清折痕 {folds.length}
             </button>
           ) : null}
+          {selectedPin ? (
+            <button
+              type="button"
+              onClick={absorbSegment}
+              disabled={snapping}
+              title="只把选中的这一小段重新吸到纸边（其余边与段外保持手调形状）"
+            >
+              吸这段
+            </button>
+          ) : null}
         </div>
       ) : null}
 
-      <div className="ab-edit-zoom" role="group" aria-label="画布缩放">
-        {resultUrl ? (
-          <div className="ab-view-seg" role="group" aria-label="原图与校正结果">
-            <button type="button" className={mode === "edit" ? "is-on" : ""} aria-pressed={mode === "edit"} onClick={showOriginal}>原图</button>
-            <button type="button" className={mode === "result" ? "is-on" : ""} aria-pressed={mode === "result"} onClick={showResult}>结果</button>
-          </div>
+      <div className="ab-edit-bottom">
+        {showingResult ? (
+          <span className={`ab-result-badge${page.needsReview ? " is-warn" : ""}`} role="status">
+            <Icon name={rectifying ? "i-scan" : "i-check"} />
+            <span>
+              {rectifying
+                ? "正在按新四角校正…"
+                : page.rectified?.raw
+                  ? `原图 · ${page.needsReview ? "待确认" : "可导出"}`
+                  : `已校正${page.rectified?.enhanced ? " · 已增强" : ""} · ${page.needsReview ? "待确认" : "可导出"}`}
+            </span>
+            {canvasDims ? <em>输出 {canvasDims.width} × {canvasDims.height}</em> : null}
+          </span>
         ) : null}
-        <button type="button" aria-label="缩小画布" onClick={() => zoomBy(1 / 1.25)}>−</button>
-        <b title="当前显示比例">
-          {view.zoom === 1 ? `适应 ${Math.round(fitScale * 100)}%` : `${Math.round(fitScale * view.zoom * 100)}%`}
-        </b>
-        <button type="button" aria-label="放大画布" onClick={() => zoomBy(1.25)}>+</button>
-        <button type="button" className="is-quiet" onClick={fitView} disabled={view.zoom === 1}>适应</button>
-        {onRectify ? (
-          showingResult ? (
-            <Button variant="secondary" size="sm" onClick={showOriginal}>调整边框</Button>
-          ) : (
-            <Button variant="primary" size="sm" onClick={confirmBorder} disabled={rectifying || rectifyDisabled || snapping || detecting}>
-              {rectifying ? "校正中…" : "确认校正"}
-            </Button>
-          )
-        ) : null}
+        <div className="ab-edit-zoom" role="group" aria-label="画布缩放">
+          {resultUrl ? (
+            <div className="ab-view-seg" role="group" aria-label="原图与校正结果">
+              <button type="button" className={mode === "edit" ? "is-on" : ""} aria-pressed={mode === "edit"} onClick={showOriginal}>原图</button>
+              <button type="button" className={mode === "result" ? "is-on" : ""} aria-pressed={mode === "result"} onClick={showResult}>结果</button>
+            </div>
+          ) : null}
+          <button type="button" aria-label="缩小画布" onClick={() => zoomBy(1 / 1.25)}>−</button>
+          <b title="当前显示比例">
+            {view.zoom === 1 ? `适应 ${Math.round(fitScale * 100)}%` : `${Math.round(fitScale * view.zoom * 100)}%`}
+          </b>
+          <button type="button" aria-label="放大画布" onClick={() => zoomBy(1.25)}>+</button>
+          <button type="button" className="is-quiet" onClick={fitView} disabled={view.zoom === 1}>适应</button>
+          {onRectify ? (
+            showingResult ? (
+              <Button variant="secondary" size="sm" onClick={showOriginal}>调整边框</Button>
+            ) : (
+              <Button variant="primary" size="sm" onClick={confirmBorder} disabled={rectifying || rectifyDisabled || snapping || detecting}>
+                {rectifying ? "校正中…" : "确认校正"}
+              </Button>
+            )
+          ) : null}
+        </div>
       </div>
 
       {!showingResult && (detecting || snapping || curveNote) ? (
         <span className="ab-curve-hint" role="status">
           {detecting ? "正在自动贴边…" : snapping ? "正在吸附纸边…" : curveNote}
-        </span>
-      ) : null}
-
-      {showingResult ? (
-        <span className={`ab-result-badge${page.needsReview ? " is-warn" : ""}`} role="status">
-          <Icon name={rectifying ? "i-scan" : "i-check"} />
-          <span>
-            {rectifying
-              ? "正在按新四角校正…"
-              : page.rectified?.raw
-                ? `原图 · ${page.needsReview ? "待确认" : "可导出"}`
-                : `已校正${page.rectified?.enhanced ? " · 已增强" : ""} · ${page.needsReview ? "待确认" : "可导出"}`}
-          </span>
-          {canvasDims ? <em>输出 {canvasDims.width} × {canvasDims.height}</em> : null}
         </span>
       ) : null}
     </div>

@@ -60,6 +60,7 @@ import {
   CAP_SPLIT_SPREAD,
   type SplitSpreadResponse,
   asQuad,
+  artifactDownloadUrl,
   clampQuad,
   copyQuad,
   enhanceParamDefaults,
@@ -89,6 +90,7 @@ import {
   type CurvesResponse,
   type ScanCurves,
   type SnapCurvesResponse,
+  type SnapRanges,
 } from "@/lib/imagefix/contract"
 
 /** 合同 §8 的五态；`uploading/detecting/rectifying` 都归「处理中」，只把子步骤显示出来。 */
@@ -410,6 +412,15 @@ export function resultPreviewOf(page: ScanPage): string | null {
     ?? dewarp
     ?? page.rectified?.previewUrl
     ?? null
+}
+
+/**
+ * 大画布读取完整成品；`resultPreviewOf` 的 256px data URL 只给队列缩略图和失败兜底。
+ * 与导出共用 artifactHandleOf 的层优先级，避免去手写/打印预览看见旧层或模糊小图。
+ */
+export function resultFullUrlOf(page: ScanPage): string | null {
+  const handle = artifactHandleOf(page)
+  return (handle ? artifactDownloadUrl({ id: handle }) : null) ?? resultPreviewOf(page)
 }
 
 export function useImageFixWorkspace() {
@@ -1143,6 +1154,9 @@ export function useImageFixWorkspace() {
    * `resolveBase()` 返回当前底图句柄（无擦除时就是当前成品）。
    */
   type Brushes = Array<{ points: Array<[number, number]>; radius?: number }>
+  /** 撤销后留下的那一笔，供 Shift+Cmd/Ctrl+Z 重做；新笔画一落就清空。 */
+  type EraseStep = { kind: "brush" | "restore"; stroke: Brushes[number]; avoidPrintedLines: boolean }
+  const eraseRedoRef = useRef<Record<string, EraseStep[]>>({})
 
   const recomputeErase = useCallback(
     async (uid: string, brushList: Brushes, restoreList: Brushes, avoidPrintedLines: boolean) => {
@@ -1190,7 +1204,7 @@ export function useImageFixWorkspace() {
               avoidPrintedLines,
               colorInk: keepColorInk,
               baseSize: { width: res.width, height: res.height },
-              beforeUrl: cur.erased?.beforeUrl ?? resultPreviewOf(page) ?? page.localUrl,
+              beforeUrl: kernelStagedUrl(baseHandle),
             },
           },
         })
@@ -1212,6 +1226,7 @@ export function useImageFixWorkspace() {
   /** 追加一批「擦除」笔画并重算。 */
   const runErase = useCallback(
     (uid: string, brush: Brushes, opts?: { avoidPrintedLines?: boolean }) => {
+      delete eraseRedoRef.current[uid]
       const cur = snapshot(uid)?.rectified?.erased
       const next = [...(cur?.brushStrokes ?? []), ...brush]
       const restore = cur?.restoreStrokes ?? []
@@ -1224,6 +1239,7 @@ export function useImageFixWorkspace() {
   /** 预设擦除共用入口：`color_ink`（红蓝批注）、`auto_ai`（AI 去手写）、`fingers`（去边缘手指）。 */
   const runPresetErase = useCallback(
     async (uid: string, mode: "color_ink" | "auto_ai" | "fingers") => {
+      delete eraseRedoRef.current[uid]
       const page = snapshot(uid)
       const latest = page?.rectified
       if (!page || !latest) return false
@@ -1274,7 +1290,7 @@ export function useImageFixWorkspace() {
               avoidPrintedLines: cur.erased?.avoidPrintedLines ?? avoidPrinted,
               colorInk: isColorInk ? true : cur.erased?.colorInk,
               baseSize: { width: res.width, height: res.height },
-              beforeUrl: cur.erased?.beforeUrl ?? resultPreviewOf(page) ?? page.localUrl,
+              beforeUrl: kernelStagedUrl(baseHandle),
             },
           },
         })
@@ -1389,6 +1405,7 @@ export function useImageFixWorkspace() {
   /** 追加一批「恢复」笔画（区域还原被误擦处）并重算。 */
   const runRestore = useCallback(
     (uid: string, restore: Brushes, opts?: { avoidPrintedLines?: boolean }) => {
+      delete eraseRedoRef.current[uid]
       const cur = snapshot(uid)?.rectified?.erased
       const brush = cur?.brushStrokes ?? []
       const next = [...(cur?.restoreStrokes ?? []), ...restore]
@@ -1405,11 +1422,16 @@ export function useImageFixWorkspace() {
       if (!cur) return
       const brush = cur.brushStrokes ?? []
       const restore = cur.restoreStrokes ?? []
+      const avoid = cur.avoidPrintedLines ?? false
       if (restore.length > 0) {
-        return recomputeErase(uid, brush, restore.slice(0, -1), cur.avoidPrintedLines ?? false)
+        const step: EraseStep = { kind: "restore", stroke: restore[restore.length - 1], avoidPrintedLines: avoid }
+        eraseRedoRef.current[uid] = [...(eraseRedoRef.current[uid] ?? []), step]
+        return recomputeErase(uid, brush, restore.slice(0, -1), avoid)
       }
       if (brush.length > 0) {
-        return recomputeErase(uid, brush.slice(0, -1), restore, cur.avoidPrintedLines ?? false)
+        const step: EraseStep = { kind: "brush", stroke: brush[brush.length - 1], avoidPrintedLines: avoid }
+        eraseRedoRef.current[uid] = [...(eraseRedoRef.current[uid] ?? []), step]
+        return recomputeErase(uid, brush.slice(0, -1), restore, avoid)
       }
       // 没有笔画了：清空擦除层
       const page = snapshot(uid)
@@ -1420,6 +1442,23 @@ export function useImageFixWorkspace() {
       return Promise.resolve(false)
     },
     [patch, recomputeErase, snapshot],
+  )
+
+  /** 重做刚撤销的那一笔（Shift+Cmd/Ctrl+Z、Ctrl+Y）；新的擦/恢复笔会清空重做栈。 */
+  const redoErase = useCallback(
+    (uid: string) => {
+      const stack = eraseRedoRef.current[uid]
+      const step = stack?.pop()
+      if (!step) return Promise.resolve(false)
+      if (stack && stack.length === 0) delete eraseRedoRef.current[uid]
+      const cur = snapshot(uid)?.rectified?.erased
+      const brush = [...(cur?.brushStrokes ?? [])]
+      const restore = [...(cur?.restoreStrokes ?? [])]
+      if (step.kind === "brush") brush.push(step.stroke)
+      else restore.push(step.stroke)
+      return recomputeErase(uid, brush, restore, step.avoidPrintedLines)
+    },
+    [recomputeErase, snapshot],
   )
 
   /**
@@ -1504,7 +1543,9 @@ export function useImageFixWorkspace() {
    * 返回 null = 这一页还没有图像尺寸或调用失败（编辑器保留用户当前的手柄）。
    */
   const snapCurves = useCallback(
-    async (uid: string, curves: ScanCurves, quad?: Quad): Promise<SnapCurvesResponse | null> => {
+    async (
+      uid: string, curves: ScanCurves, quad?: Quad, ranges?: SnapRanges,
+    ): Promise<SnapCurvesResponse | null> => {
       const task = enqueue(async () => {
         const page = snapshot(uid)
         const dims = page?.imageSize
@@ -1512,6 +1553,7 @@ export function useImageFixWorkspace() {
         const res = await invokeStable<SnapCurvesResponse>(uid, CAP_SNAP_CURVES, () => ({
           curves,
           ...(quad ? { quad: quadToInput(clampQuad(quad, dims)) } : {}),
+          ...(ranges ? { ranges } : {}),
         }))
         // 只读能力不该把页面留在「上传中」：续期用的重传已经把状态改成 uploading 了。
         if (snapshot(uid)?.status === "uploading") {
@@ -2467,6 +2509,7 @@ export function useImageFixWorkspace() {
     clearErase,
     runRestore,
     undoErase,
+    redoErase,
     detectCurves,
     snapCurves,
     runCurves,

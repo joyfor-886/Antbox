@@ -27,6 +27,7 @@ from kernel.api import handlers, server
 from kernel.api.errors import KernelError
 from kernel.api.staging import Staging
 from kernel.capabilities.context import Context
+from kernel.engine.imagefix import edgesnap as ES
 from kernel.engine.imagefix import geometry as G
 from kernel.shared import imageio, model_registry, paths, pdf
 from kernel.tests.test_imagefix_geometry import fake_detect, make_page
@@ -844,17 +845,29 @@ def test_dewarp_curves_reports_a_fold_that_cannot_split_the_page(ctx, monkeypatc
     assert out["dewarp"]["folds_applied"] is False
 
 
-def test_detect_curves_returns_eight_handles_and_is_read_only(ctx, monkeypatch, tmp_path):
-    """自动识别只回初值 + 可信度，不落产物：认不出的边如实标 usable=false。"""
+def test_detect_curves_preserves_local_snap_tracks_and_is_read_only(ctx, monkeypatch, tmp_path):
+    """自动识别只回边界 + 可信度；吸附种子必须保留局部节点，不落产物。"""
     data, quad = page_png()
     stored = upload(ctx, data)
+    seed_sizes = []
+    real_snap = ES.snap_curves
+
+    def spy_snap(img, curves, **kwargs):
+        seed_sizes.append({key: len(value) for key, value in curves.items()})
+        return real_snap(img, curves, **kwargs)
+
+    monkeypatch.setattr(ES, "snap_curves", spy_snap)
     out = call(ctx, "toolbox.imagefix.detect_curves@1.0",
                {"image": stored.id, "quad": quad.tolist()})
     assert {"curves", "edges", "usable", "detected_edges", "confidence",
             "reason", "metrics", "timings"} <= set(out)
     assert set(out["curves"]) == {"top", "right", "bottom", "left"}
-    for pts in out["curves"].values():
-        assert len(pts) == 4 and np.asarray(pts, dtype=float).shape == (4, 2)
+    assert seed_sizes[0] == {"top": 17, "right": 17, "bottom": 17, "left": 17}
+    for key, pts in out["curves"].items():
+        arr = np.asarray(pts, dtype=float)
+        assert 2 <= len(pts) <= 64 and arr.ndim == 2 and arr.shape[1] == 2
+        if out["snap"]["edges"][key]["applied"]:
+            assert len(pts) == 17
     for row in out["edges"].values():
         assert {"usable", "source", "confidence", "reason"} <= set(row)
         assert row["source"] in ("detected", "seed")
@@ -901,6 +914,74 @@ def test_snap_curves_pulls_edges_onto_the_page_and_is_read_only(ctx):
     # 四角离画幅足够远 → 是用户锚点，吸附不许把它们拖走
     assert np.allclose(np.asarray(out["corners"], dtype=float), quad, atol=2.0)
     assert out["quad_changed"] is False
+
+
+def test_snap_curves_ranges_only_rewrite_the_requested_span(ctx):
+    """局部重吸：只动请求的边段，段外与其它边原样回显，角点一个都不挪。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    tl, tr, br, bl = (np.asarray(p, dtype=np.float64) for p in quad)
+
+    def line(a, b, bow=0.0):
+        t = np.linspace(0, 1, 17)
+        base = a[None, :] + (b - a)[None, :] * t[:, None]
+        n = np.array([-(b - a)[1], (b - a)[0]], dtype=np.float64)
+        n /= max(1e-9, float(np.linalg.norm(n)))
+        return (base + n[None, :] * (bow * np.sin(np.pi * t))[:, None]).tolist()
+
+    curves = {"top": line(tl, tr, 6.0), "right": line(tr, br),
+              "bottom": line(br, bl), "left": line(bl, tl)}
+    before = {k: np.asarray(v, dtype=np.float64) for k, v in curves.items()}
+    out = call(ctx, "toolbox.imagefix.snap_curves@1.0",
+               {"image": stored.id, "curves": curves, "quad": quad.tolist(),
+                "ranges": {"top": [0.3, 0.7]}})
+    assert out["ranges"] == {"top": [0.3, 0.7]}
+    assert out["quad_changed"] is False
+    assert np.allclose(np.asarray(out["corners"], dtype=float), quad, atol=1.0)
+    for key in ("right", "bottom", "left"):
+        assert out["edges"][key]["skipped"] is True
+        assert np.allclose(np.asarray(out["curves"][key], dtype=float), before[key], atol=0.01)
+    top = np.asarray(out["curves"]["top"], dtype=float)
+    assert top.shape == before["top"].shape
+    u = np.r_[0.0, np.cumsum(np.hypot(*np.diff(before["top"], axis=0).T))]
+    u = u / u[-1]
+    outside = (u < 0.2) | (u > 0.8)          # 羽化带之外必须一字不动
+    assert np.allclose(top[outside], before["top"][outside], atol=0.05)
+    assert np.allclose(top[0], before["top"][0], atol=0.05)      # 端点 = 角点
+    assert np.allclose(top[-1], before["top"][-1], atol=0.05)
+
+
+def test_snap_curves_ranges_reject_bad_shape(ctx):
+    """区间写反 / 边名不认识 → BAD_REQUEST，而不是默默整边吸附。"""
+    data, quad = page_png()
+    stored = upload(ctx, data)
+    tl, tr, br, bl = (np.asarray(p, dtype=np.float64) for p in quad)
+
+    def line(a, b):
+        return [a.tolist(), (a + (b - a) / 3.0).tolist(),
+                (a + (b - a) * 2.0 / 3.0).tolist(), b.tolist()]
+
+    curves = {"top": line(tl, tr), "right": line(tr, br),
+              "bottom": line(br, bl), "left": line(bl, tl)}
+    base = {"image": stored.id, "curves": curves, "quad": quad.tolist()}
+    err = expect_error(ctx, "toolbox.imagefix.snap_curves@1.0",
+                       {**base, "ranges": {"top": [0.7, 0.3]}})
+    assert err.code == "BAD_REQUEST" and "u0 < u1" in err.message
+    err = expect_error(ctx, "toolbox.imagefix.snap_curves@1.0",
+                       {**base, "ranges": {"middle": [0.2, 0.6]}})
+    assert err.code == "BAD_REQUEST" and "边名" in err.message
+
+
+def test_blend_range_keeps_ends_and_feathers_the_seam():
+    """_blend_range：区间内采用吸附值，羽化带外原样，两端角点永远不动。"""
+    from kernel.capabilities import imagefix as IF
+    orig = np.stack([np.linspace(0.0, 300.0, 21), np.full(21, 100.0)], axis=1).astype(np.float32)
+    snapped = orig - np.array([0.0, 20.0], np.float32)
+    out = IF._blend_range(orig, snapped, 0.4, 0.6)
+    assert np.allclose(out[0], orig[0]) and np.allclose(out[-1], orig[-1])
+    assert out.shape == orig.shape
+    assert out[10, 1] == pytest.approx(80.0, abs=0.01)     # u=0.5：完整采用吸附值
+    assert np.allclose(out[2], orig[2], atol=0.01)         # u=0.1：羽化带外原样
 
 
 def test_snap_curves_is_honest_on_a_featureless_image(ctx):

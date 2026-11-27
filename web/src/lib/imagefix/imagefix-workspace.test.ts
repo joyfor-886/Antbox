@@ -8,6 +8,7 @@ import {
   filterImages,
   humanizeKernelFailure,
   reconcileDewarpModel,
+  resultFullUrlOf,
   resultPreviewOf,
   sameQuad,
   type RectifiedArtifact,
@@ -20,6 +21,7 @@ import {
   parseCsvText,
 } from "@/lib/batch/data"
 import type { BatchTemplateField } from "@/lib/batch/types"
+import { curvesOf, deformPins, edgeArc, pinsFromCurve, pickHandleIndices } from "@/ui/CornerEditor"
 
 const QUAD_A: Quad = [[10, 10], [500, 10], [500, 700], [10, 700]]
 
@@ -98,6 +100,76 @@ test("artifactHandleOf and resultPreviewOf respect layer priority", () => {
     }),
   })
   assert.equal(artifactHandleOf(erasedNotApplied), "sha256:enhanced")
+})
+
+test("resultFullUrlOf uses the full latest artifact and keeps thumbnail fallback", () => {
+  const baseId = `sha256:${"a".repeat(64)}`
+  const erasedId = `sha256:${"b".repeat(64)}`
+  const page = makePage({
+    rectified: makeArtifact({
+      handleId: baseId,
+      previewUrl: "data:base-thumb",
+      enhanced: { handleId: `sha256:${"c".repeat(64)}`, previewUrl: "data:enhanced-thumb", mode: "color", applied: true },
+      erased: { handleId: erasedId, previewUrl: "data:erased-thumb", applied: true },
+    }),
+  })
+  assert.equal(resultPreviewOf(page), "data:erased-thumb")
+  assert.equal(resultFullUrlOf(page), `http://127.0.0.1:26791/api/staged/${encodeURIComponent(erasedId)}`)
+
+  const fallback = makePage({ rectified: makeArtifact({ handleId: "", previewUrl: "data:only-thumb" }) })
+  assert.equal(resultFullUrlOf(fallback), "data:only-thumb")
+})
+
+test("auto snapped polyline is preserved exactly through pins and apply", () => {
+  const raw: [number, number][] = [[0, 0], [20, 5], [40, -8], [60, 9], [80, 0]]
+  const pins = {
+    top: pinsFromCurve(raw),
+    right: pinsFromCurve(undefined),
+    bottom: pinsFromCurve(undefined),
+    left: pinsFromCurve(undefined),
+  }
+  assert.ok(pins.top.every((pin) => pin.auto && pin.sharp))
+  const quad: Quad = [[0, 0], [80, 0], [80, 100], [0, 100]]
+  assert.deepEqual(curvesOf(quad, pins).top, raw)
+})
+
+test("pickHandleIndices keeps hands sparse and gives none to a straight edge", () => {
+  const zigzag = Array.from({ length: 17 }, (_, i) => [
+    (i / 16) * 400,
+    100 + (i % 2 === 0 ? 6 : -6),
+  ] as [number, number])
+  const picked = pickHandleIndices(zigzag, 0.2, 1.5)
+  assert.ok(picked.length >= 1 && picked.length <= 7, `handles=${picked.length}`)
+  assert.ok(picked.every((i) => i > 0 && i < 16))
+  const straight = Array.from({ length: 17 }, (_, i) => [(i / 16) * 400, 100] as [number, number])
+  assert.deepEqual(pickHandleIndices(straight), [])
+})
+
+test("deformPins drags one neighbourhood and leaves the far edge untouched", () => {
+  const quad: Quad = [[0, 0], [400, 0], [400, 100], [0, 100]]
+  const base = Array.from({ length: 15 }, (_, i) => ({
+    pt: [(i + 1) * 25, 10] as [number, number],
+    sharp: true,
+    auto: true,
+  }))
+  const arc = edgeArc(base, quad[0], quad[1])
+  const moved = deformPins(base, arc, 7, [0, 20], 0.24)
+  assert.deepEqual(moved[7].pt, [200, 30])          // 手柄跟着指针走满位移
+  assert.ok(moved[6].pt[1] > 10 && moved[6].pt[1] < 30)   // 邻点按余弦权重跟随
+  assert.deepEqual(moved[0].pt, base[0].pt)         // 远端（175px > 96px 窗口）不动
+  assert.deepEqual(moved[14].pt, base[14].pt)
+})
+
+test("pinsFromCurve only flags a few auto points as handles", () => {
+  const raw = Array.from({ length: 17 }, (_, i) => [
+    (i / 16) * 300,
+    50 + Math.sin(i * 0.8) * 12,
+  ] as [number, number])
+  const pins = pinsFromCurve(raw)
+  assert.equal(pins.length, 15)
+  assert.ok(pins.every((pin) => pin.auto && pin.sharp))
+  const handles = pins.filter((pin) => pin.handle).length
+  assert.ok(handles > 0 && handles <= 6, `handles=${handles}`)
 })
 
 test("sameQuad handles sub-pixel jitter within tolerance", () => {

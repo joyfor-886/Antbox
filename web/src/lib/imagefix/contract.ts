@@ -307,6 +307,12 @@ export type FoldLine = [CurvePoint, CurvePoint]
  */
 export type ScanCurves = Record<CurveEdge, CurvePoint[]>
 
+/**
+ * 局部重吸附区间：每条边给 [u0, u1]，u 是沿该边弧长归一化到 0~1 的位置。
+ * 只有这些区间会被重吸，段外保持用户手调的形状。
+ */
+export type SnapRanges = Partial<Record<CurveEdge, [number, number]>>
+
 /** 自动识别对每条边的判决；`usable=false` 时 curves 里给的是直边种子。 */
 export type CurveEdgeReport = {
   usable: boolean
@@ -334,6 +340,8 @@ export type SnapEdgeReport = {
   residual_px?: number | null
   confidence: number
   free_ends?: boolean
+  /** 局部重吸时，没被请求的边会标 skipped=true（原样回显，不代表认不出纸边）。 */
+  skipped?: boolean
 }
 
 export type SnapCurvesResponse = {
@@ -349,6 +357,8 @@ export type SnapCurvesResponse = {
   metrics?: Record<string, unknown>
   source?: ImageDims
   timings?: { snap_ms?: number; engine_ms?: number }
+  /** 局部重吸时回显本次请求的区间，便于前端确认哪几段真的重算了。 */
+  ranges?: Partial<Record<CurveEdge, [number, number]>>
   note?: string
 }
 

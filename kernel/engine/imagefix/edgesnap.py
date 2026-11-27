@@ -321,6 +321,17 @@ def _sample_curve(a, c1, c2, b, n: int) -> np.ndarray:
                   np.asarray(c2, np.float32), np.asarray(b, np.float32), n)
 
 
+def cubic_to_polyline(points: np.ndarray, n: int = 17) -> np.ndarray:
+    """自动贴边前把 4 点贝塞尔展开成可逐段校正的节点，避免整边拟合抹掉局部 S 弯。
+
+    只改变吸附种子；用户直接调用 `snap_curves` 的 4 点曲线仍保持原三次曲线语义。
+    """
+    p = np.asarray(points, np.float32).reshape(-1, 2)
+    if p.shape[0] != 4:
+        return p.copy()
+    return _sample_curve(p[0], p[1], p[2], p[3], max(5, int(n)))
+
+
 def _edge(de: np.ndarray, scale: float, baseline: np.ndarray, a: np.ndarray, b: np.ndarray,
           centroid: np.ndarray, W: int, H: int,
           band_frac: float, free_ends: bool | None = None,

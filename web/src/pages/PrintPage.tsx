@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 
 import { artifactDownloadUrl, humanBytes, PAPER_MM } from "@/lib/imagefix/contract"
 import { buildPrintDocument, printInBrowser } from "@/lib/imagefix/print-document"
-import { artifactHandleOf, resultPreviewOf } from "@/lib/imagefix/use-imagefix-workspace"
+import { artifactHandleOf, resultFullUrlOf, resultPreviewOf } from "@/lib/imagefix/use-imagefix-workspace"
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
 import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
 import { desktopBridge } from "@/lib/desktop"
@@ -72,6 +72,7 @@ export function PrintPage() {
   const blankSkipped = skipped.filter((row) => row.reason === "空白页").length
   const skippedText = skipped.map((row) => `第 ${row.index} 页（${row.reason}）`).join("、")
   const selectedReady = !!selected && !!artifactHandleOf(selected)
+  const selectedPreview = selected ? resultFullUrlOf(selected) ?? selected.localUrl : null
   const printCount = range === "current" ? (selectedReady ? 1 : 0) : ready
   const busy = ws.isExporting || printBusy
   const exportUrl = ws.lastExport ? artifactDownloadUrl(ws.lastExport.result) : null
@@ -355,8 +356,16 @@ export function PrintPage() {
             <div className="print-stage">
               {selected ? (
                 <div className="print-sheet ab-page-preview">
-                  {resultPreviewOf(selected) || selected.localUrl ? (
-                    <img src={resultPreviewOf(selected) ?? selected.localUrl} alt={`第 ${selectedIndex + 1} 页预览`} />
+                  {selectedPreview ? (
+                    <img
+                      src={selectedPreview}
+                      alt={`第 ${selectedIndex + 1} 页预览`}
+                      onError={(e) => {
+                        if (!selected) return
+                        const fallback = resultPreviewOf(selected) ?? selected.localUrl
+                        if (fallback && e.currentTarget.src !== fallback) e.currentTarget.src = fallback
+                      }}
+                    />
                   ) : (
                     <span className="print-page-placeholder">这一页还没有可预览的画面</span>
                   )}
