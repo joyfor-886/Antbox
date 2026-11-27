@@ -221,6 +221,8 @@ type ShellProps = {
   status?: ReactNode
   /** 空内容页只保留导航列可调，文件/检查器两条分隔条隐藏。 */
   idle?: boolean
+  /** 图片矫正的画板最大化：隐藏顶栏/状态条，画布占满应用高度，侧栏保留。 */
+  canvasFocus?: boolean
   children: ReactNode
 }
 
@@ -233,6 +235,7 @@ export function Shell({
   headStatus,
   status,
   idle = false,
+  canvasFocus = false,
   children,
 }: ShellProps) {
   const { theme, setTheme } = useTheme()
@@ -241,6 +244,8 @@ export function Shell({
   const [modelsOpen, setModelsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  /** 紧凑档由 React 持有；仅用 classList 切换会在任意 className 更新时被覆盖。 */
+  const [compact, setCompact] = useState(() => typeof window !== "undefined" && window.innerWidth <= 1180)
 
   usePaneResize<"nav" | "files" | "inspector">(
     {
@@ -271,9 +276,7 @@ export function Shell({
 
   useEffect(() => {
     if (variant === "print") return
-    const app = appRef.current
-    if (!app) return
-    const sync = () => app.classList.toggle("is-compact", window.innerWidth <= 1180)
+    const sync = () => setCompact(window.innerWidth <= 1180)
     sync()
     window.addEventListener("resize", sync)
     return () => window.removeEventListener("resize", sync)
@@ -294,7 +297,7 @@ export function Shell({
         <i className="orb lilac" />
       </div>
 
-      <div className={`app${variant === "print" ? " is-print" : ""}${variant === "idphoto" ? " is-idphoto" : ""}${variant === "batch" ? " is-batch" : ""}`} ref={appRef}>
+      <div className={`app${variant === "print" ? " is-print" : ""}${compact && variant !== "print" ? " is-compact" : ""}${variant === "imagefix" ? " is-imagefix" : ""}${variant === "idphoto" ? " is-idphoto" : ""}${variant === "batch" ? " is-batch" : ""}${canvasFocus && variant === "imagefix" ? " is-canvas-focus" : ""}`} ref={appRef}>
         <Sidebar
           active={variant === "home" ? "home" : variant === "idphoto" ? "idphoto" : variant === "batch" ? "batch" : "imagefix"}
           onSettings={() => setSettingsOpen(true)}

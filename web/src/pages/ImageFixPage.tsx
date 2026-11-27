@@ -35,6 +35,45 @@ function pageStatus(page: ScanPage): { tone: "ok" | "warn"; label: string } {
   return { tone: "warn", label: "待处理" }
 }
 
+/** 检查器里的图标动作格：图标 + 短标签 + 一行状态；标题里保留完整说明。 */
+function InspectorAction({
+  icon,
+  label,
+  detail,
+  title,
+  onClick,
+  disabled,
+  wide = false,
+  quiet = false,
+}: {
+  icon: string
+  label: string
+  detail?: string
+  title?: string
+  onClick: () => void
+  disabled?: boolean
+  wide?: boolean
+  quiet?: boolean
+}) {
+  const hint = title ?? (detail ? `${label}：${detail}` : label)
+  return (
+    <button
+      type="button"
+      className={`ab-insp-action${wide ? " is-wide" : ""}${quiet ? " is-quiet" : ""}`}
+      title={hint}
+      aria-label={hint}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="ab-insp-action-ic"><Icon name={icon} /></span>
+      <span className="ab-insp-action-copy">
+        <span className="ab-insp-action-label">{label}</span>
+        {detail ? <span className="ab-insp-action-detail">{detail}</span> : null}
+      </span>
+    </button>
+  )
+}
+
 function Thumb({ page, index }: { page: ScanPage; index: number }) {
   const resultUrl = resultPreviewOf(page)
   const [resultLoaded, setResultLoaded] = useState(false)
@@ -115,10 +154,13 @@ export function ImageFixPage() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [deleteArmed, setDeleteArmed] = useState(false)
   const [resultNonce, setResultNonce] = useState(0)
+  const [canvasStatus, setCanvasStatus] = useState<string | null>(null)
   const [autoSnapNonce, setAutoSnapNonce] = useState(0)
   const [resetBorderNonce, setResetBorderNonce] = useState(0)
   /** 编辑区视图：校正 / 擦除。擦除只在已有校正成品时可用。 */
   const [editorMode, setEditorMode] = useState<"correct" | "erase">("correct")
+  /** 画板最大化：只隐藏顶栏/状态条并把画布拉到满高，左右栏仍保留。 */
+  const [canvasFocus, setCanvasFocus] = useState(false)
   /** 空格按住时临时显示原图（松开回成品）。 */
   const [compareHeld, setCompareHeld] = useState(false)
   const [dropUid, setDropUid] = useState<string | null>(null)
@@ -143,6 +185,10 @@ export function ImageFixPage() {
   useEffect(() => {
     if (editorMode !== "erase") return
     setFolds((cur) => ({ ...cur, erase: true, correct: false, paper: false }))
+  }, [editorMode])
+  /** 切到擦除后没有画布工具条，最大化必须自动退出，避免没有出口。 */
+  useEffect(() => {
+    if (editorMode !== "correct") setCanvasFocus(false)
   }, [editorMode])
   const dragIndexRef = useRef<number | null>(null)
   const didDragRef = useRef(false)
@@ -214,6 +260,10 @@ export function ImageFixPage() {
   const allPicked = filtered.length > 0 && filtered.every((p) => picked.has(p.uid))
   const selected = ws.selected
   const selectedStatus = selected ? pageStatus(selected) : null
+  /** 没有选中页时画布工具条不存在，最大化态不能悬空。 */
+  useEffect(() => {
+    if (!selected) setCanvasFocus(false)
+  }, [selected?.uid])
   const blankCount = ws.stats.blank
   const suspectCount = ws.stats.suspect
   const flippedCount = ws.stats.flipped
@@ -337,6 +387,20 @@ export function ImageFixPage() {
   const paramsCustomized = (Object.keys(enhanceDefaults) as (keyof typeof enhanceDefaults)[])
     .some((k) => Math.round(ws.enhanceParams[k]) !== enhanceDefaults[k])
   const enhanceStale = ws.enhanceSync.stale
+  const dewarpStatus = selected?.rectified?.dewarped
+    ? (() => {
+        const dewarped = selected.rectified!.dewarped!
+        const custom = dewarped.modelId && dewarped.modelId !== "default"
+        const label = dewarped.modelUsed
+          ? (dewarped.modelName ?? "模型拉直")
+          : custom
+            ? (dewarped.method === "manual" ? "手动曲边（模型未用）" : (dewarped.method === "uvdoc" ? "模型拉直" : "文本行拉直"))
+            : dewarped.method === "manual"
+              ? (dewarped.spatial ? "曲边 + 模型" : "手动曲边")
+              : dewarped.method === "uvdoc" ? "模型拉直" : "文本行拉直"
+        return `${label} · ${dewarped.applied ? "已生效" : "未生效"}`
+      })()
+    : "还没跑过"
   const enhanceSummary = selected?.rectified?.enhanced
     ? `${ENHANCE_LABEL[selected.rectified.enhanced.preset ?? ws.enhanceMode]}${selected.rectified.raw ? " · 原图" : ""}${enhanceStale > 0 ? ` · ${enhanceStale} 页未同步` : ""}`
     : selected?.rectified?.raw
@@ -468,6 +532,20 @@ export function ImageFixPage() {
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
   }, [drawerOpen])
+
+  /** 最大化态的退出：Esc 不抢角点/输入框里的取消，也不替文件抽屉关门。 */
+  useEffect(() => {
+    if (!canvasFocus) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || drawerOpen) return
+      const target = e.target as HTMLElement | null
+      if (target?.closest("input, textarea, select, [contenteditable='true'], .ab-crop-handle, [role='dialog']")) return
+      e.preventDefault()
+      setCanvasFocus(false)
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [canvasFocus, drawerOpen])
 
   /** 主推进器：与右下主按钮同一动作，Enter 也走这里。 */
   const runPrimary = () => {
@@ -619,6 +697,7 @@ export function ImageFixPage() {
       eyebrow="本批文件 · 图片矫正"
       title={selected ? `第 ${selectedIndex + 1} 页 · ${selected.filename}` : "图片矫正"}
       idle={ws.pages.length === 0}
+      canvasFocus={canvasFocus}
       badge={
         selected ? (
           <span className={`pill ${selectedStatus?.tone === "warn" ? "coral" : "soft"}`}>
@@ -1101,6 +1180,9 @@ export function ImageFixPage() {
                   compare={compareHeld && !!selected.rectified}
                   undoSuspended={ws.canUndoRemove || drawerOpen}
                   onEditApplied={ws.discardRemovalHistory}
+                  onCanvasStatus={setCanvasStatus}
+                  canvasFocus={canvasFocus}
+                  onToggleCanvasFocus={() => setCanvasFocus((v) => !v)}
                 />
               )}
             </>
@@ -1114,7 +1196,12 @@ export function ImageFixPage() {
             </div>
           )}
         </div>
-        {selected?.imageSize ? <div className="ab-scan-meta" title="拖动四角调正 · 滚轮缩放 · 校正后可切「结果」查看成品">照片 · {selected.imageSize.width} × {selected.imageSize.height}</div> : null}
+        {selected?.imageSize ? (
+          <div className={`ab-scan-meta${canvasStatus ? " is-status" : ""}`}>
+            <span>照片 · {selected.imageSize.width} × {selected.imageSize.height}</span>
+            {canvasStatus ? <span className="ab-canvas-status" role="status">{canvasStatus}</span> : null}
+          </div>
+        ) : null}
       </section>
 
       <Inspector
@@ -1182,13 +1269,6 @@ export function ImageFixPage() {
             <span>{selected ? `第 ${String(selectedIndex + 1).padStart(2, "0")} 页` : "未选择页面"}</span>
             {selectedStatus ? <span className={`pill ${selectedStatus.tone === "warn" ? "coral" : "soft"}`}>{selectedStatus.label}</span> : null}
           </div>
-          {editorMode === "correct" && selected ? (
-            <p className="ab-insp-key-hint">
-              <span className="ab-key-label">边框编辑</span>
-              <span className="ab-key-pair">撤销 <kbd>⌘Z / Ctrl+Z</kbd></span>
-              <span className="ab-key-pair">重做 <kbd>⇧⌘Z / Ctrl+Y</kbd></span>
-            </p>
-          ) : null}
         </header>
 
         {selected?.orientation?.suggestion === 180 ? (
@@ -1222,7 +1302,7 @@ export function ImageFixPage() {
 
         {selected ? (
           <>
-            <Fold id="correct" title="校正" open={folds.correct} onToggle={() => toggleFold("correct")}>
+            <Fold id="correct" title="校正" icon="i-corners" hint="拖动边框角点；撤销 ⌘Z / Ctrl+Z，重做 ⇧⌘Z / Ctrl+Y" open={folds.correct} onToggle={() => toggleFold("correct")}>
               {selected.status === "failed" ? (
                 <>
                   <p className="ab-scan-help">
@@ -1248,80 +1328,74 @@ export function ImageFixPage() {
               {modelNote.includes("未加载") ? (
                 <p className="action-note" role="note">{modelNote}</p>
               ) : null}
-              <div className="flat-list">
-                {selected.needsReview && selected.rectified ? (
-                  <button className="flat-row" type="button" onClick={confirmAndNext}>
-                    <span>确认并下一张</span>
-                    <b>{reviewPages.length > 1 ? `还有 ${reviewPages.length - 1} 页待确认` : "这是最后一页"}</b>
-                    <Icon name="i-chev" />
-                  </button>
-                ) : null}
+              <div className="ab-insp-actions is-2 is-compact">
                 {selected.rectified ? (
-                  <button
-                    className="flat-row"
-                    type="button"
+                  <InspectorAction
+                    icon="i-rescan"
+                    label="重新校正"
+                    detail={selected.status === "rectifying" ? "校正中…" : "当前四角"}
+                    title="按当前四角重新校正这一页"
                     disabled={offline || !selected.quad || selected.status === "rectifying"}
                     onClick={() => { if (selected.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
-                  >
-                    <span>{selected.status === "rectifying" ? "正在重新校正…" : "按当前四角校正"}</span>
-                    <b>重新出成品</b>
-                    <Icon name="i-chev" />
-                  </button>
+                  />
                 ) : null}
                 {!selected.rectified?.raw ? (
-                  <button
-                    className="flat-row"
-                    type="button"
+                  <InspectorAction
+                    icon="i-image"
+                    label="保留原图"
+                    detail={selected.rectified ? "改回原图" : "不裁切"}
+                    title="不裁切、不增强，直接用原始图片输出"
                     disabled={offline || !selected.imageSize || selected.status === "rectifying"}
                     onClick={() => { ws.keepOriginal(selected.uid); setResultNonce((n) => n + 1) }}
-                  >
-                    <span>保留原图</span>
-                    <b>{selected.rectified ? "改回不裁切的原图" : "不裁切、不增强"}</b>
-                    <Icon name="i-chev" />
-                  </button>
+                  />
                 ) : null}
-                <button
-                  className="flat-row"
-                  type="button"
-                  onClick={() => { setEditorMode("correct"); setAutoSnapNonce((n) => n + 1) }}
-                  disabled={offline || !selected.quad || selected.status === "rectifying"}
+                <InspectorAction
+                  icon="i-magnet"
+                  label="自动贴边"
+                  detail="贴曲面"
                   title="自动贴合四边曲面与折角"
-                >
-                  <span>自动贴边</span><b>贴合曲面与折角</b><Icon name="i-chev" />
-                </button>
-                <button className="flat-row" type="button" onClick={() => ws.retryPage(selected.uid)} disabled={offline} title={selected.status === "failed" ? "先重试这一页；如果还不行，换一张照片或重新拍" : "重新检测纸边"}>
-                  <span>{selected.status === "failed" ? "重试这一页" : "重新找边"}</span>
-                  <b>{offline ? "本地服务未连接" : "重新检测纸边"}</b>
-                  <Icon name="i-chev" />
-                </button>
-                <button
-                  className="flat-row"
-                  type="button"
-                  onClick={() => { ws.resetQuad(selected.uid); setResetBorderNonce((n) => n + 1) }}
+                  disabled={offline || !selected.quad || selected.status === "rectifying"}
+                  onClick={() => { setEditorMode("correct"); setAutoSnapNonce((n) => n + 1) }}
+                />
+                <InspectorAction
+                  icon="i-corners"
+                  label={selected.status === "failed" ? "重试这一页" : "重新找边"}
+                  detail={offline ? "服务离线" : selected.status === "failed" ? "失败重试" : "检测纸边"}
+                  title={selected.status === "failed" ? "先重试这一页；如果还不行，换一张照片或重新拍" : "重新检测纸边"}
+                  disabled={offline}
+                  onClick={() => ws.retryPage(selected.uid)}
+                />
+                <InspectorAction
+                  icon="i-rotate"
+                  label="重置边框"
+                  detail="初始角点"
                   disabled={!selected.quad}
-                >
-                  <span>重置边框</span><b>回到初始角点</b><Icon name="i-chev" />
-                </button>
+                  onClick={() => { ws.resetQuad(selected.uid); setResetBorderNonce((n) => n + 1) }}
+                />
                 {!selected.blank?.blank && selected.orientation?.suggestion !== 180 ? (
-                  <button
-                    className="flat-row"
-                    type="button"
-                    onClick={() => ws.rotatePage(selected.uid)}
-                    disabled={offline || selected.status === "rectifying" || ws.isBusy}
+                  <InspectorAction
+                    icon="i-flip"
+                    label="翻正"
+                    detail={selected.flipped ? "再转一次" : "颠倒页用"}
                     title="原图上下颠倒时用；会以同一页重跑找边和校正"
-                  >
-                    <span>翻正 180°</span><b>{selected.flipped ? "再转一次" : "颠倒页用"}</b><Icon name="i-chev" />
-                  </button>
+                    disabled={offline || selected.status === "rectifying" || ws.isBusy}
+                    onClick={() => ws.rotatePage(selected.uid)}
+                  />
                 ) : null}
                 {ws.stats.pending > 0 ? (
-                  <button className="flat-row" type="button" onClick={ws.rectifyPending} disabled={ws.isBusy || offline}>
-                    <span>补齐未校正页</span><b>{ws.stats.pending} 页按当前角</b><Icon name="i-chev" />
-                  </button>
+                  <InspectorAction
+                    icon="i-plus"
+                    label="补齐"
+                    detail={`${ws.stats.pending} 页`}
+                    title={`补齐 ${ws.stats.pending} 页未校正页：按当前角校正`}
+                    disabled={ws.isBusy || offline}
+                    onClick={ws.rectifyPending}
+                  />
                 ) : null}
               </div>
             </Fold>
 
-            <Fold id="dewarp" title="拉直" summary={selected.rectified?.raw ? "原图不拉直" : DEWARP_LABEL[ws.dewarpMode]} open={folds.dewarp} onToggle={() => toggleFold("dewarp")}>
+            <Fold id="dewarp" title="拉直" icon="i-flat" summary={selected.rectified?.raw ? "原图不拉直" : DEWARP_LABEL[ws.dewarpMode]} open={folds.dewarp} onToggle={() => toggleFold("dewarp")}>
               {selected.rectified?.raw ? (
                 <p className="action-note">保留原图的页不参与拉直；要拉直请先在「校正」里按四角校正。</p>
               ) : (
@@ -1376,46 +1450,30 @@ export function ImageFixPage() {
                       </Button>
                     </div>
                   ) : null}
-                  <div className="flat-list">
-                    <button
-                      className="flat-row"
-                      type="button"
-                      onClick={() => ws.runDewarp(selected.uid)}
+                  <div className="ab-insp-actions is-2">
+                    <InspectorAction
+                      icon="i-flat"
+                      label="重跑拉直"
+                      detail={selected.rectified?.dewarped?.applied ? "已生效" : selected.rectified?.dewarped ? "未生效" : "未跑过"}
+                      title={`重跑当前页拉直：${dewarpStatus}`}
                       disabled={!selected.rectified || ws.isBusy || offline}
-                    >
-                      <span>重跑当前页拉直</span>
-                      <b>{selected.rectified?.dewarped
-                        ? (() => {
-                            const dewarped = selected.rectified.dewarped
-                            const custom = dewarped.modelId && dewarped.modelId !== "default"
-                            const label = dewarped.modelUsed
-                              ? (dewarped.modelName ?? "模型拉直")
-                              : custom
-                                ? (dewarped.method === "manual" ? "手动曲边（模型未用）" : (dewarped.method === "uvdoc" ? "模型拉直" : "文本行拉直"))
-                                : dewarped.method === "manual"
-                                  ? (dewarped.spatial ? "曲边 + 模型" : "手动曲边")
-                                  : dewarped.method === "uvdoc" ? "模型拉直" : "文本行拉直"
-                            return `${label} · ${dewarped.applied ? "已生效" : "未生效"}`
-                          })()
-                        : "还没跑过"}</b>
-                      <Icon name="i-chev" />
-                    </button>
-                    <button
-                      className="flat-row"
-                      type="button"
-                      onClick={() => void ws.runSplitSpread(selected.uid)}
+                      onClick={() => ws.runDewarp(selected.uid)}
+                    />
+                    <InspectorAction
+                      icon="i-sheet"
+                      label="双页拆页"
+                      detail="中缝"
+                      title="书籍双页拆页：中缝拆分并各自展平"
                       disabled={ws.isBusy || offline}
-                    >
-                      <span>书籍双页拆页</span>
-                      <b>中缝拆分并各自展平</b>
-                      <Icon name="i-chev" />
-                    </button>
-                    <div className="flat-row">
-                      <span>正文倾斜</span>
-                      <b>{selected.rectified?.skewApplied
-                        ? `${(selected.rectified.skewDeg ?? 0).toFixed(2)}° 已转正`
-                        : (selected.rectified?.skewReason ?? "裁切后自动判断").replace(/^正文倾斜\s*/, "")}</b>
-                    </div>
+                      onClick={() => void ws.runSplitSpread(selected.uid)}
+                    />
+                  </div>
+                  <div className="flat-row ab-insp-prop-row">
+                    <Icon name="i-info" className="ic ab-insp-row-ic" />
+                    <span>正文倾斜</span>
+                    <b title={selected.rectified?.skewReason ?? undefined}>{selected.rectified?.skewApplied
+                      ? `${(selected.rectified.skewDeg ?? 0).toFixed(2)}° 已转正`
+                      : selected.rectified?.skewReason ? "倾斜未转正" : "自动判断"}</b>
                   </div>
                   {describeDewarp(kernelReport).state === "not_available" ? (
                     <p className="action-note" role="note">本版本不含此功能。</p>
@@ -1424,7 +1482,7 @@ export function ImageFixPage() {
               )}
             </Fold>
 
-            <Fold id="enhance" title="增强" summary={enhanceSummary} open={folds.enhance} onToggle={() => toggleFold("enhance")}>
+            <Fold id="enhance" title="增强" icon="i-image" summary={enhanceSummary} open={folds.enhance} onToggle={() => toggleFold("enhance")}>
               <>
                   <div className="ab-enhance-grid ab-enhance-grid--glyph" role="group" aria-label="增强方式">
                     {ENHANCE_CHOICES.map((mode) => {
@@ -1523,80 +1581,75 @@ export function ImageFixPage() {
               </>
             </Fold>
 
-            <Fold id="erase" title="去手写" summary={selected.rectified?.erased?.applied ? "已处理" : "未处理"} open={folds.erase} onToggle={() => toggleFold("erase")}>
+            <Fold id="erase" title="去手写" icon="i-eraser" summary={selected.rectified?.erased?.applied ? "已处理" : "未处理"} open={folds.erase} onToggle={() => toggleFold("erase")}>
               {!selected.rectified ? (
                 <p className="action-note">先完成找边或校正，再进行去手写。</p>
               ) : (
-                <div className="flat-list">
-                  <button
-                    className="flat-row"
-                    type="button"
-                    disabled={offline || ws.isBusy}
-                    onClick={() => void ws.runAiErase(selected.uid)}
-                  >
-                    <span>AI 一键去手写</span>
-                    <b>需安装手写分割模型</b>
-                    <Icon name="i-chev" />
-                  </button>
-                  <button
-                    className="flat-row"
-                    type="button"
-                    disabled={offline || ws.isBusy}
-                    onClick={() => void ws.runColorInkErase(selected.uid)}
-                  >
-                    <span>去红蓝批注</span>
-                    <b>保留下方黑字</b>
-                    <Icon name="i-chev" />
-                  </button>
-                  <button
-                    className="flat-row"
-                    type="button"
-                    disabled={offline || ws.isBusy}
-                    onClick={() => void ws.runFingerErase(selected.uid)}
-                  >
-                    <span>去边缘手指</span>
-                    <b>自动检测边角手指</b>
-                    <Icon name="i-chev" />
-                  </button>
-                  <button
-                    className="flat-row"
-                    type="button"
-                    disabled={offline || ws.isBusy}
-                    onClick={() => setEditorMode("erase")}
-                  >
-                    <span>手动涂抹 / 恢复笔刷</span>
-                    <b>{editorMode === "erase" ? "涂抹中" : "画布涂抹"}</b>
-                    <Icon name="i-chev" />
-                  </button>
+                <>
+                  <div className="ab-insp-actions is-2">
+                    <InspectorAction
+                      icon="i-eraser"
+                      label="AI 去手写"
+                      detail="需模型"
+                      title="AI 一键去手写，需要安装手写分割模型"
+                      disabled={offline || ws.isBusy}
+                      onClick={() => void ws.runAiErase(selected.uid)}
+                    />
+                    <InspectorAction
+                      icon="i-ink"
+                      label="去红蓝批注"
+                      detail="留黑字"
+                      title="去掉红蓝批注，保留下方黑字"
+                      disabled={offline || ws.isBusy}
+                      onClick={() => void ws.runColorInkErase(selected.uid)}
+                    />
+                    <InspectorAction
+                      icon="i-crop"
+                      label="去边缘手指"
+                      detail="边角"
+                      title="自动检测并去掉边角手指"
+                      disabled={offline || ws.isBusy}
+                      onClick={() => void ws.runFingerErase(selected.uid)}
+                    />
+                    <InspectorAction
+                      icon="i-pencil"
+                      label="手动涂抹"
+                      detail={editorMode === "erase" ? "涂抹中" : "画布"}
+                      title="在画布上手动涂抹或恢复"
+                      disabled={offline || ws.isBusy}
+                      onClick={() => setEditorMode("erase")}
+                    />
+                  </div>
                   {selected.rectified.erased?.applied ? (
-                    <button
-                      className="flat-row"
-                      type="button"
+                    <InspectorAction
+                      icon="i-history"
+                      label="恢复擦除前"
+                      detail="清空本页擦除"
+                      wide
+                      quiet
                       disabled={ws.isBusy}
                       onClick={() => {
                         ws.clearErase(selected.uid)
                         if (editorMode === "erase") setEditorMode("correct")
                       }}
-                    >
-                      <span>恢复擦除前</span>
-                      <b>清空当前页擦除</b>
-                      <Icon name="i-chev" />
-                    </button>
+                    />
                   ) : null}
-                </div>
+                </>
               )}
             </Fold>
 
-            <Fold id="paper" title="排版" summary={`${PAPER_MM[ws.settings.paper].label.split(" ")[0]} · ${ws.settings.marginMm.toFixed(1)} mm`} open={folds.paper} onToggle={() => toggleFold("paper")}>
+            <Fold id="paper" title="排版" icon="i-layout" summary={`${PAPER_MM[ws.settings.paper].label.split(" ")[0]} · ${ws.settings.marginMm.toFixed(1)} mm`} open={folds.paper} onToggle={() => toggleFold("paper")}>
               <div className="flat-list">
                 <button className="flat-row" type="button" onClick={() => ws.setSettings({ ...ws.settings, paper: ws.settings.paper === "a4" ? "letter" : "a4" })}>
+                  <Icon name="i-sheet" className="ic ab-insp-row-ic" />
                   <span>纸张</span><b>{PAPER_MM[ws.settings.paper].label}</b><Icon name="i-chev" />
                 </button>
                 <button className="flat-row" type="button" onClick={() => ws.setSettings({ ...ws.settings, fit: ws.settings.fit === "contain" ? "stretch" : "contain" })}>
+                  <Icon name="i-corners" className="ic ab-insp-row-ic" />
                   <span>缩放</span><b>{ws.settings.fit === "contain" ? "保持比例" : "铺满可印区"}</b><Icon name="i-chev" />
                 </button>
                 <div className="ab-margin-box">
-                  <div className="flat-row"><span>安全边距</span><b>{ws.settings.marginMm.toFixed(1)} mm</b></div>
+                  <div className="flat-row"><Icon name="i-sliders" className="ic ab-insp-row-ic" /><span>安全边距</span><b>{ws.settings.marginMm.toFixed(1)} mm</b></div>
                   <input
                     className="ab-margin"
                     type="range"
@@ -1608,22 +1661,22 @@ export function ImageFixPage() {
                     onChange={(e) => ws.setSettings({ ...ws.settings, marginMm: Number(e.target.value) })}
                   />
                 </div>
-                <div className="flat-row"><span>成品比例</span><b>{selected.rectified?.paper === "a4"
+                <div className="flat-row"><Icon name="i-layout" className="ic ab-insp-row-ic" /><span>成品比例</span><b>{selected.rectified?.paper === "a4"
                   ? "A4 拉伸"
                   : selected.rectified?.dewarped?.spatial ? "跟随原图画幅" : "保持纸真实比例"}</b></div>
                 {selected.rectified?.dewarped?.folds?.length ? (
-                  <div className="flat-row"><span>折痕线</span><b title={selected.rectified.dewarped.foldReason ?? undefined}>
+                  <div className="flat-row"><Icon name="i-flat" className="ic ab-insp-row-ic" /><span>折痕线</span><b title={selected.rectified.dewarped.foldReason ?? undefined}>
                     {selected.rectified.dewarped.foldsApplied
                       ? `${selected.rectified.dewarped.folds.length} 条已参与`
                       : "未参与"}</b></div>
                 ) : null}
                 {selected.rectified ? (
-                  <div className="flat-row"><span>成品像素 / dpi</span><b>{selected.rectified.width}×{selected.rectified.height}{selected.rectified.dpi ? ` · ${selected.rectified.dpi} dpi` : ""}</b></div>
+                  <div className="flat-row"><Icon name="i-image" className="ic ab-insp-row-ic" /><span>成品像素</span><b title={`${selected.rectified.width}×${selected.rectified.height}${selected.rectified.dpi ? ` · ${selected.rectified.dpi} dpi` : ""}`}>{selected.rectified.width}×{selected.rectified.height}{selected.rectified.dpi ? ` · ${selected.rectified.dpi} dpi` : ""}</b></div>
                 ) : null}
               </div>
             </Fold>
 
-            <Fold id="batch" title="本批待确认" summary={`${reviewPages.length} 页`} open={folds.batch} onToggle={() => toggleFold("batch")}>
+            <Fold id="batch" title="本批待确认" icon="i-review" summary={`${reviewPages.length} 页`} open={folds.batch} onToggle={() => toggleFold("batch")}>
               {reviewPages.length > 0 ? (
                 <div className="queue">
                   {reviewPages.slice(0, 4).map((page) => {

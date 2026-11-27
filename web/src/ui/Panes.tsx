@@ -108,6 +108,8 @@ export function Fold({
   id,
   title,
   summary,
+  icon,
+  hint,
   open,
   onToggle,
   children,
@@ -115,13 +117,17 @@ export function Fold({
   id: string
   title: string
   summary?: ReactNode
+  icon?: string
+  /** 折叠头的悬停说明；不传则保持原样。 */
+  hint?: string
   open: boolean
   onToggle: () => void
   children: ReactNode
 }) {
   return (
     <section className={`ins-section ab-fold${open ? " is-open" : ""}`}>
-      <button type="button" className="ab-fold-head" aria-expanded={open} aria-controls={`insp-fold-${id}`} onClick={onToggle}>
+      <button type="button" className="ab-fold-head" aria-expanded={open} aria-controls={`insp-fold-${id}`} title={hint} onClick={onToggle}>
+        {icon ? <span className="ab-fold-icon"><Icon name={icon} /></span> : null}
         <span className="ab-fold-title">{title}</span>
         {summary ? <span className="ab-fold-sum">{summary}</span> : null}
         <Icon name="i-chev" className="ic chev" />

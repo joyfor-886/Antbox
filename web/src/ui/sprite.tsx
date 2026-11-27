@@ -45,6 +45,14 @@ const SPRITE_EXTRA = `
   <symbol id="i-crop" viewBox="0 0 24 24">
     <path d="M7 3.5v13.5h13.5"/><path d="M3.5 7H17v13.5"/>
   </symbol>
+  <symbol id="i-maximize" viewBox="0 0 24 24">
+    <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>
+    <path d="m4 4 5 5M20 4l-5 5M20 20l-5-5M4 20l5-5"/>
+  </symbol>
+  <symbol id="i-minimize" viewBox="0 0 24 24">
+    <path d="M9 4v5H4M15 4v5h5M15 20v-5h5M9 20v-5H4"/>
+    <path d="m4 9 5-5M20 9l-5-5M20 15l-5 5M4 15l5 5"/>
+  </symbol>
   <symbol id="i-sheet" viewBox="0 0 24 24">
     <path d="M6 3.5h7l5 5V20.5H6z"/><path d="M13 3.5v5h5"/><path d="M9 12h6M9 15.5h4"/>
   </symbol>
@@ -78,8 +86,29 @@ const SPRITE_EXTRA = `
   <symbol id="i-slots" viewBox="0 0 24 24">
     <rect x="4" y="11" width="16" height="8.5" rx="1.5" stroke-dasharray="3 2.2"/><path d="M12 3v6.5m0 0 2.8-2.8M12 9.5 9.2 6.7"/>
   </symbol>
-  <symbol id="i-tag" viewBox="0 0 24 24">
-    <path d="M4 4h9.2l7 7a1.8 1.8 0 0 1 0 2.6l-6.6 6.6a1.8 1.8 0 0 1-2.6 0l-7-7z"/><circle cx="8.3" cy="8.3" r="1.4"/>
+  <symbol id="i-flat" viewBox="0 0 24 24">
+    <path d="M4 8.5c3-2.8 5.2 2.8 8.2 0s5.2 2.8 8.2 0"/>
+    <path d="M4 16h16M13 13h7M17 10v6"/>
+  </symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24">
+    <path d="m6.5 16.5 7.8-7.8a2 2 0 0 1 3 3l-5.3 5.3H6.5Z"/>
+    <path d="M4 20h16M4 16.5h16"/>
+  </symbol>
+  <symbol id="i-layout" viewBox="0 0 24 24">
+    <rect x="4" y="4" width="16" height="16" rx="2"/>
+    <path d="M8 8h8v8H8zM4 8h4M16 8h4M8 16v4M16 16v4"/>
+  </symbol>
+  <symbol id="i-review" viewBox="0 0 24 24">
+    <rect x="4" y="5" width="12" height="15" rx="2"/>
+    <path d="M8 3.5h10a2 2 0 0 1 2 2V18"/>
+    <path d="m7 12 2 2 4-4"/>
+  </symbol>
+  <symbol id="i-flip" viewBox="0 0 24 24">
+    <path d="M12 3.5v17M7 8l5-4.5L17 8M7 16l5 4.5L17 16"/>
+  </symbol>
+  <symbol id="i-ink" viewBox="0 0 24 24">
+    <path d="M12 3.5c3 4 5 6.2 5 9a5 5 0 0 1-10 0c0-2.8 2-5 5-9Z"/>
+    <path d="M4 20 20 4"/>
   </symbol>
 `
 

@@ -340,21 +340,6 @@
   white-space: nowrap;
 }
 .ab-scope .ab-key-hint.is-wide { margin-left: 4px; }
-.ab-scope .ab-insp-key-hint {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.5;
-}
-.ab-scope .ab-insp-key-hint kbd {
-  padding: 0 3px;
-  border-radius: 4px;
-  border: 1px solid var(--line-2);
-  background: var(--surface-control);
-  color: var(--muted);
-  font: inherit;
-  font-size: 10px;
-}
 .ab-scope .ab-key-hint kbd,
 .ab-scope .ab-info-keys kbd {
   padding: 0 4px;
@@ -3116,9 +3101,21 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 
 .ab-scope .ab-scan-meta {
   flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   padding: 2px 2px 4px;
   color: var(--muted);
   font-size: 11px;
+}
+.ab-scope .ab-canvas-status {
+  min-width: 0;
+  color: var(--teal-deep);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 /* 扫描纸按预览容器取最大内接尺寸：横图/竖图都完整显示，不裁切、不变形 */
@@ -3296,26 +3293,6 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   font-variant-numeric: tabular-nums;
 }
 /* 曲边模式的操作提示：顶部居中，避开左下的成品徽标与右下的缩放条 */
-.ab-scope .ab-curve-hint {
-  position: absolute;
-  left: 50%;
-  top: 12px;
-  z-index: 7;
-  transform: translateX(-50%);
-  max-width: calc(100% - 28px);
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-border);
-  background: var(--surface-control);
-  box-shadow: var(--shadow-card);
-  color: var(--ink-2);
-  font-size: 10.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-}
 /* 增强档位：五档等宽一行，避免在窄右栏里折行 */
 .ab-scope .ab-enhance-grid {
   display: grid;
@@ -3539,7 +3516,6 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
    缩放档位、空态文字统一抬到 11~12px。 */
 .ab-scope .ab-result-badge { font-size: 12px; }
 .ab-scope .ab-result-badge em { font-size: 11px; }
-.ab-scope .ab-curve-hint { font-size: 12px; }
 .ab-scope .import-hint { font-size: 12px; }
 .ab-scope .file-empty .text-btn { font-size: 12px; }
 .ab-scope .ab-edit-zoom .ab-view-seg button { font-size: 11px; }
@@ -5211,8 +5187,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-tidy-map summary,
 .ab-scope .ab-tidy-map-row,
 .ab-scope .ab-tidy-stats,
-.ab-scope .ab-key-hint,
-.ab-scope .ab-insp-key-hint {
+.ab-scope .ab-key-hint {
   font-size: 12px;
 }
 
@@ -5262,16 +5237,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-edit-zoom .ab-btn--sm { min-height: 32px; }
 .ab-scope .ab-key-hint { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; white-space: normal; }
 .ab-scope .ab-key-hint kbd,
-.ab-scope .ab-info-keys kbd,
-.ab-scope .ab-insp-key-hint kbd { font-size: 11px; }
-.ab-scope .ab-insp-key-hint {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 3px 8px;
-}
-.ab-scope .ab-insp-key-hint .ab-key-label { color: var(--muted); }
-.ab-scope .ab-insp-key-hint .ab-key-pair { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ab-scope .ab-info-keys kbd { font-size: 11px; }
 
 /* 成品徽标：允许完整显示；窄档隐藏分辨率，避免挤压后被省略号吃掉。 */
 .ab-scope .ab-edit-bottom { flex-wrap: wrap; gap: 6px; }
@@ -5333,7 +5299,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 /* 低高度档：收掉画布下方重复的分辨率说明和多余留白，优先保证纸张高度。 */
 @media (max-height: 780px) {
   .ab-scope .preview-pane.ab-scan-preview { padding: 10px 12px; }
-  .ab-scope .ab-scan-meta { display: none; }
+  .ab-scope .ab-scan-meta:not(.is-status) { display: none; }
   .ab-scope .ab-tidy-stats { margin-bottom: 4px; padding: 4px 6px; gap: 4px; }
   .ab-scope .ab-scan-editor > div:first-child { gap: 6px; }
 }
@@ -5411,4 +5377,253 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
     text-align: center;
     color: var(--muted);
   }
+}
+
+/* 检查器图标化：折叠头用图标 + 文字；动作区用 2 列图标格。
+   260px 窄档仍保留完整动作名，不降级成纯图标。 */
+.ab-scope .ab-fold-head {
+  gap: 7px;
+  min-height: 36px;
+}
+.ab-scope .ab-fold-icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--teal) 9%, transparent);
+  color: var(--teal-deep);
+}
+.ab-scope .ab-fold-icon .ic { width: 16px; height: 16px; }
+.ab-scope .ab-fold.is-open .ab-fold-icon {
+  background: color-mix(in srgb, var(--teal) 14%, transparent);
+}
+.ab-scope .ab-fold-title { flex: none; white-space: nowrap; }
+.ab-scope .ab-fold-sum {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  margin-left: auto;
+  text-align: right;
+}
+
+.ab-scope .ab-insp-actions {
+  display: grid;
+  gap: 6px;
+  margin: 3px 1px 2px;
+}
+.ab-scope .ab-insp-actions.is-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ab-scope .ab-insp-actions.is-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ab-scope .ab-insp-action {
+  min-width: 0;
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: var(--surface-control, rgba(255, 255, 255, 0.36));
+  color: var(--ink);
+  text-align: left;
+  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease);
+}
+.ab-scope .ab-insp-action:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--teal) 40%, var(--glass-border));
+  background: var(--surface-control-hover, rgba(255, 255, 255, 0.56));
+}
+.ab-scope .ab-insp-action:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+.ab-scope .ab-insp-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ab-scope .ab-insp-action-ic {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--selected-bg, var(--teal-soft));
+  color: var(--teal-deep);
+}
+.ab-scope .ab-insp-action-ic .ic { width: 16px; height: 16px; }
+.ab-scope .ab-insp-action-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ab-scope .ab-insp-action-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ab-scope .ab-insp-action-detail {
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ab-scope .ab-insp-action.is-wide {
+  grid-column: 1 / -1;
+  min-height: 38px;
+  padding: 6px 8px;
+}
+.ab-scope .ab-insp-action.is-quiet {
+  background: transparent;
+}
+.ab-scope .ab-insp-action.is-quiet .ab-insp-action-ic {
+  background: transparent;
+  color: var(--muted);
+}
+.ab-scope .ab-insp-action.is-quiet .ab-insp-action-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.ab-scope .ab-insp-row-ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--teal-deep);
+  opacity: 0.78;
+}
+.ab-scope .ab-insp-prop-row { margin-top: 1px; padding-right: 8px; }
+.ab-scope .ab-insp-prop-row b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+@media (max-width: 1180px) {
+  .ab-scope .ab-insp-actions.is-compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ab-scope .ab-insp-action {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-height: 58px;
+  }
+  .ab-scope .ab-insp-action-copy { width: 100%; }
+  .ab-scope .ab-insp-actions.is-compact .ab-insp-action {
+    gap: 3px;
+    padding: 5px;
+  }
+  .ab-scope .ab-insp-actions.is-compact .ab-insp-action-label { font-size: 12px; }
+  .ab-scope .ab-fold-body .flat-row { height: 38px; }
+  .ab-scope .ab-insp-prop-row b { font-size: 11.5px; }
+  .ab-scope .ab-insp-action.is-wide {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    min-height: 38px;
+  }
+}
+@media (max-width: 980px) {
+  .ab-scope .ab-fold-icon { width: 20px; height: 20px; }
+  .ab-scope .ab-fold-icon .ic { width: 15px; height: 15px; }
+  .ab-scope .ab-insp-action { gap: 4px; padding: 5px; min-height: 56px; }
+  .ab-scope .ab-insp-actions.is-compact .ab-insp-action { padding: 4px; }
+  .ab-scope .ab-insp-action-ic { width: 24px; height: 24px; }
+  .ab-scope .ab-insp-action-ic .ic { width: 15px; height: 15px; }
+  .ab-scope .ab-insp-action-label { font-size: 12px; }
+  /* 900 档优先保证六段折叠头全部在一屏内。 */
+  .ab-scope .ab-insp-actions.is-compact .ab-insp-action-detail { display: none; }
+  .ab-scope .ab-insp-actions.is-compact .ab-insp-action {
+    justify-content: center;
+    min-height: 52px;
+  }
+  .ab-scope .ab-insp-prop-row { height: 36px; padding-right: 6px; }
+  .ab-scope .ab-insp-prop-row b { font-size: 11px; }
+}
+
+/* ==========================================================================
+   A 方案：图片矫正的画布优先布局
+   - 默认只回收顶栏/状态条/画布留白的高度，不动左右栏
+   - 「画板最大化」再把顶栏与状态条整体收掉，让画布占满应用高度
+   ========================================================================== */
+.ab-scope .app.is-imagefix:not(.is-canvas-focus) {
+  margin: 8px;
+  height: calc(100dvh - 16px);
+  grid-template-rows: 44px minmax(0, 1fr) 24px;
+}
+.ab-scope .app.is-imagefix.is-compact:not(.is-canvas-focus) {
+  grid-template-rows: 44px minmax(0, 1fr) 24px;
+}
+/* 顶栏只留页名与操作，不再重复「本批文件 · 图片矫正」；窄档同时收掉顶行页码。 */
+.ab-scope .app.is-imagefix:not(.is-canvas-focus) .hello { display: none; }
+.ab-scope .app.is-imagefix.is-compact:not(.is-canvas-focus) .ab-scan-topstate { display: none; }
+.ab-scope .app.is-imagefix:not(.is-canvas-focus) .ab-scan-preview {
+  padding: 8px 10px 10px;
+}
+.ab-scope .app.is-imagefix:not(.is-canvas-focus) .ab-tidy-stats {
+  padding: 3px 6px;
+  margin-bottom: 2px;
+}
+.ab-scope .app.is-imagefix:not(.is-canvas-focus) .ab-scan-topline { min-height: 30px; }
+.ab-scope .app.is-imagefix:not(.is-canvas-focus) .ab-edit-stage {
+  padding: 4px 10px 38px;
+}
+.ab-scope .app.is-imagefix:not(.is-canvas-focus) .ab-scan-meta {
+  padding: 0 2px 2px;
+}
+
+.ab-scope .app.is-imagefix.is-canvas-focus {
+  margin: 0;
+  height: 100dvh;
+  padding: 0;
+  row-gap: 0;
+  border-radius: 0;
+  grid-template-rows: 0 minmax(0, 1fr) 0;
+}
+.ab-scope .app.is-imagefix.is-canvas-focus .topbar,
+.ab-scope .app.is-imagefix.is-canvas-focus .statusbar,
+.ab-scope .app.is-imagefix.is-canvas-focus .splitter {
+  display: none;
+}
+.ab-scope .app.is-imagefix.is-canvas-focus .ab-scan-preview {
+  padding: 6px 8px 8px;
+}
+.ab-scope .app.is-imagefix.is-canvas-focus .ab-tidy-stats {
+  padding: 3px 6px;
+  margin-bottom: 2px;
+}
+.ab-scope .app.is-imagefix.is-canvas-focus .ab-scan-topline { min-height: 30px; }
+.ab-scope .app.is-imagefix.is-canvas-focus .ab-edit-stage {
+  padding: 4px 10px 38px;
+}
+.ab-scope .app.is-imagefix.is-canvas-focus .ab-scan-meta {
+  padding: 0 2px 2px;
+}
+
+/* 画布工具条里的最大化按钮：图标态，不抢「确认校正」的主操作。 */
+.ab-scope .ab-canvas-max-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+}
+.ab-scope .ab-canvas-max-btn:hover { background: var(--surface-control-hover); color: var(--ink); }
+.ab-scope .ab-canvas-max-btn.is-on {
+  background: var(--teal-soft);
+  color: var(--teal-deep);
+}
+.ab-scope .ab-canvas-max-btn .ic { width: 15px; height: 15px; }
+@media (max-width: 980px) {
+  .ab-scope .ab-canvas-max-btn { width: 26px; height: 30px; }
 }

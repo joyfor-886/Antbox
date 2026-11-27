@@ -314,6 +314,9 @@ export function CornerEditor({
   undoSuspended = false,
   onEditApplied,
   onConfirmed,
+  onCanvasStatus,
+  canvasFocus = false,
+  onToggleCanvasFocus,
 }: {
   page: ScanPage
   onChange: (quad: Quad) => void
@@ -341,6 +344,11 @@ export function CornerEditor({
   onEditApplied?: () => void
   /** 「确认校正」的成品真正落地后通知页面层：这一页的审核也一并完成。 */
   onConfirmed?: () => void
+  /** 把画布内的检测/吸附/操作提示交给页面层，放到画布外显示。 */
+  onCanvasStatus?: (status: string | null) => void
+  /** 画板最大化状态；只影响画布外壳，不改变校正逻辑。 */
+  canvasFocus?: boolean
+  onToggleCanvasFocus?: () => void
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const [active, setActive] = useState<number | null>(null)
@@ -1225,6 +1233,12 @@ export function CornerEditor({
   // 结果视图用的是成品尺寸；原图视图仍按原始照片比例。
   // 按住空格对比时强制走原图，且不渲染四角手柄。
   const showingResult = mode === "result" && !!resultUrl && !compare
+  const canvasStatus = !showingResult && (detecting || snapping || curveNote)
+    ? detecting ? "正在自动贴边…" : snapping ? "正在吸附纸边…" : curveNote
+    : null
+  useEffect(() => { onCanvasStatus?.(canvasStatus) }, [canvasStatus, onCanvasStatus])
+  useEffect(() => () => { onCanvasStatus?.(null) }, [onCanvasStatus])
+
   useEffect(() => {
     if (!showingResult) return
     setFoldMode(false)
@@ -1516,6 +1530,18 @@ export function CornerEditor({
           </span>
         ) : null}
         <div className="ab-edit-zoom" role="group" aria-label="画布缩放">
+          {onToggleCanvasFocus ? (
+            <button
+              type="button"
+              className={`ab-canvas-max-btn${canvasFocus ? " is-on" : ""}`}
+              aria-label={canvasFocus ? "退出画板最大化" : "画板最大化"}
+              aria-pressed={canvasFocus}
+              title={canvasFocus ? "退出画板最大化（Esc）" : "画板最大化：画布占满高度，侧栏保留"}
+              onClick={onToggleCanvasFocus}
+            >
+              <Icon name={canvasFocus ? "i-minimize" : "i-maximize"} />
+            </button>
+          ) : null}
           {resultUrl ? (
             <div className="ab-view-seg" role="group" aria-label="原图与校正结果">
               <button type="button" className={mode === "edit" ? "is-on" : ""} aria-pressed={mode === "edit"} onClick={showOriginal}>原图</button>
@@ -1540,11 +1566,6 @@ export function CornerEditor({
         </div>
       </div>
 
-      {!showingResult && (detecting || snapping || curveNote) ? (
-        <span className="ab-curve-hint" role="status">
-          {detecting ? "正在自动贴边…" : snapping ? "正在吸附纸边…" : curveNote}
-        </span>
-      ) : null}
     </div>
   )
 }
