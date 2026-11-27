@@ -1,7 +1,7 @@
 """字体族匹配：把 OCR 裁出的字形与系统字体渲染结果做软比对。
 
 只匹配页面字体下拉里已有的三档 CJK 族（黑/宋/楷），css 串与
-web/src/pages/BatchV17Page.tsx 的选项逐字一致 —— 匹配结果要能直接写回字段。
+web/src/pages/BatchPage.tsx 的选项逐字一致 —— 匹配结果要能直接写回字段。
 字体文件跨平台 glob 发现（macOS 系统目录 / Linux / Windows），不写死路径：
 PingFang 在新版 macOS 是按需资产，写死路径会在别的机器上静默失效。
 

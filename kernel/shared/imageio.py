@@ -170,7 +170,7 @@ class ImageResult:
 
 def _exif_orientation(im: Image.Image) -> int | None:
     """取 EXIF Orientation。微信常把 EXIF 整个剥掉，取不到是**正常情况**不是错误：
-    返回 None，方向交给 docscan 的文字行判定兜底（§F1/F5），绝不因此报错。
+    返回 None，方向交给 imagefix 的文字行判定兜底（§F1/F5），绝不因此报错。
     """
     try:
         return im.getexif().get(274)               # 274 = Orientation

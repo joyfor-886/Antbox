@@ -1,0 +1,282 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+
+import { duplexSheetCounts, enhanceParamDefaults, twoPassReadingOrder, type FoldLine, type Quad, type ScanCurves } from "@/lib/imagefix/contract"
+import {
+  artifactHandleOf,
+  derivePageRecipe,
+  filterImages,
+  humanizeKernelFailure,
+  reconcileDewarpModel,
+  resultPreviewOf,
+  sameQuad,
+  type RectifiedArtifact,
+  type ScanPage,
+} from "@/lib/imagefix/use-imagefix-workspace"
+import {
+  autoMapFields,
+  isSafeColumnKey,
+  matchRecordPhoto,
+  parseCsvText,
+} from "@/lib/batch/data"
+import type { BatchTemplateField } from "@/lib/batch/types"
+
+const QUAD_A: Quad = [[10, 10], [500, 10], [500, 700], [10, 700]]
+
+function makeArtifact(over: Partial<RectifiedArtifact> = {}): RectifiedArtifact {
+  return {
+    handleId: "sha256:rectified",
+    previewUrl: "data:image/jpeg;base64,rectified",
+    width: 500,
+    height: 700,
+    marginPx: 24,
+    marginOk: true,
+    contentCut: { x: 24, y: 24, w: 452, h: 652 },
+    contentCutRisk: false,
+    needsReview: false,
+    ...over,
+  }
+}
+
+function makePage(over: Partial<ScanPage> = {}): ScanPage {
+  return {
+    uid: "p1",
+    filename: "page1.jpg",
+    bytes: 1234,
+    localUrl: "blob:local",
+    status: "ready",
+    imageSize: { width: 600, height: 800 },
+    detectedQuad: QUAD_A,
+    quad: QUAD_A,
+    quadEdited: false,
+    flags: [],
+    needsReview: false,
+    rectified: makeArtifact(),
+    ...over,
+  }
+}
+
+test("artifactHandleOf and resultPreviewOf respect layer priority", () => {
+  const baseOnly = makePage({
+    rectified: makeArtifact({
+      dewarped: { handleId: "sha256:dewarp-noop", previewUrl: "data:noop", applied: false },
+    }),
+  })
+  assert.equal(artifactHandleOf(baseOnly), "sha256:rectified")
+  assert.equal(resultPreviewOf(baseOnly), "data:image/jpeg;base64,rectified")
+
+  const withDewarp = makePage({
+    rectified: makeArtifact({
+      dewarped: { handleId: "sha256:dewarp", previewUrl: "data:dewarp", applied: true },
+    }),
+  })
+  assert.equal(artifactHandleOf(withDewarp), "sha256:dewarp")
+  assert.equal(resultPreviewOf(withDewarp), "data:dewarp")
+
+  const withEnhance = makePage({
+    rectified: makeArtifact({
+      dewarped: { handleId: "sha256:dewarp", previewUrl: "data:dewarp", applied: true },
+      enhanced: { handleId: "sha256:enhanced", previewUrl: "data:enhanced", mode: "color", applied: true },
+    }),
+  })
+  assert.equal(artifactHandleOf(withEnhance), "sha256:enhanced")
+  assert.equal(resultPreviewOf(withEnhance), "data:enhanced")
+
+  const withErased = makePage({
+    rectified: makeArtifact({
+      enhanced: { handleId: "sha256:enhanced", previewUrl: "data:enhanced", mode: "color", applied: true },
+      erased: { handleId: "sha256:erased", previewUrl: "data:erased", applied: true },
+    }),
+  })
+  assert.equal(artifactHandleOf(withErased), "sha256:erased")
+  assert.equal(resultPreviewOf(withErased), "data:erased")
+
+  const erasedNotApplied = makePage({
+    rectified: makeArtifact({
+      enhanced: { handleId: "sha256:enhanced", previewUrl: "data:enhanced", mode: "color", applied: true },
+      erased: { handleId: "sha256:erased", previewUrl: "data:erased", applied: false },
+    }),
+  })
+  assert.equal(artifactHandleOf(erasedNotApplied), "sha256:enhanced")
+})
+
+test("sameQuad handles sub-pixel jitter within tolerance", () => {
+  const jittered: Quad = [[10.4, 9.7], [500.2, 10.1], [499.6, 700.3], [10.0, 699.8]]
+  const moved: Quad = [[12, 10], [500, 10], [500, 700], [10, 700]]
+  assert.equal(sameQuad(QUAD_A, jittered), true)
+  assert.equal(sameQuad(QUAD_A, moved), false)
+})
+
+test("derivePageRecipe produces raw, curves, quad, and null recipes accurately", () => {
+  const params = enhanceParamDefaults("auto")
+
+  const rawPage = makePage({
+    rectified: makeArtifact({
+      raw: true,
+      erased: { handleId: "sha256:erased", applied: true, brushStrokes: [{ points: [[1, 2]] }] },
+    }),
+  })
+  const rawRecipe = derivePageRecipe(rawPage, "shadow", params, "text")
+  assert.equal(rawRecipe?.kind, "raw")
+  assert.equal(rawRecipe?.enhance.mode, "photo")
+  assert.equal(rawRecipe?.dewarp.enabled, false)
+  assert.equal(rawRecipe?.erase?.handleId, "sha256:erased")
+
+  const curves: ScanCurves = {
+    top: [[0, 0], [50, 0]],
+    right: [[100, 0], [100, 100]],
+    bottom: [[100, 100], [0, 100]],
+    left: [[0, 100], [0, 0]],
+  }
+  const folds: FoldLine[] = [[[0, 50], [100, 50]]]
+  const curvesPage = makePage({
+    rectified: makeArtifact({
+      dewarped: { handleId: "sha256:c", applied: true, method: "manual", spatial: true, curves, folds },
+    }),
+  })
+  const curvesRecipe = derivePageRecipe(curvesPage, "contrast", params, "auto")
+  assert.equal(curvesRecipe?.kind, "curves")
+  assert.deepEqual(curvesRecipe?.curves, curves)
+  assert.deepEqual(curvesRecipe?.folds, folds)
+  assert.equal(curvesRecipe?.enhance.mode, "contrast")
+
+  const quadPage = makePage({
+    quadEdited: true,
+    rectified: makeArtifact({
+      dewarped: { handleId: "sha256:d", applied: true, method: "uvdoc" },
+      erased: { handleId: "sha256:e", applied: true, brushStrokes: [{ points: [[3, 4]] }] },
+    }),
+  })
+  const quadRecipe = derivePageRecipe(quadPage, "auto", params, "uvdoc")
+  assert.equal(quadRecipe?.kind, "quad")
+  assert.equal(quadRecipe?.quadEdited, true)
+  assert.equal(quadRecipe?.dewarp.enabled, true)
+  assert.equal(quadRecipe?.dewarp.method, "uvdoc")
+  assert.equal(quadRecipe?.erase?.handleId, "sha256:e")
+
+  const incomplete = makePage({ quad: null, rectified: null })
+  assert.equal(derivePageRecipe(incomplete, "auto", params, "auto"), null)
+})
+
+test("dewarp recipes keep the model actually used by each page", () => {
+  const params = enhanceParamDefaults("auto")
+  const page = makePage({
+    rectified: makeArtifact({
+      dewarped: {
+        handleId: "sha256:custom", applied: true, method: "uvdoc",
+        modelId: "custom-a", modelName: "门店展平", modelUsed: true,
+      },
+    }),
+  })
+  const recipe = derivePageRecipe(page, "auto", params, "auto", "custom-b")
+  assert.equal(recipe?.dewarp.modelId, "custom-a")
+  assert.equal(reconcileDewarpModel("custom-a", [{ id: "custom-a", name: "门店展平" }]), "custom-a")
+  assert.equal(reconcileDewarpModel("removed", [{ id: "custom-a", name: "门店展平" }]), "default")
+  assert.equal(reconcileDewarpModel("default", []), "default")
+})
+
+test("filterImages accepts supported formats, sorts naturally, and rejects unsupported files", () => {
+  const f10 = new File([""], "page 10.jpg", { type: "image/jpeg" })
+  const f2 = new File([""], "page 2.jpg", { type: "image/jpeg" })
+  const fHeic = new File([""], "photo.HEIC", { type: "" })
+  const fTxt = new File([""], "notes.txt", { type: "text/plain" })
+
+  const { keep, rejected } = filterImages([f10, fTxt, fHeic, f2])
+  assert.deepEqual(
+    keep.map((f) => f.name),
+    ["page 2.jpg", "page 10.jpg", "photo.HEIC"],
+  )
+  assert.equal(rejected.length, 1)
+  assert.match(rejected[0], /notes\.txt/)
+})
+
+test("humanizeKernelFailure strips technical jargon into store-friendly copy", () => {
+  const msg = humanizeKernelFailure({
+    code: "kernel_unreachable",
+    message: "fetch failed at http://127.0.0.1:26791",
+    retryable: true,
+  })
+  assert.ok(!msg.includes("127.0.0.1"))
+  assert.ok(!msg.includes("26791"))
+  assert.match(msg, /本地处理服务/)
+})
+
+test("parseCsvText handles quotes, newlines, BOM, and strips dangerous prototype keys", () => {
+  const csv = '\uFEFF姓名,__proto__,constructor,prototype,"备注,说明"\r\n张三,evil1,evil2,evil3,"第一行\n第二行"\r\n"李""四",a,b,c,正常'
+  const parsed = parseCsvText(csv)
+  assert.deepEqual(parsed.columns, ["姓名", "备注,说明"])
+  assert.equal(isSafeColumnKey("__proto__"), false)
+  assert.equal(isSafeColumnKey("constructor"), false)
+  assert.equal(isSafeColumnKey("姓名"), true)
+  assert.equal(parsed.rows.length, 2)
+  assert.deepEqual(parsed.rows[0], { "姓名": "张三", "备注,说明": "第一行\n第二行" })
+  assert.equal(parsed.rows[1]["姓名"], '李"四')
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed.rows[0], "__proto__"), false)
+})
+
+test("autoMapFields and matchRecordPhoto pair template fields and photos", () => {
+  const baseField = (over: Partial<BatchTemplateField> & Pick<BatchTemplateField, "key" | "type">): BatchTemplateField => ({
+    id: `f-${over.key}`,
+    xMm: 10,
+    yMm: 10,
+    wMm: 30,
+    hMm: 10,
+    rotationDeg: 0,
+    opacity: 1,
+    fontFamily: "sans-serif",
+    fontSizePt: 12,
+    fontWeight: 400,
+    color: "#111111",
+    align: "left",
+    valign: "top",
+    lineHeight: 1.2,
+    fit: "cover",
+    radiusMm: 0,
+    ...over,
+  })
+  const fields: BatchTemplateField[] = [
+    baseField({ key: "name", type: "text", label: "姓名" }),
+    baseField({ key: "avatar", type: "photo", label: "免冠照片", xMm: 50, wMm: 20, hMm: 30 }),
+  ]
+  const columns = ["姓名", "部门", "免冠照片(文件名)"]
+  const mapped = autoMapFields(fields, columns)
+  assert.equal(mapped.textMap.name, "姓名")
+  assert.equal(mapped.photoMap.avatar, "免冠照片(文件名)")
+
+  const photos = [
+    { name: "张三_销售部.jpg", file: new File([""], "张三_销售部.jpg") },
+    { name: "李四.png", file: new File([""], "李四.png") },
+  ]
+  const hit = matchRecordPhoto(
+    { "姓名": "张三", "部门": "销售部", "免冠照片(文件名)": "" },
+    { name: "姓名", dept: "部门" },
+    photos,
+    "{姓名}_{部门}\n{姓名}",
+    "免冠照片(文件名)",
+  )
+  assert.equal(hit.status, "ready")
+  assert.equal(hit.photo?.name, "张三_销售部.jpg")
+})
+
+test("duplexSheetCounts pairs pages as front/back and treats blank backs as simplex", () => {
+  assert.deepEqual(duplexSheetCounts([]), { sheets: 0, simplex: 0, duplex: 0 })
+  assert.deepEqual(duplexSheetCounts([false, true]), { sheets: 1, simplex: 1, duplex: 0 })
+  assert.deepEqual(duplexSheetCounts([false, false]), { sheets: 1, simplex: 0, duplex: 1 })
+  assert.deepEqual(duplexSheetCounts([false, true, false]), { sheets: 2, simplex: 2, duplex: 0 })
+  assert.deepEqual(duplexSheetCounts([false, false, false]), { sheets: 2, simplex: 1, duplex: 1 })
+})
+
+test("twoPassReadingOrder pairs fronts with reversed or same-order backs", () => {
+  assert.deepEqual(
+    twoPassReadingOrder(["f1", "f2", "b2", "b1"], "reversed"),
+    ["f1", "b1", "f2", "b2"],
+  )
+  assert.deepEqual(
+    twoPassReadingOrder(["f1", "f2", "b1", "b2"], "same"),
+    ["f1", "b1", "f2", "b2"],
+  )
+  assert.deepEqual(
+    twoPassReadingOrder(["f1", "f2", "f3", "b2", "b1"], "reversed"),
+    ["f1", "b1", "f2", "b2", "f3"],
+  )
+})

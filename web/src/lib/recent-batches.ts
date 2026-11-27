@@ -2,7 +2,7 @@
  * recent-batches.ts —— 侧栏「最近批次」：会话快照的落库、记录与恢复。
  *
  * 约定（用户已拍板）：
- *   - 会话内状态保持靠 App 级 workspace（use-idphoto-workspace / use-docscan-workspace）；
+ *   - 会话内状态保持靠 App 级 workspace（use-idphoto-workspace / use-imagefix-workspace）；
  *     这里只做「显式可找回」的批次记录（清空找回、换规格找回、跨模块长会话降级）。
  *   - 快照只存元数据 + 句柄 + 设置（JSON 可序列化），不存像素/objectURL。
  *   - 句柄 900s TTL 过期后恢复降级：行保留元数据，提示重新导入。
@@ -11,21 +11,21 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 
-import { useDocscanWorkspaceContext } from "@/lib/docscan/workspace-context"
+import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
 import { useIdphotoWorkspaceContext } from "@/lib/idphoto/idphoto-workspace-context"
-import type { DocscanBatchSnapshot, IdphotoBatchSnapshot } from "@/lib/batch-snapshot"
+import type { ImageFixBatchSnapshot, IdphotoBatchSnapshot } from "@/lib/batch-snapshot"
 
-export type { DocscanBatchSnapshot, IdphotoBatchSnapshot }
+export type { ImageFixBatchSnapshot, IdphotoBatchSnapshot }
 
 export type RecentBatch = {
   id: string
-  module: "idphoto" | "docscan"
+  module: "idphoto" | "imagefix"
   title: string
   itemCount: number
   startedAt: number
   recordedAt: number
   signature: string
-  payload: IdphotoBatchSnapshot | DocscanBatchSnapshot
+  payload: IdphotoBatchSnapshot | ImageFixBatchSnapshot
 }
 
 const KEY = "ant:toolbox:recent-batches:v1"
@@ -36,7 +36,9 @@ function sanitizeRecord(value: unknown): RecentBatch | null {
   if (typeof value !== "object" || value === null) return null
   const v = value as Record<string, unknown>
   if (typeof v.id !== "string" || typeof v.module !== "string") return null
-  if (v.module !== "idphoto" && v.module !== "docscan") return null
+  // 旧记录把图片矫正记为 docscan；读取时迁移，不丢历史。
+  const moduleRaw = v.module === "docscan" ? "imagefix" : v.module
+  if (moduleRaw !== "idphoto" && moduleRaw !== "imagefix") return null
   if (typeof v.title !== "string" || typeof v.signature !== "string") return null
   const itemCount = typeof v.itemCount === "number" ? v.itemCount : 0
   const startedAt = typeof v.startedAt === "number" ? v.startedAt : 0
@@ -44,7 +46,7 @@ function sanitizeRecord(value: unknown): RecentBatch | null {
   const payload = typeof v.payload === "object" && v.payload !== null ? v.payload : null
   if (!payload) return null
   return {
-    id: v.id, module: v.module, title: v.title, itemCount,
+    id: v.id, module: moduleRaw, title: v.title.startsWith("试卷扫描") ? `图片矫正${v.title.slice(4)}` : v.title, itemCount,
     startedAt, recordedAt, signature: v.signature,
     payload: payload as RecentBatch["payload"],
   }
@@ -105,12 +107,12 @@ export function removeRecentBatch(id: string): void {
 }
 
 /** 两类快照的首项 uid（结构不同，这里做一次类型收窄）。 */
-function firstUidOf(payload: IdphotoBatchSnapshot | DocscanBatchSnapshot): string | null {
+function firstUidOf(payload: IdphotoBatchSnapshot | ImageFixBatchSnapshot): string | null {
   if ("items" in payload) return payload.items[0]?.uid ?? null
   return payload.pages[0]?.uid ?? null
 }
 
-function itemCountOf(payload: IdphotoBatchSnapshot | DocscanBatchSnapshot): number {
+function itemCountOf(payload: IdphotoBatchSnapshot | ImageFixBatchSnapshot): number {
   return "items" in payload ? payload.items.length : payload.pages.length
 }
 
@@ -141,14 +143,14 @@ function newId(): string {
  */
 export function recordBatchNow(
   module: RecentBatch["module"],
-  payload: IdphotoBatchSnapshot | DocscanBatchSnapshot,
+  payload: IdphotoBatchSnapshot | ImageFixBatchSnapshot,
 ): void {
   const itemCount = itemCountOf(payload)
   if (itemCount === 0) return
   const now = Date.now()
   const title = "items" in payload
     ? `证件照 · ${payload.specLabel} · ${itemCount} 张`
-    : `试卷扫描 · ${itemCount} 页`
+    : `图片矫正 · ${itemCount} 页`
   upsertRecord({
     id: newId(),
     module,
@@ -164,10 +166,10 @@ export function recordBatchNow(
 /** 路由切走时把有内容的工作会话落成最近批次。挂在 WorkspaceProviders 内。 */
 export function BatchRecorder() {
   const idphoto = useIdphotoWorkspaceContext()
-  const docscan = useDocscanWorkspaceContext()
+  const imagefix = useImageFixWorkspaceContext()
   const location = useLocation()
   const prevPathRef = useRef(location.pathname)
-  const lastSigRef = useRef<{ idphoto?: string; docscan?: string }>({})
+  const lastSigRef = useRef<{ idphoto?: string; imagefix?: string }>({})
 
   useEffect(() => {
     const prev = prevPathRef.current
@@ -180,12 +182,12 @@ export function BatchRecorder() {
       if (lastSigRef.current.idphoto === snap.signature) return
       lastSigRef.current.idphoto = snap.signature
       recordBatchNow("idphoto", snap)
-    } else if (prev === "/toolbox/docscan" || prev === "/toolbox/print") {
-      if (docscan.pages.length === 0) return
-      const snap = docscan.buildSnapshot()
-      if (lastSigRef.current.docscan === snap.signature) return
-      lastSigRef.current.docscan = snap.signature
-      recordBatchNow("docscan", snap)
+    } else if (prev === "/toolbox/imagefix" || prev === "/toolbox/print") {
+      if (imagefix.pages.length === 0) return
+      const snap = imagefix.buildSnapshot()
+      if (lastSigRef.current.imagefix === snap.signature) return
+      lastSigRef.current.imagefix = snap.signature
+      recordBatchNow("imagefix", snap)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname])
@@ -206,17 +208,17 @@ export function useRecentBatches() {
   const recordsNow = useSyncExternalStore(subscribeRecentBatches, getRecentBatches)
   const navigate = useNavigate()
   const idphoto = useIdphotoWorkspaceContext()
-  const docscan = useDocscanWorkspaceContext()
+  const imagefix = useImageFixWorkspaceContext()
 
   const restore = useCallback((record: RecentBatch) => {
     if (record.module === "idphoto") {
       navigate("/toolbox/idphoto")
       void idphoto.restoreBatch(record.payload as IdphotoBatchSnapshot)
     } else {
-      navigate("/toolbox/docscan")
-      void docscan.restoreBatch(record.payload as DocscanBatchSnapshot)
+      navigate("/toolbox/imagefix")
+      void imagefix.restoreBatch(record.payload as ImageFixBatchSnapshot)
     }
-  }, [navigate, idphoto, docscan])
+  }, [navigate, idphoto, imagefix])
 
   const remove = useCallback((record: RecentBatch) => {
     removeRecentBatch(record.id)

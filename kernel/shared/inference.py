@@ -7,13 +7,14 @@
     outs = sess.run({sess.input_names[0]: x})            # numpy 进 / numpy 出，后端不可见
 
 接口刻意不长成 onnxruntime 专属：`open_algorithm()` 把一段纯 OpenCV 管线包成同一个形状
-（§6.8 明确「彩色/黑白判定 + 增强」这一环不需要模型），docscan 将来接 NCNN·TFLite 时
+（§6.8 明确「彩色/黑白判定 + 增强」这一环不需要模型），imagefix 将来接 NCNN·TFLite 时
 只换 `open_model` 内部的分派，调用方一行不改。**但也没有为此铺一套抽象层矩阵** ——
 一条封装 + 一个探测函数，多了就是债。
 """
 
 import dataclasses
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -57,7 +58,12 @@ class ProviderPlan:
     available: tuple[str, ...] = ()
     requested: tuple[str, ...] = ()
     fell_back: bool = False
+    # `reasons` 是给人看的全部说明（含"已屏蔽云端 EP"这类**正常**信息），
+    # `downgrades` 只放**真的降了档**的原因。旧实现拿 reasons 直接当降级依据，
+    # 结果装了 onnxruntime 1.31（默认列 AzureEP）的机器上每次都是 fell_back=True，
+    # /api/status 出现「ok、无 problems、却已降级」的自相矛盾。
     reasons: tuple[str, ...] = ()
+    downgrades: tuple[str, ...] = ()
     backend: str = "onnxruntime"
     backend_version: str | None = None
 
@@ -65,6 +71,7 @@ class ProviderPlan:
         return {"prefer": self.prefer, "tier": self.tier, "providers": list(self.chosen),
                 "available": list(self.available), "requested": list(self.requested),
                 "fell_back": self.fell_back, "reasons": list(self.reasons),
+                "downgrades": list(self.downgrades),
                 "backend": self.backend, "backend_version": self.backend_version}
 
 
@@ -92,26 +99,28 @@ def detect_providers(prefer: str | None = None, *, ort_module=None) -> ProviderP
     """探测后端与 provider。**任何异常都只降级、不抛出** —— 探测挂了不等于产品挂了。"""
     eff, requested, tier = _resolve_prefer(prefer)
     reasons: list[str] = []
+    downgrades: list[str] = []
 
     if ort_module is None:
         try:
             import onnxruntime as ort_module          # noqa: N817
         except Exception as ex:                        # noqa: BLE001 - 后端缺席是状态，不是 bug
+            msg = (f"onnxruntime 不可用（{type(ex).__name__}: {ex}）；"
+                   "依赖模型的本次调用不可用，内核继续跑")
             return ProviderPlan(prefer=eff, tier="none", chosen=(), requested=requested,
-                                fell_back=True,
-                                reasons=(f"onnxruntime 不可用（{type(ex).__name__}: {ex}）；"
-                                         "依赖模型的本次调用不可用，内核继续跑",))
+                                fell_back=True, reasons=(msg,), downgrades=(msg,))
 
     try:
         available = tuple(ort_module.get_available_providers())
     except Exception as ex:                        # noqa: BLE001 - 探测本身会挂（EP 初始化崩）
+        msg = (f"provider 探测失败（{type(ex).__name__}: {ex}）；"
+               "已放弃自动选档，调用方需显式指定 provider")
         return ProviderPlan(prefer=eff, tier="none", chosen=(), requested=requested,
-                            fell_back=True,
-                            reasons=(f"provider 探测失败（{type(ex).__name__}: {ex}）；"
-                                     "已放弃自动选档，调用方需显式指定 provider",))
+                            fell_back=True, reasons=(msg,), downgrades=(msg,))
     usable = tuple(p for p in available if p not in CLOUD_PROVIDERS)
     blocked = tuple(p for p in available if p in CLOUD_PROVIDERS)
     if blocked:
+        # 只记进 reasons（正常的安全状态），不进 downgrades：屏蔽云端 EP 不是降级。
         reasons.append(f"已屏蔽云端 provider（产品路径禁止外发网络）：{', '.join(blocked)}")
 
     accel = tuple(p for p in usable if p in ACCEL_PROVIDERS)
@@ -120,7 +129,9 @@ def detect_providers(prefer: str | None = None, *, ort_module=None) -> ProviderP
     if tier == "cpu":
         chosen = cpu_tail
         if not chosen:
-            reasons.append("CPU EP 不在可用列表里，交给 onnxruntime 自选")
+            msg = "CPU EP 不在可用列表里，交给 onnxruntime 自选"
+            reasons.append(msg)
+            downgrades.append(msg)
     elif tier in ("gpu", "auto"):
         if accel:
             chosen = accel + tuple(p for p in cpu_tail if p not in accel)
@@ -128,19 +139,26 @@ def detect_providers(prefer: str | None = None, *, ort_module=None) -> ProviderP
                 reasons.append(f"auto：探测到硬件加速 EP {accel[0]}，走 GPU 档")
         else:
             chosen = cpu_tail
-            reasons.append("请求 GPU 档但本机没有硬件加速 EP（无独显），已自动降级到 CPU "
-                           "—— 功能仍可用只是更慢（§6.5 降级档 / §6.8 下限档）")
+            msg = ("请求 GPU 档但本机没有硬件加速 EP（无独显），已自动降级到 CPU "
+                   "—— 功能仍可用只是更慢（§6.5 降级档 / §6.8 下限档）")
+            reasons.append(msg)
+            downgrades.append(msg)
     else:  # explicit：只认调用方点名的 EP，本机没有的就丢掉并说明，最后兜一层 CPU
         hit = tuple(p for p in requested if p in usable)
         gone = tuple(p for p in requested if p not in usable)
         if gone:
-            reasons.append(f"点名的 provider 本机没有，已忽略：{', '.join(gone)}")
+            msg = f"点名的 provider 本机没有，已忽略：{', '.join(gone)}"
+            reasons.append(msg)
+            downgrades.append(msg)
         chosen = hit + tuple(p for p in cpu_tail if p not in hit)
         if not hit and tier == "explicit":
-            reasons.append("没有可用 provider，已降级为 CPU；结果与 GPU 档不保证逐位一致")
+            msg = "没有可用 provider，已降级为 CPU；结果与 GPU 档不保证逐位一致"
+            reasons.append(msg)
+            downgrades.append(msg)
 
     return ProviderPlan(prefer=eff, requested=requested, available=available,
-                        chosen=tuple(chosen), reasons=tuple(reasons), fell_back=bool(reasons),
+                        chosen=tuple(chosen), reasons=tuple(reasons),
+                        downgrades=tuple(downgrades), fell_back=bool(downgrades),
                         tier="gpu" if any(p in ACCEL_PROVIDERS for p in chosen) else
                              ("cpu" if chosen else "none"),
                         backend_version=getattr(ort_module, "__version__", None))
@@ -168,15 +186,18 @@ class SessionInfo:
 
 
 _SESSIONS: dict[str, "InferenceSession"] = {}
+_SESSIONS_LOCK = threading.Lock()
 
 
 def cache_info() -> list[str]:
     """会话缓存是 idphoto 既有行为，别丢：BiRefNet 224MB 重复加载会直接把内存峰值顶穿 §6.5。"""
-    return sorted(_SESSIONS)
+    with _SESSIONS_LOCK:
+        return sorted(_SESSIONS)
 
 
 def reset_cache() -> None:
-    _SESSIONS.clear()
+    with _SESSIONS_LOCK:
+        _SESSIONS.clear()
 
 
 class WeightMissing(FileNotFoundError):
@@ -256,56 +277,68 @@ def open_model(weight, *, module: str | None = None, prefer: str | None = None,
             extra={"why": _why_for(name, module), "reason": "权重不在位"}))
 
     key = f"{path}|{','.join(plan.chosen)}"
-    if cache and key in _SESSIONS:
-        return _SESSIONS[key]
 
-    try:
-        import onnxruntime as ort                      # noqa: N813
-    except Exception as ex:                            # noqa: BLE001
-        return InferenceSession(SessionInfo(kind="model", weight=str(path), ready=False,
-                                            backend="onnxruntime",
-                                            detail=f"onnxruntime 不可用：{type(ex).__name__}: {ex}",
-                                            plan=plan))
-
-    def _new(p: ProviderPlan):
-        return ort.InferenceSession(str(path), sess_options=sess_options,
-                                    providers=list(p.chosen) or None)
-
-    try:
-        raw = _new(plan)
-    except Exception as ex:                            # noqa: BLE001
-        # 按 GPU EP 建会话失败（驱动缺失/显存不足）必须自动回退 CPU，
-        # 且「回退过」这件事留在 plan.reasons 里可见，不许静默换档。
-        fb = detect_providers("cpu")
-        plan = dataclasses.replace(
-            fb, fell_back=True,
-            reasons=fb.reasons + (f"按 {plan.chosen or ('（无）',)} 建会话失败"
-                                  f"（{type(ex).__name__}: {ex}），已回退 CPU 档",))
+    def _build_session() -> InferenceSession:
+        nonlocal plan
         try:
-            raw = _new(plan)
-        except Exception as ex2:                       # noqa: BLE001
+            import onnxruntime as ort                  # noqa: N813
+        except Exception as ex:                        # noqa: BLE001
             return InferenceSession(SessionInfo(kind="model", weight=str(path), ready=False,
                                                 backend="onnxruntime",
-                                                detail=f"会话创建失败：{type(ex2).__name__}: {ex2}",
+                                                detail=f"onnxruntime 不可用：{type(ex).__name__}: {ex}",
                                                 plan=plan))
 
-    io = tuple((i.name, tuple(int(x) if isinstance(x, int) else -1 for x in i.shape),
-                _dtype(i.type)) for i in raw.get_inputs())
-    oo = tuple((o.name, tuple(int(x) if isinstance(x, int) else -1 for x in o.shape),
-                _dtype(o.type)) for o in raw.get_outputs())
+        def _new(p: ProviderPlan):
+            # 绝不给 onnxruntime 传 None 让它自选：在某些构建里自选会落到
+            # AzureExecutionProvider（云端）。chosen 为空时显式锁 CPU；CPU 不可用
+            # 就该失败，而不是悄悄改用云端。
+            return ort.InferenceSession(str(path), sess_options=sess_options,
+                                        providers=list(p.chosen) or [CPU_EP])
 
-    def _run(feeds, _s=raw, _io=io):
-        if isinstance(feeds, dict):
-            return _s.run(None, {k: np.asarray(v) for k, v in feeds.items()})
-        return _s.run(None, {i.name: np.asarray(v) for i, v in zip(_io, feeds)})
+        try:
+            raw = _new(plan)
+        except Exception as ex:                        # noqa: BLE001
+            # 按 GPU EP 建会话失败（驱动缺失/显存不足）必须自动回退 CPU，
+            # 且「回退过」这件事留在 plan.reasons 里可见，不许静默换档。
+            fb = detect_providers("cpu")
+            msg = (f"按 {plan.chosen or ('（无）',)} 建会话失败"
+                   f"（{type(ex).__name__}: {ex}），已回退 CPU 档")
+            plan = dataclasses.replace(
+                fb, fell_back=True,
+                reasons=fb.reasons + (msg,),
+                downgrades=fb.downgrades + (msg,))
+            try:
+                raw = _new(plan)
+            except Exception as ex2:                   # noqa: BLE001
+                return InferenceSession(SessionInfo(kind="model", weight=str(path), ready=False,
+                                                    backend="onnxruntime",
+                                                    detail=f"会话创建失败：{type(ex2).__name__}: {ex2}",
+                                                    plan=plan))
 
-    sess = InferenceSession(SessionInfo(
-        kind="model", weight=str(path), backend="onnxruntime", ready=True, detail=str(path),
-        plan=plan, inputs=io, outputs=oo,
-        extra={"cached": cache, "sessions_cached": len(_SESSIONS) + 1}), _run)
-    if cache:
-        _SESSIONS[key] = sess
-    return sess
+        io = tuple((i.name, tuple(int(x) if isinstance(x, int) else -1 for x in i.shape),
+                    _dtype(i.type)) for i in raw.get_inputs())
+        oo = tuple((o.name, tuple(int(x) if isinstance(x, int) else -1 for x in o.shape),
+                    _dtype(o.type)) for o in raw.get_outputs())
+
+        def _run(feeds, _s=raw, _io=io):
+            if isinstance(feeds, dict):
+                return _s.run(None, {k: np.asarray(v) for k, v in feeds.items()})
+            return _s.run(None, {i.name: np.asarray(v) for i, v in zip(_io, feeds)})
+
+        return InferenceSession(SessionInfo(
+            kind="model", weight=str(path), backend="onnxruntime", ready=True, detail=str(path),
+            plan=plan, inputs=io, outputs=oo,
+            extra={"cached": cache, "sessions_cached": len(_SESSIONS) + (1 if cache else 0)}), _run)
+
+    if not cache:
+        return _build_session()
+    with _SESSIONS_LOCK:
+        if key in _SESSIONS:
+            return _SESSIONS[key]
+        sess = _build_session()
+        if sess.ready:
+            _SESSIONS[key] = sess
+        return sess
 
 
 def open_algorithm(fn: Callable, *, name: str = "pure",
@@ -343,7 +376,7 @@ def _dtype(t: str) -> str:
 def status(prefer: str | None = None) -> dict:
     """给 CLI/宿主自检用：后端与 provider 的探测结果（含降级说明），不加载任何权重。"""
     plan = detect_providers(prefer)
-    return {"plan": plan.describe(), "sessions_cached": list(_SESSIONS.keys()),
+    return {"plan": plan.describe(), "sessions_cached": cache_info(),
             "weights": paths.weights_status(),
             "default_prefer": DEFAULT_PREFER,
             "env_override": {ENV_PREFER: os.environ.get(ENV_PREFER),

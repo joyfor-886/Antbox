@@ -5,9 +5,9 @@
  */
 import type { BeautyPreset } from "@/lib/idphoto/style"
 import type { AutoCrop, PhotoAdjust, PhotoBg, PhotoMaster, PrepareData } from "@/lib/idphoto/compose"
-import type { DetectReason, EnhanceParams, EnhancePreset, ImageDims, Quad } from "@/lib/docscan/contract"
-import type { LayoutSettings, RectifiedArtifact } from "@/lib/docscan/use-docscan-workspace"
-import type { SheetSlots } from "@/v17/IdPhotoSheet"
+import type { DetectReason, EnhanceParams, EnhancePreset, ImageDims, Quad } from "@/lib/imagefix/contract"
+import type { LayoutSettings, RectifiedArtifact } from "@/lib/imagefix/use-imagefix-workspace"
+import type { SheetSlots } from "@/ui/IdPhotoSheet"
 
 export type IdphotoBatchSnapshot = {
   signature: string
@@ -32,7 +32,7 @@ export type IdphotoBatchSnapshot = {
   customGrad?: { from: string; to: string; dir: "vertical" | "radial" }
 }
 
-export type DocscanBatchSnapshot = {
+export type ImageFixBatchSnapshot = {
   signature: string
   settings: LayoutSettings
   /** 恢复批次时沿用当时的增强档位；旧快照没有这个字段，按自动处理。 */
@@ -41,6 +41,8 @@ export type DocscanBatchSnapshot = {
   enhanceParams?: EnhanceParams
   /** 各档记住的自定义参数（换档来回比较不丢）；旧快照没有就按 enhanceParams/默认兜底。 */
   enhanceParamsByMode?: Partial<Record<EnhancePreset, EnhanceParams>>
+  /** 新页默认展平模型；各页实际模型仍保存在 rectified.dewarped 中。 */
+  dewarpModelId?: string | null
   pages: {
     uid: string
     filename: string
@@ -56,5 +58,9 @@ export type DocscanBatchSnapshot = {
     reason?: DetectReason
     needsReview: boolean
     rectified?: RectifiedArtifact | null
+    /** 空白三态与方向/翻正计数随快照保留；旧快照没有就按未检查处理。 */
+    blank?: { blank: boolean; category?: "blank" | "suspect" | "content"; confidence: number; coverage: number } | null
+    flipped?: boolean
+    orientation?: { suggestion: 0 | 180 | null; confidence: number; engine: string } | null
   }[]
 }

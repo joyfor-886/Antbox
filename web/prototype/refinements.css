@@ -1,0 +1,50 @@
+/* ==========================================================================
+   refinements: accessible names, menu focus, current-theme dot,
+   slightly stronger faint text, readable zoom label.
+   ========================================================================== */
+
+/* small text contrast: one step darker, hierarchy preserved */
+:root { --faint: #748b86; }
+:root[data-theme="black-gold"] { --faint: #8b887f; }
+:root[data-theme="pink"] { --faint: #947480; }
+:root[data-theme="blue"] { --faint: #768ba0; }
+
+/* current theme dot on the single theme trigger */
+.theme-trigger { position: relative; }
+.theme-current-dot {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--teal);
+  box-shadow: 0 0 0 1.5px var(--switch-inner, rgba(255, 255, 255, 0.92));
+  pointer-events: none;
+}
+
+/* readable zoom percentage */
+.thumb-level {
+  width: 32px;
+  font-size: 9px;
+}
+
+/* whole store row is one actionable control */
+.store-card {
+  width: 100%;
+  transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.store-card:hover { background: var(--surface-control); }
+.store-card:focus-visible { outline-offset: 2px; }
+
+/* theme menu options */
+.theme-option:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: -2px;
+}
+
+/* C-1 改判：打印/导出入口可用，不因待确认禁用 */
+.btn-print-entry { color: var(--ink-2); }
+.btn-print-entry:hover { background: var(--surface-control-hover); }
+
+.btn-print-entry { text-decoration: none; }

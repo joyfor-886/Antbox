@@ -73,11 +73,11 @@ def test_weights_are_split_per_module(module):
 def test_weight_lookup_finds_registered_dir(tmp_path):
     """三处查找链是既有行为：挂载的历史目录也要能命中。"""
     (tmp_path / "special.onnx").write_bytes(b"fake")
-    paths.register_weights_dir(tmp_path, "docscan")
+    paths.register_weights_dir(tmp_path, "imagefix")
     try:
-        assert paths.weight_path("special.onnx", "docscan") == tmp_path / "special.onnx"
+        assert paths.weight_path("special.onnx", "imagefix") == tmp_path / "special.onnx"
     finally:
-        paths._EXTRA_DIRS.remove((tmp_path.resolve(), "docscan"))
+        paths._EXTRA_DIRS.remove((tmp_path.resolve(), "imagefix"))
 
 
 def test_missing_weight_is_status_not_exception(tmp_path):

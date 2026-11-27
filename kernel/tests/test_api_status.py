@@ -44,41 +44,61 @@ def test_missing_weight_names_the_place_not_an_exception(report):
         assert "traceback" not in json.dumps(row)
 
 
-def test_provider_degradation_is_visible(report):
+def test_blocked_cloud_provider_is_not_reported_as_degradation(report):
+    """屏蔽 Azure EP 是**正常的安全状态**，不是降级。
+
+    旧断言把「Azure 被屏蔽」本身当成 `fell_back=True`：于是装了 onnxruntime 1.31
+    的机器（默认列 AzureEP）哪怕 CPU/CoreML 都好好的，也会一直显示「已降级」，
+    真正降级时反而没人信。现在 `fell_back` 只由 `downgrades` 驱动。
+    """
     plan = report["inference"]["plan"]
-    assert plan["fell_back"] is True          # Azure EP 被屏蔽本身就是「降级可见」
-    assert any("屏蔽" in r for r in plan["reasons"])
     assert "AzureExecutionProvider" not in plan["providers"]
-    assert report["provider_fell_back"] is True
+    assert any("屏蔽" in r for r in plan["reasons"])
+    if "AzureExecutionProvider" in plan["available"]:
+        assert plan["downgrades"] == []
+        assert plan["fell_back"] is False
+        assert report["provider_fell_back"] is False
+
+
+def test_real_degradation_stays_visible(monkeypatch):
+    """真降级（点名 GPU 但本机没有加速 EP）必须仍然可见，且原因只在 downgrades 里。"""
+    from kernel.shared import inference
+
+    monkeypatch.setattr(inference, "ACCEL_PROVIDERS", ())
+    plan = inference.detect_providers("gpu")
+    assert plan.fell_back is True
+    assert plan.downgrades                       # 有真降级原因
+    assert any("降级" in d for d in plan.downgrades)
+    assert set(plan.downgrades) <= set(plan.reasons)   # 降级原因是说明的子集
 
 
 def test_capability_domains_are_all_reported(report):
-    """三个能力域都要在报告里出现：idphoto 就绪、docscan 几何段已接线（M0）、
+    """三个能力域都要在报告里出现：idphoto 就绪、imagefix 几何段已接线（M0）、
     kernel 自述；送印由桌面壳接管，不再出现在内核能力清单里。"""
     by_module = {}
     for cap in report["capabilities"]:
         by_module.setdefault(cap["module"], []).append(cap["state"])
-    assert set(by_module) >= {"idphoto", "docscan", "kernel"}
+    assert set(by_module) >= {"idphoto", "imagefix", "kernel"}
     assert "print" not in by_module
     assert set(by_module["idphoto"]) == {"ready"}
     # detect/rectify/export_pdf/classify_enhance/dewarp/dewarp_curves 都是 ready
     #（拉直新增无模型文本行档，不再随 torch 缺席降级）；擦除/整页流水线仍是桩。
-    docscan = {c["ref"]: c["state"] for c in report["capabilities"] if c["module"] == "docscan"}
-    assert docscan["toolbox.docscan.detect@1.0"] == "ready"
-    assert docscan["toolbox.docscan.rectify@1.0"] == "ready"
-    assert docscan["toolbox.docscan.export_pdf@1.0"] == "ready"
-    assert docscan["toolbox.docscan.classify_enhance@1.0"] == "ready"
-    assert docscan["toolbox.docscan.dewarp@1.0"] == "ready"
-    assert docscan["toolbox.docscan.detect_curves@1.0"] == "ready"
-    assert docscan["toolbox.docscan.dewarp_curves@1.0"] == "ready"
+    imagefix = {c["ref"]: c["state"] for c in report["capabilities"] if c["module"] == "imagefix"}
+    assert imagefix["toolbox.imagefix.detect@1.0"] == "ready"
+    assert imagefix["toolbox.imagefix.rectify@1.0"] == "ready"
+    assert imagefix["toolbox.imagefix.export_pdf@1.0"] == "ready"
+    assert imagefix["toolbox.imagefix.classify_enhance@1.0"] == "ready"
+    assert imagefix["toolbox.imagefix.dewarp@1.0"] == "ready"
+    assert imagefix["toolbox.imagefix.detect_curves@1.0"] == "ready"
+    assert imagefix["toolbox.imagefix.dewarp_curves@1.0"] == "ready"
     # 擦除：C-2 五件配套已齐 → ready。
-    assert docscan["toolbox.docscan.erase_handwriting@1.0"] == "ready"
-    assert "not_implemented" in set(docscan.values()) and "ready" in set(docscan.values())
+    assert imagefix["toolbox.imagefix.erase_handwriting@1.0"] == "ready"
+    assert "not_implemented" in set(imagefix.values()) and "ready" in set(imagefix.values())
 
 
 def test_dewarp_is_ready_even_without_torch(report):
     """拉直不能再依赖 torch：文本行档无模型随包可用，能力清单必须一直是 ready。"""
-    dewarp = [c for c in report["capabilities"] if c["ref"] == "toolbox.docscan.dewarp@1.0"]
+    dewarp = [c for c in report["capabilities"] if c["ref"] == "toolbox.imagefix.dewarp@1.0"]
     assert len(dewarp) == 1, "拉直这条必须在册 —— 消失就等于装看不见"
     assert dewarp[0]["state"] == "ready"
     assert "text" in dewarp[0]["note"] or "文本行" in dewarp[0]["note"]

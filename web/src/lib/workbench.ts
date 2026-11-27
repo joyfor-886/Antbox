@@ -1,5 +1,5 @@
 /*
- * workbench.ts —— 两个工作面（证件照 / 试卷扫描）共用的「导入→队列→传引用」骨架逻辑。
+ * workbench.ts —— 两个工作面（证件照 / 图片矫正）共用的「导入→队列→传引用」骨架逻辑。
  *
  * M-1 只要求可达、不要求功能，所以这里做的是**真实可交互的空骨架**：
  *   - 选/拖文件后，走 kernel-client 的两步式：先 uploadImage 拿 ImageHandle（传引用），
@@ -29,7 +29,7 @@ export type QueueItem = {
   derived?: boolean
 };
 
-export type WorkfaceModule = "idphoto" | "docscan"
+export type WorkfaceModule = "idphoto" | "imagefix"
 
 let seq = 0
 function nextUid(): string {

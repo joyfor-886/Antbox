@@ -96,7 +96,7 @@ UI_EXCLUDES = [
 # torch 不是 UI 框架，它是一个**体积决策**，所以单独放这里、单独说清楚：
 # UVDoc 拉直**默认走 ONNX**（`uvdoc_best_model.onnx` + onnxruntime，都随包），torch 只服务
 # 开发机的 `.pkl` 回退（`uvdoc_net.py` 顶层 import torch，只有这条回退路需要它）。
-# 所以**默认包不带 torch 不影响拉直**：只要 `models\docscan\uvdoc_best_model.onnx` 在位即可。
+# 所以**默认包不带 torch 不影响拉直**：只要 `models\imagefix\uvdoc_best_model.onnx` 在位即可。
 # 摘掉 `uvdoc_net` 只是不想往包里塞一个「顶层 import torch 必然失败」的模块；`geometry`
 # 在函数内懒 import 且整段 try/except，摘掉无副作用。默认包因此少 700MB～1GB。
 # 真要开 pkl 回退：构建机装 torch 并 `set ANTTOOLBOX_PACK_TORCH=1`，别改代码。
@@ -130,7 +130,7 @@ def _kernel_modules():
     """kernel 全量子模块，去掉测试树与（默认档下去不掉的）torch 专属模块。
 
     必须整包收集：CLI 只 import `kernel.shared.*`，api/capabilities/engine 三条链之间
-    也没有把彼此拉齐的静态 import —— 不显式收，抠图、BiRefNet、docscan 就压根不在 exe 里，
+    也没有把彼此拉齐的静态 import —— 不显式收，抠图、BiRefNet、imagefix 就压根不在 exe 里，
     而构建照样"成功"。`kernel.api` / `kernel.capabilities` 后续长出什么都不用回来改这份 spec。
     """
     out = []
@@ -138,7 +138,7 @@ def _kernel_modules():
         tail = m.split(".")
         if any(h in m for h in TEST_HINTS) or tail[-1] in ("tests", "test"):
             continue
-        if not PACK_TORCH and m == "kernel.engine.docscan.uvdoc_net":
+        if not PACK_TORCH and m == "kernel.engine.imagefix.uvdoc_net":
             # 不带 torch 就别把「顶层 import torch 必然失败」的网络定义塞进包里。
             # geometry.py 是在函数内 import 它的，且整段包在 try/except 里，摘掉无副作用。
             continue
@@ -274,9 +274,9 @@ def _assert_engine_present(analysis):
             "kernel.engine.idphoto.matting", "kernel.engine.idphoto.face",
             "kernel.engine.idphoto.blur_check", "kernel.engine.idphoto.swap_bg",
             "kernel.capabilities", "kernel.api", "kernel.api.server", "kernel.api.handlers",
-            "kernel.capabilities.registry", "kernel.cli", "kernel.engine.docscan.geometry",
-            "kernel.engine.docscan.classical", "kernel.engine.docscan.quadmodel",
-            "kernel.engine.docscan.textdewarp",
+            "kernel.capabilities.registry", "kernel.cli", "kernel.engine.imagefix.geometry",
+            "kernel.engine.imagefix.classical", "kernel.engine.imagefix.quadmodel",
+            "kernel.engine.imagefix.textdewarp",
             "onnxruntime", "numpy", "PIL", "cv2"]
     if PACK_REMBG:
         must += ["rembg", "rembg.sessions", "pymatting"]
@@ -291,7 +291,7 @@ def _assert_engine_present(analysis):
 _assert_ui_free(a)
 _assert_engine_present(a)
 print(f"[{NAME}] torch 档：" + ("开（UVDoc pkl 回退可用，包体积翻倍；ONNX 档不受影响）" if PACK_TORCH else
-      "关（默认）—— UVDoc 拉直仍走 ONNX（需 models\\docscan\\uvdoc_best_model.onnx + onnxruntime），"
+      "关（默认）—— UVDoc 拉直仍走 ONNX（需 models\\imagefix\\uvdoc_best_model.onnx + onnxruntime），"
       "只失去 pkl+torch 回退；要开就装 torch 并 set ANTTOOLBOX_PACK_TORCH=1"))
 print(f"[{NAME}] rembg 档：" + ("开（birefnet 自带权重可用，含 numba/llvmlite/scipy/scikit-image）"
       if PACK_REMBG else

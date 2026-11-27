@@ -50,12 +50,8 @@ class Context:
     warnings: list = field(default_factory=list)
 
     # ── 句柄 → 像素 ────────────────────────────────────────────────────────
-    def image(self, ref, *, long_side: int | None = None) -> ImageRef:
-        """接受 `sha256:<hex>` 句柄。
-
-        **只接受句柄**：合同 §4.2 明写大图传引用不传内联，base64/路径都不是合法入参形态，
-        所以这里对非句柄字符串直接 BAD_REQUEST，并说清该怎么调，而不是「顺手兼容一下」。
-        """
+    def resolve_stored(self, ref):
+        """把传入的 `sha256:<hex>`（或 ImageHandle 字典）校验并解析成暂存对象，不解码像素。"""
         if isinstance(ref, dict) and isinstance(ref.get("id"), str):
             ref = ref["id"]                       # 页面把整个 ImageHandle 对象传过来也认
         if not isinstance(ref, str) or not ref.strip():
@@ -65,7 +61,15 @@ class Context:
                 "（形如 `sha256:<64hex>`）。不要把 base64 或本机路径塞进 input —— "
                 "A4@300dpi 单页内联就是 1.5MB 起，20 页批次是 30MB 量级的无谓编解码（§4.2）",
                 retryable=False, details={"got": type(ref).__name__})
-        stored = self.staging.resolve(ref)
+        return self.staging.resolve(ref)
+
+    def image(self, ref, *, long_side: int | None = None) -> ImageRef:
+        """接受 `sha256:<hex>` 句柄。
+
+        **只接受句柄**：合同 §4.2 明写大图传引用不传内联，base64/路径都不是合法入参形态，
+        所以这里对非句柄字符串直接 BAD_REQUEST，并说清该怎么调，而不是「顺手兼容一下」。
+        """
+        stored = self.resolve_stored(ref)
         try:
             res = imageio.open_image(stored.path, long_side=long_side)
         except imageio.ImageReadError as ex:
@@ -79,6 +83,16 @@ class Context:
                                      f"input 里必须带 `{key}`（图像句柄 id）", retryable=False,
                                      details={"required": [key]})
         return self.image(input[key], long_side=long_side)
+
+    def image_meta(self, ref) -> dict:
+        """只读图像头部元信息（宽、高、格式、DPI 估算），不解码全分辨率像素。"""
+        stored = self.resolve_stored(ref)
+        try:
+            info = imageio.describe(stored.path)
+        except Exception as ex:                        # noqa: BLE001
+            raise errors.KernelError("IMAGE_UNREADABLE", f"图像头部无法读取：{ex}",
+                                     retryable=False) from ex
+        return {"source_image": stored.id, "path": str(stored.path), **info}
 
     # ── 产物 → 句柄 ────────────────────────────────────────────────────────
     def put_artifact(self, path: Path | str, *, filename: str = "", mime: str = "",
@@ -102,7 +116,10 @@ class Context:
                                "CPUExecutionProvider 写死，这是 D-2 的回归锁；"
                                "prefer=gpu 目前只改本探测结果，不改 engine 内部会话。")
         if plan.fell_back:
-            self.warn("PROVIDER_FALLBACK", "; ".join(plan.reasons)[:400], tier=plan.tier)
+            # 只报**真的降了档**的原因；`reasons` 里混着「已屏蔽云端 EP」这类正常状态，
+            # 一并塞进警告会让满血机器也天天提示"已降级"。
+            self.warn("PROVIDER_FALLBACK",
+                      "; ".join(plan.downgrades or plan.reasons)[:400], tier=plan.tier)
         return info
 
     def warn(self, code: str, message: str, **details) -> None:

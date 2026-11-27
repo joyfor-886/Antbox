@@ -6,7 +6,7 @@
 
     python -m kernel.cli status
     python -m kernel.cli probe 一张图.jpg --long-side 2480
-    python -m kernel.cli run toolbox.docscan.scan --input a.jpg --json
+    python -m kernel.cli run toolbox.imagefix.scan --input a.jpg --json
 
 第一轮只有 status / probe 是真做的，`run` 是骨架：能力实现层 `kernel/capabilities/`
 还没接线，跑到这里就明确回「未接线」，不猜一个假结果出来。
@@ -26,7 +26,7 @@ from kernel.shared import KERNEL_VERSION, imageio, inference, naming, paths, pri
 CAPABILITIES = {
     "toolbox.idphoto.swap_bg": "证件照换底",
     "toolbox.idphoto.blur_check": "模糊预检",
-    "toolbox.docscan.scan": "试卷找边→校正→增强→导出",
+    "toolbox.imagefix.scan": "试卷找边→校正→增强→导出",
 }
 
 

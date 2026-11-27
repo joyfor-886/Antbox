@@ -1,6 +1,6 @@
 {
   "meta": {
-    "engine": "kernel/engine/docscan/classical.py（无模型：亮度掩膜 + Canny 轮廓 + Hough 直线矩形 三路候选，直线重拟合精化角点，按像素证据打分）",
+    "engine": "kernel/engine/imagefix/classical.py（无模型：亮度掩膜 + Canny 轮廓 + Hough 直线矩形 三路候选，直线重拟合精化角点，按像素证据打分）",
     "n_samples": 25,
     "corner_err_metric": "mean of 4 canonical-corner euclid dist vs GT px",
     "gt_source": "已迁移至 anttoolbox/samples/real（见 MANIFEST.json）",

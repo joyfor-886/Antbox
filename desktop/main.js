@@ -7,6 +7,7 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 
 const APP_NAME = '蚂蚁工具箱';
+const EXPECTED_KERNEL_VERSION = '0.1.0-m1';
 const KERNEL_ORIGIN = 'http://127.0.0.1:26791';
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
@@ -16,6 +17,9 @@ const RESOURCES = PACKAGED ? process.resourcesPath : path.join(__dirname, 'build
 
 let kernelProc = null;
 let kernelSpawned = false;
+let kernelRestartCount = 0;
+let kernelRestartTimer = null;
+let appQuitting = false;
 let staticServer = null;
 let mainWindow = null;
 
@@ -178,7 +182,8 @@ function probeKernel() {
   return new Promise((resolve) => {
     const req = http.get(`${KERNEL_ORIGIN}/api/status`, (res) => {
       res.resume();
-      resolve(res.statusCode === 200);
+      const ver = res.headers['x-anttoolbox-kernel'];
+      resolve(res.statusCode === 200 && Boolean(ver) && (!PACKAGED || ver === EXPECTED_KERNEL_VERSION));
     });
     req.on('error', () => resolve(false));
     req.setTimeout(900, () => {
@@ -277,7 +282,10 @@ function kernelPaths() {
 }
 
 async function ensureKernel() {
-  if (await probeKernel()) return { reused: true };
+  if (await probeKernel()) {
+    kernelRestartCount = 0;
+    return { reused: true };
+  }
   const { dir, bin } = kernelPaths();
   if (!bin) throw new Error(`安装包里找不到内核：${path.join(dir, IS_WIN ? 'anttoolbox-kernel.exe' : 'anttoolbox-kernel')}`);
   try {
@@ -286,7 +294,8 @@ async function ensureKernel() {
     console.warn('[kernel] chmod failed:', error.message);
   }
   let stderr = '';
-  kernelProc = spawn(bin, [], {
+  let kernelReady = false;
+  kernelProc = spawn(bin, PACKAGED ? ['--quiet'] : [], {
     cwd: dir,
     env: { ...process.env, PYTHONUNBUFFERED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -296,6 +305,7 @@ async function ensureKernel() {
   kernelProc.stderr.on('data', (data) => {
     const text = data.toString();
     stderr += text;
+    if (stderr.length > 4096) stderr = stderr.slice(-4096);
     process.stderr.write(`[kernel] ${text}`);
   });
   kernelProc.on('error', (error) => {
@@ -304,9 +314,30 @@ async function ensureKernel() {
   kernelProc.on('exit', (code, signal) => {
     console.log(`[kernel] exited code=${code} signal=${signal}`);
     kernelProc = null;
+    if (kernelReady && !appQuitting && !SMOKE && code !== 0 && kernelRestartCount < 5) {
+      const delay = Math.min(1000 * (2 ** kernelRestartCount), 10000);
+      kernelRestartCount += 1;
+      console.warn(`[kernel] crashed, scheduling restart #${kernelRestartCount} in ${delay}ms`);
+      if (kernelRestartTimer) clearTimeout(kernelRestartTimer);
+      kernelRestartTimer = setTimeout(() => {
+        ensureKernel()
+          .then(() => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents
+                .executeJavaScript("window.dispatchEvent(new CustomEvent('anttoolbox:kernel-restarted'))")
+                .catch(() => {});
+            }
+          })
+          .catch((err) => console.error('[kernel] auto-restart failed:', err));
+      }, delay);
+    }
   });
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (await probeKernel()) return { reused: false };
+    if (await probeKernel()) {
+      kernelReady = true;
+      kernelRestartCount = 0;
+      return { reused: false };
+    }
     if (!kernelProc) break;
     await sleep(300);
   }
@@ -498,7 +529,7 @@ app.whenReady().then(async () => {
     staticServer = server;
     const kernel = await ensureKernel();
     console.log(`[app] kernel ${kernel.reused ? 'reused' : 'spawned'}, web on ${port}`);
-    createWindow(`http://127.0.0.1:${port}/toolbox/idphoto`);
+    createWindow(`http://127.0.0.1:${port}/`);
   } catch (error) {
     console.error(error);
     dialog.showErrorBox(`${APP_NAME} 启动失败`, String(error && error.stack ? error.stack : error));
@@ -511,6 +542,11 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  appQuitting = true;
+  if (kernelRestartTimer) {
+    clearTimeout(kernelRestartTimer);
+    kernelRestartTimer = null;
+  }
   if (staticServer) {
     staticServer.close();
     staticServer = null;

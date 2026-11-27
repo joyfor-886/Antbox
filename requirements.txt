@@ -7,7 +7,7 @@
 #
 # 权重不走 pip，必须自己放到位（清单外的一律不进包，见 pack/assemble.py）：
 #   kernel\models\idphoto\    modnet.onnx  face_detection_yunet_2023mar.onnx  birefnet-general-lite.onnx
-#   kernel\models\docscan\    docquadnet256.ort（四角初值）  uvdoc_best_model.onnx（拉直）
+#   kernel\models\imagefix\    docquadnet256.ort（四角初值）  uvdoc_best_model.onnx（拉直）
 #                             uvdoc_best_model.pkl 只给带 torch 的开发回退，不进包
 # rembg 首次用会自己去 HuggingFace 拉 224MB，但本机要走 hf-mirror.com —— 手动放文件比让它下靠谱。
 
@@ -18,12 +18,12 @@ opencv-python-headless==5.0.0.93   # 找边/自检/增强全靠 cv2；要 headle
 onnxruntime==1.31.0                # 找边与抠图都直推 ONNX；rembg 不代装，必须显式列
 piexif==1.1.3                      # 只写 EXIF 的 dpi 字段
 pypdfium2==5.15.0                  # PDF 首页读取（§F1 / D-3）；许可 BSD-3 + 捆绑 PDFium/BSD-3、无 GPL，可随包
-pytest==8.3.4                      # kernel/tests（最近一次实跑 2026-11-06：461 collected / 458 passed / 3 skipped；skip=几何样张目录缺失 / GEO_BENCH 未开 / qlmanage 缺席，会随机器变化，别当固定值用）
+pytest==8.3.4                      # kernel/tests；测试数以实跑为准，别把某次输出写死进文档
 
 # ---- 可选档，默认不装 ----
 # rembg==2.0.85      —— 只为 birefnet-general-lite 这一个 session（单张精修档，224MB、慢 30–70 倍）。
 #                       缺席时 matting.weight_ready() 返回 False，界面显示「缺权重」而不是崩。
-# torch==2.x         —— 只服务 kernel/engine/docscan/uvdoc_net.py 的 pkl 回退（默认不用）。
+# torch==2.x         —— 只服务 kernel/engine/imagefix/uvdoc_net.py 的 pkl 回退（默认不用）。
 #                       UVDoc 拉直默认走 ONNX（uvdoc_best_model.onnx + onnxruntime），
 #                       所以默认包不带 torch 也能拉直，缺席只失去 pkl 回退这条老路。
 #                       要开回退：构建机装 torch 并 set ANTTOOLBOX_PACK_TORCH=1 再打，别改代码。

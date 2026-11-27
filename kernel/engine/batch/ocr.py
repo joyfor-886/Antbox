@@ -10,9 +10,11 @@ Vision 对 macOS 系统字体的召回更稳；两路都只回「文字 + 像素
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +23,9 @@ from kernel.api.errors import KernelError
 
 _RAPID = None
 _VISION_BIN: Path | None = None
+# 首跑编译 / 首次加载 RapidOCR 都可能被两个批量任务同时触发：
+# 并发 swiftc 写同一个输出路径会得到损坏的二进制，并发 RapidOCR() 会把模型加载两遍。
+_INIT_LOCK = threading.Lock()
 
 SWIFT_SOURCE = Path(__file__).with_name("vision_ocr.swift")
 
@@ -28,8 +33,10 @@ SWIFT_SOURCE = Path(__file__).with_name("vision_ocr.swift")
 def _rapid():
     global _RAPID
     if _RAPID is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _RAPID = RapidOCR()
+        with _INIT_LOCK:
+            if _RAPID is None:
+                from rapidocr_onnxruntime import RapidOCR
+                _RAPID = RapidOCR()
     return _RAPID
 
 
@@ -37,18 +44,24 @@ def _vision(rgb: np.ndarray) -> list[dict]:
     """系统 Vision 兜底：swift 脚本首跑编译成二进制缓存，之后直接 exec。"""
     global _VISION_BIN
     import cv2
-    if _VISION_BIN is None or not _VISION_BIN.exists():
-        cache = Path(tempfile.gettempdir()) / "anttoolbox-vision-ocr"
-        cache.mkdir(exist_ok=True)
-        binpath = cache / "vision_ocr"
-        if not binpath.exists():
-            proc = subprocess.run(["swiftc", "-O", str(SWIFT_SOURCE), "-o", str(binpath)],
-                                  capture_output=True, text=True, timeout=180)
-            if proc.returncode != 0:
-                raise KernelError("DEPENDENCY_MISSING",
-                                  "系统 Vision 兜底编译失败：" + proc.stderr[-300:],
-                                  retryable=False)
-        _VISION_BIN = binpath
+    with _INIT_LOCK:
+        if _VISION_BIN is None or not _VISION_BIN.exists():
+            cache = Path(tempfile.gettempdir()) / "anttoolbox-vision-ocr"
+            cache.mkdir(exist_ok=True)
+            binpath = cache / "vision_ocr"
+            if not binpath.exists():
+                # 先编到临时名再原子替换：编译中途崩溃时不会在缓存里留下半截二进制，
+                # 下次 `exists()` 为真就会直接 exec 一个坏文件。
+                tmp_bin = binpath.with_suffix(".tmp")
+                proc = subprocess.run(["swiftc", "-O", str(SWIFT_SOURCE), "-o", str(tmp_bin)],
+                                      capture_output=True, text=True, timeout=180)
+                if proc.returncode != 0:
+                    tmp_bin.unlink(missing_ok=True)
+                    raise KernelError("DEPENDENCY_MISSING",
+                                      "系统 Vision 兜底编译失败：" + proc.stderr[-300:],
+                                      retryable=False)
+                os.replace(tmp_bin, binpath)
+            _VISION_BIN = binpath
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as fh:
         tmp = Path(fh.name)
     try:

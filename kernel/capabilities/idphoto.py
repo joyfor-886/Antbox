@@ -38,9 +38,9 @@ from kernel.capabilities import idphoto_framing as framing_math
 from kernel.capabilities.registry import Registry
 from kernel.shared import imageio, inference, model_registry, paths
 
-_ONNX_SESSIONS: dict[tuple[str, int, int], object] = {}
+_ONNX_SESSIONS: dict[tuple[str, int, str], object] = {}
 _ONNX_LOCK = threading.Lock()
-_ONNX_VERIFIED: set[tuple[str, int, int]] = set()
+_ONNX_VERIFIED: set[tuple[str, int, str]] = set()
 
 MODEL_DEFAULT = "modnet"
 
@@ -874,15 +874,18 @@ def fit_size(ctx, input: dict) -> dict:
 
 # ── 注册 ───────────────────────────────────────────────────────────────────
 def _onnx_session(path: Path, expected_sha: str | None):
-    """按文件指纹缓存 ONNX 会话。模型由用户安装，跑之前对一次 SHA256。"""
+    """按**内容指纹**缓存 ONNX 会话。模型由用户安装，跑之前对一次 SHA256。
+
+    指纹是「首尾 64KB + 体积」，不是 mtime：mtime 可以 touch、可以伪造，旧实现
+    一旦命中就跳过复核，等于把「推理前必验」的承诺交给了时间戳。
+    """
     try:
-        stat = path.stat()
+        key = model_registry.weight_fingerprint(path)
     except OSError as ex:
         raise KernelError("WEIGHT_MISSING", f"模型文件读不到：{ex}", retryable=False) from ex
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
     if key not in _ONNX_VERIFIED:
         if expected_sha:
-            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+            actual = model_registry.sha256_file(path)
             if actual.lower() != str(expected_sha).lower():
                 raise KernelError("WEIGHT_MISSING",
                                   "模型文件 SHA256 与安装记录不一致，已拒绝运行；"
@@ -1042,7 +1045,8 @@ def register(reg: Registry) -> None:
             weights=(),
             input={"image": "句柄", "model": "modnet(默认)", "size": "目标尺寸，可选；用来估算修正放大倍数"},
             note="取景标尺走 head_geom（MODNet alpha 取头顶 + YuNet 人脸框底边取下巴），"
-                 "已不再依赖 retinaface；参考带是店内实测归纳，不是公告硬指标。判定只提示，不否决出图")
+                 "已不再依赖 retinaface；参考带是店内实测归纳，不是公告硬指标。判定只提示，不否决出图；"
+                 "前端已改走 prepare + 浏览器端合成，本能力保留供 CLI/兼容调用")
     reg.add(name="toolbox.idphoto.prepare", version="1", module="idphoto",
             title="取景母版（全分辨率透明前景 + 头部几何）", handler=prepare,
             weights=(),
@@ -1059,7 +1063,8 @@ def register(reg: Registry) -> None:
                    "size": "keep|一寸|二寸|小二|大一寸|宽x高", "fill": "0.72",
                    "headroom": "0.10", "shrink": "1", "post": "false",
                    "transparent": "false", "dpi": "300", "model": "modnet"},
-            note="反解前景 + 先取景再合成，都是 engine 原函数")
+            note="反解前景 + 先取景再合成，都是 engine 原函数；"
+                 "前端已改走 prepare + 浏览器端合成，本能力保留供 CLI/兼容调用")
     reg.add(name="toolbox.idphoto.compose", version="1", module="idphoto",
             title="按头高/留白取景出片（自然 / 一键修正 / 降级）", handler=compose,
             weights=(),
@@ -1071,8 +1076,9 @@ def register(reg: Registry) -> None:
                    "fill": "0.72（仅认不出头时降级用）", "headroom": "0.10（仅降级用）"},
             note="取景框按 head_geom（MODNet 头顶 + YuNet 下巴）量到的头高反推，左右按中轴居中；"
                  "传 head_ratio/top_margin 即一键修正。认不出头时退回人像包围盒取景，"
-                 "framing.known=false 如实带回。engine 的 matting/unmix/frame/over 原函数未改")
-    # 版本形态跟着本模块在册的七条走 `@1`（docscan 那组用 `@1.0` 是它自己的选择）：
+                 "framing.known=false 如实带回。engine 的 matting/unmix/frame/over 原函数未改；"
+                 "前端已改走 prepare + 浏览器端合成，本能力保留供 CLI/兼容调用")
+    # 版本形态跟着本模块在册的七条走 `@1`（imagefix 那组用 `@1.0` 是它自己的选择）：
     # 同一个 name 在页面上只对应一个版本串，别在 idphoto 里造出第三种写法。
     reg.add(name="toolbox.idphoto.upscale", version="1", module="idphoto",
             title="本地模型高清重绘（ONNX / BYOM）", handler=upscale, weights=(),

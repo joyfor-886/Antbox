@@ -24,7 +24,7 @@ else:
 
 MODELS_ROOT = APP_DIR / "models"
 
-MODULES = ("idphoto", "docscan")
+MODULES = ("idphoto", "imagefix")
 
 # 开发态 idphoto 的权重还在原目录里，M-1 期间靠 register_weights_dir 挂进来，
 # 让底座不必知道「证件照还没搬完」这件事；engine/idphoto 迁完后这行调用会消失。
@@ -38,12 +38,12 @@ EXPECTED_WEIGHTS: dict[str, list[tuple[str, str]]] = {
         ("face_detection_yunet_2023mar.onnx", "取景与眼区判定的人脸框/5 关键点，0.2MB，缺失则体检降级为未识别"),
         ("birefnet-general-lite.onnx", "可选：单张精修档 224MB，缺失不影响默认流程"),
     ],
-    "docscan": [],   # M-1 只建空壳，模型选型见 §6.8，M0 之后由 capabilities 登记
+    "imagefix": [],   # M-1 只建空壳，模型选型见 §6.8，M0 之后由 capabilities 登记
 }
 
 
 def models_dir(module: str | None = None, *, create: bool = False) -> Path:
-    """权重目录；按模块分子目录（models/idphoto/、models/docscan/）。"""
+    """权重目录；按模块分子目录（models/idphoto/、models/imagefix/）。"""
     d = MODELS_ROOT if module is None else MODELS_ROOT / module
     if create:
         d.mkdir(parents=True, exist_ok=True)

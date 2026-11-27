@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date as _date
 from io import BytesIO
 from pathlib import Path
+import zlib
 
 import numpy as np
 from PIL import Image
@@ -132,34 +133,26 @@ def compose_page(rgb, *, page: str = "a4", dpi: int = DEFAULT_DPI,
                              scaled=(fw < src_w or fh < src_h))
 
 
-def compose_sheet(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_DPI,
-                  margin_mm: float = DEFAULT_MARGIN_MM, gap_mm: float = 0.0,
-                  orientation: str = "keep") -> list[tuple[np.ndarray, list[Placement]]]:
-    """拼版 1合1 / 2合1，返回每张**物理页**的画布与其上各逻辑页的矩形。
-
-    2合1 由内核自己排，**不用 CUPS 的 `number-up`**：各家驱动的缩法不一样，
-    而 §F12 要求「预览与实际输出走同一渲染管线」—— 只有内核排出来的这一份
-    能同时当预览和打印输入。每张逻辑页仍各自守安全边距。
-    """
+def _iter_sheets(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_DPI,
+                 margin_mm: float = DEFAULT_MARGIN_MM, gap_mm: float = 0.0,
+                 orientation: str = "keep"):
+    """逐张物理页产出 `(canvas_ndarray, placements)`，供列表拼版和流式 PDF 导出共用。"""
     if nup not in NUP_CHOICES:
         raise ValueError(f"拼版只支持 {NUP_CHOICES}，收到 {nup}")
     m = check_margin(margin_mm)
-    imgs = list(pages)
-    if not imgs:
-        raise ValueError("没有任何页可合成")
     if nup == 1:
-        return [(c, [pl]) for c, pl in
-                (compose_page(im, page=page, dpi=dpi, margin_mm=m, orientation=orientation)
-                 for im in imgs)]
+        for im in pages:
+            c, pl = compose_page(im, page=page, dpi=dpi, margin_mm=m, orientation=orientation)
+            yield c, [pl]
+        return
 
     landscape = orientation == "landscape"
     pw, ph = page_px(page, dpi, landscape=landscape)
     mp, gap = margin_px(m, dpi), int(round(gap_mm / MM_PER_IN * dpi))
     slot_h = (ph - 2 * mp - gap) // 2
-    sheets = []
-    it = iter(imgs)
+    it = iter(pages)
     while True:
-        pair = [next(it, None), next(it, None) if nup == 2 else None]
+        pair = [next(it, None), next(it, None)]
         if pair[0] is None:
             break
         sheet = np.full((ph, pw, 3), 255, dtype=np.uint8)
@@ -175,36 +168,81 @@ def compose_sheet(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_D
             places.append(Placement((x, y, fw, fh), (pw, ph), mp,
                                     (arr.shape[1], arr.shape[0]), landscape,
                                     scaled=(fw < arr.shape[1] or fh < arr.shape[0])))
-        sheets.append((sheet, places))
+        yield sheet, places
+
+
+def compose_sheet(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_DPI,
+                  margin_mm: float = DEFAULT_MARGIN_MM, gap_mm: float = 0.0,
+                  orientation: str = "keep") -> list[tuple[np.ndarray, list[Placement]]]:
+    """拼版 1合1 / 2合1，返回每张**物理页**的画布与其上各逻辑页的矩形。
+
+    2合1 由内核自己排，**不用 CUPS 的 `number-up`**：各家驱动的缩法不一样，
+    而 §F12 要求「预览与实际输出走同一渲染管线」—— 只有内核排出来的这一份
+    能同时当预览和打印输入。每张逻辑页仍各自守安全边距。
+    """
+    sheets = list(_iter_sheets(pages, nup=nup, page=page, dpi=dpi,
+                               margin_mm=margin_mm, gap_mm=gap_mm,
+                               orientation=orientation))
+    if not sheets:
+        raise ValueError("没有任何页可合成")
     return sheets
 
 
 # ---------- PDF ----------
 
-def _page_image(item, *, dpi: int, quality: int) -> tuple[bytes, int, int, str]:
-    """页 → 已编码的 JPEG 字节。已是图片文件就**原样嵌入**（不重压缩、不二次缩放）。"""
+def _page_image(item, *, dpi: int, quality: int,
+                lossless: bool = False) -> tuple[bytes, int, int, str, str]:
+    """页 → 已编码的图像流字节与滤波器（DCTDecode / FlateDecode）。
+
+    已是 JPEG 文件（lossless=False 时）或已编码元组直接原样嵌入，不重压缩不缩放；
+    `lossless=True` 走 zlib 压缩原始像素（/FlateDecode），适合文字与细线为主的批量套打。
+    """
+    if isinstance(item, tuple):
+        if len(item) == 5 and isinstance(item[0], (bytes, bytearray)):
+            return bytes(item[0]), int(item[1]), int(item[2]), str(item[3]), str(item[4])
+        if len(item) == 4 and isinstance(item[0], (bytes, bytearray)):
+            return bytes(item[0]), int(item[1]), int(item[2]), str(item[3]), "DCTDecode"
     if isinstance(item, (str, Path)):
         p = Path(item)
         with Image.open(p) as im:
             cs = "DeviceGray" if im.mode == "L" else "DeviceRGB"
             w, h = im.size
+            if lossless:
+                converted = im.convert("L" if cs == "DeviceGray" else "RGB")
+                raw = zlib.compress(np.ascontiguousarray(np.asarray(converted)).tobytes(), level=6)
+                return raw, w, h, cs, "FlateDecode"
             if p.suffix.lower() in (".jpg", ".jpeg") and cs == "DeviceRGB":
-                return p.read_bytes(), w, h, cs
+                return p.read_bytes(), w, h, cs, "DCTDecode"
             buf = BytesIO()
             im.convert("L" if cs == "DeviceGray" else "RGB").save(
                 buf, "JPEG", quality=quality, dpi=(dpi, dpi))
-            return buf.getvalue(), w, h, cs
+            return buf.getvalue(), w, h, cs, "DCTDecode"
     arr = np.asarray(item)
     gray = arr.ndim == 2
-    a = arr if gray else _as_rgb(arr)
+    a = (arr if arr.dtype == np.uint8 else arr.astype(np.uint8)) if gray else _as_rgb(arr)
+    cs = "DeviceGray" if gray else "DeviceRGB"
+    if lossless:
+        raw = zlib.compress(np.ascontiguousarray(a).tobytes(), level=6)
+        return raw, a.shape[1], a.shape[0], cs, "FlateDecode"
     buf = BytesIO()
     Image.fromarray(a).save(buf, "JPEG", quality=quality, dpi=(dpi, dpi))
-    return buf.getvalue(), a.shape[1], a.shape[0], ("DeviceGray" if gray else "DeviceRGB")
+    return buf.getvalue(), a.shape[1], a.shape[0], cs, "DCTDecode"
+
+
+def page_image(item, *, dpi: int = DEFAULT_DPI, quality: int = imageio.JPEG_QUALITY,
+               lossless: bool = False) -> tuple[bytes, int, int, str, str]:
+    """`_page_image` 的公开入口：能力层拼整版 PDF（批量套打）时用它。
+
+    加这一层不是为了改名，是为了让 `kernel/capabilities/` 不必再伸手摸下划线函数 ——
+    私有函数随时可能改签名，跨层调用却没有编译期保护。
+    """
+    return _page_image(item, dpi=dpi, quality=quality, lossless=lossless)
 
 
 def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
            quality: int = imageio.JPEG_QUALITY, title: str | None = None,
-           page_mm: tuple[float, float] | None = None) -> Path:
+           page_mm: tuple[float, float] | None = None,
+           lossless: bool = False) -> Path:
     """把若干页（ndarray 或 JPEG/PNG 路径）合成一个 PDF。
 
     版面与边距在 `compose_page`/`compose_sheet` 里已经算完，这里**不再做任何缩放**：
@@ -212,11 +250,11 @@ def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
     就是 §F12 禁止的「二次缩放糊字」。
 
     `page_mm` 给定时用自定义纸张（宽mm, 高mm，10–2000）；不给时沿用 page 预设。
-    批量套打/拼版走这一条：浏览器先按目标纸张 @300dpi 拼好整版图，这里只写 PDF 壳。
+    `lossless=True` 用 FlateDecode 无损嵌入，适合批量套打/文字线稿。
     """
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    items = [_page_image(p, dpi=dpi, quality=quality) for p in pages]
+    items = [_page_image(p, dpi=dpi, quality=quality, lossless=lossless) for p in pages]
     if not items:
         raise ValueError("没有页可写 PDF")
 
@@ -248,10 +286,10 @@ def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
         # macOS Quartz 实测过：能打开、缩略图尺寸对，却是一片纯白。
         body = b"q %.6f 0 0 %.6f 0 0 cm /Im%d Do Q" % (wpt, hpt, i)
         objs.append(b"<< /Length %d >>\nstream\n" % len(body) + body + b"\nendstream")
-    for i, (raw, w, h, cs) in enumerate(items):
+    for i, (raw, w, h, cs, flt) in enumerate(items):
         objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
-                    b"/ColorSpace /%s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\n"
-                    b"stream\n" % (w, h, cs.encode(), len(raw)) + raw + b"\nendstream")
+                    b"/ColorSpace /%s /BitsPerComponent 8 /Filter /%s /Length %d >>\n"
+                    b"stream\n" % (w, h, cs.encode(), flt.encode(), len(raw)) + raw + b"\nendstream")
 
     buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
@@ -282,13 +320,24 @@ def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
 def export(pages, out, *, page: str = "a4", dpi: int = DEFAULT_DPI,
            margin_mm: float = DEFAULT_MARGIN_MM, nup: int = 1,
            orientation: str = "keep", title: str | None = None) -> dict:
-    """一条命令走完「归一 → 多页 → PDF」，返回每页的放置矩形（供质检与记录）。"""
-    sheets = compose_sheet(pages, nup=nup, page=page, dpi=dpi, margin_mm=margin_mm,
-                           orientation=orientation)
-    path = to_pdf([c for c, _ in sheets], out, dpi=dpi, page=page, title=title)
-    return {"pdf": str(path), "sheets": len(sheets),
-            "placements": [[p.as_dict() for p in pls] for _, pls in sheets],
-            "cropped": [p.as_dict() for _, pls in sheets for p in pls if not p.inside()]}
+    """一条命令走完「归一 → 多页 → PDF」，返回每页的放置矩形（供质检与记录）。
+
+    逐张合成后立即编码成 JPEG 字节再释放画布数组，避免多页批导出时同时把几十张
+    A4@300dpi 全分辨率 RGB（每张约 25MB）驻留在内存里。
+    """
+    encoded: list[tuple[bytes, int, int, str]] = []
+    placements: list[list[Placement]] = []
+    for canvas, pls in _iter_sheets(pages, nup=nup, page=page, dpi=dpi,
+                                    margin_mm=margin_mm, orientation=orientation):
+        encoded.append(_page_image(canvas, dpi=dpi, quality=imageio.JPEG_QUALITY))
+        del canvas
+        placements.append(pls)
+    if not encoded:
+        raise ValueError("没有任何页可合成")
+    path = to_pdf(encoded, out, dpi=dpi, page=page, title=title)
+    return {"pdf": str(path), "sheets": len(encoded),
+            "placements": [[p.as_dict() for p in pls] for pls in placements],
+            "cropped": [p.as_dict() for pls in placements for p in pls if not p.inside()]}
 
 
 def out_name(customer: str, when=None, index: int | str = 1, ext: str = "pdf") -> str:

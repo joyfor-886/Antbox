@@ -22,18 +22,105 @@ const ALIASES: Record<string, string[]> = {
   phone: ["phone", "电话", "手机号", "手机"],
 }
 
+export const MAX_TABLE_BYTES = 10 * 1024 * 1024 // 10 MiB
+export const MAX_TABLE_ROWS = 5000
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
+export function isSafeColumnKey(key: string): boolean {
+  const trimmed = key.trim()
+  return Boolean(trimmed) && !FORBIDDEN_KEYS.has(trimmed)
+}
+
+export function parseCsvText(text: string): DataTable {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  const matrix: string[][] = []
+  let row: string[] = []
+  let cell = ""
+  let inQuotes = false
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i]
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          cell += '"'
+          i += 1
+        } else {
+          inQuotes = false
+        }
+      } else {
+        cell += ch
+      }
+      continue
+    }
+    if (ch === '"') {
+      inQuotes = true
+    } else if (ch === ",") {
+      row.push(cell)
+      cell = ""
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && clean[i + 1] === "\n") i += 1
+      row.push(cell)
+      cell = ""
+      if (row.some((v) => v.trim() !== "")) {
+        matrix.push(row)
+        if (matrix.length >= MAX_TABLE_ROWS + 1) break
+      }
+      row = []
+    } else {
+      cell += ch
+    }
+  }
+  if (matrix.length < MAX_TABLE_ROWS + 1) {
+    row.push(cell)
+    if (row.some((v) => v.trim() !== "")) matrix.push(row)
+  }
+
+  if (matrix.length === 0) return { columns: [], rows: [] }
+  const rawHeaders = matrix[0].map((h) => h.trim())
+  const cols: Array<{ index: number; name: string }> = []
+  const seen = new Set<string>()
+  rawHeaders.forEach((name, index) => {
+    if (!isSafeColumnKey(name) || seen.has(name)) return
+    seen.add(name)
+    cols.push({ index, name })
+  })
+  const columns = cols.map((c) => c.name)
+  const rows = matrix.slice(1, MAX_TABLE_ROWS + 1).map((cells) => {
+    const out: Record<string, string> = {}
+    for (const col of cols) {
+      out[col.name] = String(cells[col.index] ?? "").trim()
+    }
+    return out
+  })
+  return { columns, rows }
+}
+
 export async function parseTableFile(file: File): Promise<DataTable> {
+  if (file.size > MAX_TABLE_BYTES) {
+    throw new Error("名单文件超过 10MB 上限，请拆分后再导入")
+  }
   const ext = file.name.split(".").pop()?.toLowerCase() ?? ""
-  const wb = ext === "csv"
-    ? XLSX.read(await file.text(), { type: "string" })
-    : XLSX.read(await file.arrayBuffer(), { type: "array" })
+  if (ext === "csv") {
+    return parseCsvText(await file.text())
+  }
+  const wb = XLSX.read(await file.arrayBuffer(), {
+    type: "array",
+    cellFormula: false,
+    cellHTML: false,
+    cellText: true,
+    sheetRows: MAX_TABLE_ROWS + 1,
+  })
   const ws = wb.Sheets[wb.SheetNames[0]]
   if (!ws) return { columns: [], rows: [] }
   const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: "", raw: false })
-  const columns = raw.length ? Object.keys(raw[0]) : []
-  const rows = raw.map((r) => {
+  const columns = raw.length ? Object.keys(raw[0]).filter(isSafeColumnKey) : []
+  const rows = raw.slice(0, MAX_TABLE_ROWS).map((r) => {
     const out: Record<string, string> = {}
-    for (const c of columns) out[c] = String(r[c] ?? "").trim()
+    for (const c of columns) {
+      const val = Object.prototype.hasOwnProperty.call(r, c) ? r[c] : ""
+      out[c] = String(val ?? "").trim()
+    }
     return out
   })
   return { columns, rows }

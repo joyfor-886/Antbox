@@ -41,6 +41,7 @@ ERROR_DOMAIN: dict[str, str] = {
     "DEPENDENCY_MISSING": "setup",
     # runtime：降级可见但非错误
     "PROVIDER_FALLBACK": "runtime",
+    "SERVER_BUSY": "runtime",
     # policy：C-1 打印门禁
     "PRINT_BLOCKED": "policy",
     # transport：请求本身不对
@@ -59,13 +60,14 @@ ERROR_DOMAIN: dict[str, str] = {
 }
 
 # 哪些码重试有意义：只有 runtime / internal / 传输里的 413（压缩后再传）。
-RETRYABLE = {"PROVIDER_FALLBACK", "INTERNAL_ERROR", "BIND_FAILED", "PAYLOAD_TOO_LARGE"}
+RETRYABLE = {"PROVIDER_FALLBACK", "SERVER_BUSY", "INTERNAL_ERROR", "BIND_FAILED", "PAYLOAD_TOO_LARGE"}
 
 # 大写码 → TS 联合类型里那串小写字面量（对得上的才给，对不上就 null）
 ALIAS = {
     "WEIGHT_MISSING": "weight_missing",
     "NEEDS_REVIEW": "needs_review",
     "PROVIDER_FALLBACK": "provider_fallback",
+    "SERVER_BUSY": "unknown",
     "PRINT_BLOCKED": "print_blocked",
     "CAPABILITY_NOT_REGISTERED": "capability_not_registered",
     "BAD_REQUEST": "bad_request",

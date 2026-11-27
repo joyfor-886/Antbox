@@ -40,7 +40,7 @@ def models(tmp_path, monkeypatch):
         (root / m).mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(paths, "models_dir", lambda module=None: root / (module or ""))
 
-    def put(name: str, module: str = "docscan", body: bytes = b"fake-onnx-bytes") -> dict:
+    def put(name: str, module: str = "imagefix", body: bytes = b"fake-onnx-bytes") -> dict:
         f = root / module / name
         f.write_bytes(body)
         return {"file": f, "sha": provenance.sha256_file(f)}
@@ -53,12 +53,12 @@ def test_every_shipped_weight_has_a_matching_sidecar():
     rows = provenance.check()
     names = {f"{r['module']}/{r['weight']}" for r in rows["checked"]}
     assert {"idphoto/modnet.onnx", "idphoto/face_detection_yunet_2023mar.onnx",
-            "docscan/uvdoc_best_model.onnx", "docscan/uvdoc_best_model.pkl",
-            "docscan/docquadnet256.ort"} <= names or names == set()
+            "imagefix/uvdoc_best_model.onnx", "imagefix/uvdoc_best_model.pkl",
+            "imagefix/docquadnet256.ort"} <= names or names == set()
     # RetinaFace 已从打包清单移除（授权链两跳都断），开发机上那份文件不再要求有旁证存在：
     # 它在 pack/assemble.py 的 BANNED 里，拼包时会被清掉。
     # DocAligner 那三枚找边 ONNX 因许可未闭环出局（§6 C-4，2026-10-17），**不许再回到仓里**；
-    # 2026-11-06 起 docscan 发的是 UVDoc（MIT）与 DocQuadNet（Apache-2.0），不在此列。
+    # 2026-11-06 起 imagefix 发的是 UVDoc（MIT）与 DocQuadNet（Apache-2.0），不在此列。
     assert not [n for n in names if any(b in n for b in
                                        ("fastvit", "lcnet050", "lcnet100"))], names
     assert rows["problems"] == [], rows["problems"]
@@ -80,7 +80,7 @@ def test_licenses_are_only_verified_values_or_the_explicit_unknown():
 
 
 def test_sidecar_files_json_are_valid_and_field_complete():
-    for f in paths.models_dir("docscan").glob("*" + provenance.SIDECAR_SUFFIX):
+    for f in paths.models_dir("imagefix").glob("*" + provenance.SIDECAR_SUFFIX):
         data = json.loads(f.read_text("utf-8"))
         assert sorted(data) == sorted(ALL_FIELDS), f"{f.name} 字段必须正好是这八个"
         assert sorted(data["conversion"]) == sorted(provenance.REQUIRED_CONVERSION)
@@ -89,17 +89,17 @@ def test_sidecar_files_json_are_valid_and_field_complete():
 # ── 缺旁证 / 哈希不符 / JSON 坏了 ───────────────────────────────────────────
 def test_missing_sidecar_is_a_problem_that_names_the_place(models):
     models("a_model.onnx")
-    rows = provenance.check("docscan")
+    rows = provenance.check("imagefix")
     assert rows["ok"] is False
     assert any("缺溯源旁证" in p and "a_model.onnx" in p and
                "a_model.onnx.provenance.json" in p for p in rows["problems"]), rows["problems"]
-    assert rows["no_sidecar"] == ["docscan/a_model.onnx"]
+    assert rows["no_sidecar"] == ["imagefix/a_model.onnx"]
 
 
 def test_hash_mismatch_is_reported_with_both_prefixes(models):
     got = models("a_model.onnx")
     provenance.write_sidecar(got["file"], entry("a", "0" * 64))
-    rows = provenance.check("docscan")
+    rows = provenance.check("imagefix")
     assert rows["ok"] is False
     hit = [p for p in rows["problems"] if "不一致" in p]
     assert len(hit) == 1 and got["sha"][:16] in hit[0] and "0000000000000000" in hit[0]
@@ -109,7 +109,7 @@ def test_hash_mismatch_is_reported_with_both_prefixes(models):
 def test_matching_sidecar_clears_the_problem(models):
     got = models("a_model.onnx")
     provenance.write_sidecar(got["file"], entry("a", got["sha"]))
-    rows = provenance.check("docscan")
+    rows = provenance.check("imagefix")
     assert rows["ok"] is True and rows["problems"] == []
     assert rows["checked"][0]["hash_matches"] is True
 
@@ -120,7 +120,7 @@ def test_ragged_sidecar_fields_are_named(models):
     del bad["sourceRevision"]
     del bad["conversion"]["opset"]
     provenance.sidecar_path(got["file"]).write_text(json.dumps(bad), "utf-8")
-    rows = provenance.check("docscan")
+    rows = provenance.check("imagefix")
     problem = " ".join(rows["problems"])
     assert "sourceRevision" in problem and "conversion.opset" in problem
 
@@ -128,7 +128,7 @@ def test_ragged_sidecar_fields_are_named(models):
 def test_unreadable_sidecar_is_a_problem_not_an_exception(models):
     got = models("a_model.onnx")
     provenance.sidecar_path(got["file"]).write_text("{这不是 JSON", "utf-8")
-    rows = provenance.check("docscan")
+    rows = provenance.check("imagefix")
     assert rows["ok"] is False and any("读不出来" in p for p in rows["problems"])
 
 
@@ -137,9 +137,9 @@ def test_unverified_license_is_listed_separately_not_blocked(models):
     旁证齐、哈希对，但许可是法务问题不是装机问题（§8 许可纪律）。"""
     got = models("a_model.onnx")
     provenance.write_sidecar(got["file"], entry("a", got["sha"], license_="UNVERIFIED"))
-    rows = provenance.check("docscan")
+    rows = provenance.check("imagefix")
     assert rows["ok"] is True and rows["problems"] == []
-    assert rows["unverified_license"] == ["docscan/a_model.onnx"]
+    assert rows["unverified_license"] == ["imagefix/a_model.onnx"]
 
 
 def test_write_sidecar_refuses_an_incomplete_entry(models):
@@ -156,7 +156,7 @@ def test_empty_onnxsha256_cannot_self_certify(models):
     got = models("a_model.onnx")
     e = entry("a", "")
     provenance.write_sidecar(got["file"], e)
-    rows = provenance.check("docscan")
+    rows = provenance.check("imagefix")
     assert rows["ok"] is False and any("没写 onnxSha256" in p for p in rows["problems"])
 
 
@@ -193,10 +193,10 @@ def test_status_reports_the_real_ledger_clean(tmp_path):
     """这台机器上（权重在位）整份台账应当是干净的 —— 报告里的旁证栏与
     `weight_dirs` 栏必须说同一件事：盘上有几份、每份配没配。"""
     report = handlers.status_report(staging=Staging(tmp_path))
-    on_disk = report["weight_dirs"]["docscan"]["files"]
+    on_disk = report["weight_dirs"]["imagefix"]["files"]
     rows = report["weight_provenance"]["checked"]
     if on_disk:
-        assert {r["weight"] for r in rows if r["module"] == "docscan"} >= {
+        assert {r["weight"] for r in rows if r["module"] == "imagefix"} >= {
             f["name"] for f in on_disk}
     assert report["weight_provenance"]["problems"] == [] or not rows
 

@@ -2,7 +2,7 @@
  * 批量套打：把一张模板 + 一行数据 + 一张照片重绘成 300dpi PNG。
  * 预览用 CSS mm，成品用这里的 canvas 重绘，保证「所见即所印」。
  */
-import { stampPngDpi } from "@/v17/IdPhotoSheet"
+import { stampPngDpi } from "@/ui/IdPhotoSheet"
 import type { BatchTemplate, BatchTemplateField } from "./types"
 
 const DPI = 300

@@ -5,7 +5,8 @@ base64 ≈1.5MB，20 页批次内联就是 30MB 量级的无谓编解码 —— 
 
     句柄 id  = `sha256:<64hex>`        内容寻址，同一张图重复导入天然去重
     TTL      = 900s 滑动               调用命中即续期；到期由 sweep() 物理删除
-    体积上限 = 32 MiB                  与 AntMate 的 32MiB 单件上限同口径，超了当场拒
+    体积上限 = 32 MiB 上传 / 128 MiB 产物   上传与产物分开：产物是整批导出的 PDF，
+                                           沿用上传上限会让批量套打必然撞墙
     目录     = <临时目录>/anttoolbox-kernel/staging
 
 为什么默认落**临时目录**而不是仓库/ exe 旁：① 门店真实照片含未成年人个人信息
@@ -34,6 +35,13 @@ ENV_STAGING_TTL = "ANTTOOLBOX_STAGING_TTL"
 
 TTL_SECONDS = 900                       # 滑动续期；够店员传完再调参重试一轮回
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024     # 与 AntMate SceneAssetStaging 同口径
+#: 能力产物的单件上限，与上传上限**解耦**。产物不是店员传进来的文件：批量套打一次
+#: 出几十版 A4@300dpi 无损整版（实测 3.2MiB/版），沿用 32MiB 会让「导出整批 PDF」
+#: 在 10 版左右必然撞墙，而报错文案还是给上传者的。整批仍受 MAX_STAGED_BYTES 钳制。
+MAX_ARTIFACT_BYTES = 128 * 1024 * 1024
+#: 像素闸门，与 `shared.imageio.MAX_IMAGE_PIXELS` 同口径（60M）。
+#: 32MiB 的 PNG 可以解压成 20000×20000：只按字节数放行的话，preview 一解码就是 1.2GB。
+MAX_IMAGE_PIXELS = 60_000_000
 HANDLE_RE = re.compile(r"^(?:sha256:)?([0-9a-f]{64})$")
 
 #: 滑动续期的**总寿命上限**：命中可以把 900s 往后推，但不能靠轮询让一张含
@@ -81,17 +89,25 @@ class Staging:
     """内容寻址的暂存区。线程安全：服务是 ThreadingHTTPServer，多个页面请求会并发进来。"""
 
     def __init__(self, root: Path | str | None = None, *, ttl: int | None = None,
-                 max_bytes: int = MAX_UPLOAD_BYTES):
+                 max_bytes: int = MAX_UPLOAD_BYTES,
+                 artifact_max_bytes: int = MAX_ARTIFACT_BYTES):
         self.root = Path(root) if root else default_root()
-        self.ttl = int(os.environ.get(ENV_STAGING_TTL) or 0) or (ttl or TTL_SECONDS)
+        # 显式参数优先，只有调用方没给 ttl 时才落到环境变量，最后才是默认值。
+        # 旧写法 env 压在入参上，`--ttl 60` 会被环境里残留的 ANTTOOLBOX_STAGING_TTL
+        # 悄悄盖掉，排查「为什么对象一直不过期」时最容易被骗。
+        self.ttl = int(ttl or 0) or int(os.environ.get(ENV_STAGING_TTL) or 0) or TTL_SECONDS
         self.max_bytes = max_bytes
+        self.artifact_max_bytes = artifact_max_bytes
         # RLock：resolve() 会整段持锁，并在过期分支里调同样持锁的 _drop()。
         # 换成 RLock 才不会自死锁。
         self._lock = threading.RLock()
         self.max_objects = MAX_STAGED_OBJECTS
         self.max_total_bytes = max(MAX_STAGED_BYTES, 8 * self.max_bytes)
         self._dropped = 0
+        self._index: dict[str, dict] = {}
+        self._persisted_at: dict[str, float] = {}
         self.root.mkdir(parents=True, exist_ok=True)
+        self._load_index()
 
     # ── 写 ────────────────────────────────────────────────────────────────
     def put(self, data: bytes, *, filename: str = "", mime: str = "application/octet-stream",
@@ -101,13 +117,22 @@ class Staging:
         shared.imageio），暂存层自己不解码图像 —— 那玩意儿底座已经有了，别再写一份。"""
         if not data:
             raise KernelError("BAD_REQUEST", "收到的文件是空的", retryable=False)
-        if len(data) > self.max_bytes:
+        limit = self.artifact_max_bytes if kind == KIND_ARTIFACT else self.max_bytes
+        if len(data) > limit:
+            if kind == KIND_ARTIFACT:
+                # 产物超限时用户正在「导出」，说「请压缩后再传」等于让人无从下手。
+                raise KernelError(
+                    "PAYLOAD_TOO_LARGE",
+                    f"这次产出 {len(data) / 1048576:.1f}MiB，超过产物上限 "
+                    f"{limit // 1048576}MiB。请减少这一批的版数或页数，分批导出",
+                    retryable=True,
+                    details={"bytes": len(data), "limit": limit, "kind": kind})
             raise KernelError(
                 "PAYLOAD_TOO_LARGE",
                 f"单个文件 {len(data) / 1048576:.1f}MiB 超过上限 "
-                f"{self.max_bytes // 1048576}MiB。请压缩后再传（A4@300dpi 建议 JPEG q90），"
+                f"{limit // 1048576}MiB。请压缩后再传（A4@300dpi 建议 JPEG q90），"
                 "不要把它切成两半传进来", retryable=True,
-                details={"bytes": len(data), "limit": self.max_bytes})
+                details={"bytes": len(data), "limit": limit, "kind": kind})
         digest = hashlib.sha256(data).hexdigest()
         sid = f"sha256:{digest}"
         path = self._bin_path(digest, _suffix_of(filename, mime))
@@ -143,7 +168,19 @@ class Staging:
                         int((self._read_meta(digest) or {}).get("hits", 0)) + 1,
             }
             if describe is not None:
-                meta.update(describe(path) or {})
+                info = describe(path) or {}
+                meta.update(info)
+                w, h = info.get("width"), info.get("height")
+                if (isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0
+                        and w * h > MAX_IMAGE_PIXELS):
+                    if not existed:
+                        path.unlink(missing_ok=True)
+                    raise KernelError(
+                        "PAYLOAD_TOO_LARGE",
+                        f"图像 {w}×{h}（{w * h / 1e6:.0f} 百万像素）超过上限 "
+                        f"{MAX_IMAGE_PIXELS // 1_000_000} 百万像素：请先缩小再导入",
+                        retryable=True,
+                        details={"width": w, "height": h, "limit": MAX_IMAGE_PIXELS})
             self._write_meta(digest, meta)
         return Stored(id=sid, path=path, meta=meta)
 
@@ -153,6 +190,25 @@ class Staging:
         return self.put(p.read_bytes(), filename=filename or p.name,
                         mime=mime or _guess_mime(p), module=module, kind=kind,
                         describe=describe)
+
+    def release(self, handle_id: str) -> bool:
+        """按句柄释放一份暂存对象，返回是否真的删到了东西。
+
+        能力层的 `release_inputs` 用它，而不是直接调 `_drop()`：释放是**幂等清理**，
+        不存在不抛（并发的 TTL 清扫可能已经删了），只有句柄形状不对才拒。
+        这也是「原图不覆盖」的另一半：释放只动暂存区副本。
+        """
+        m = HANDLE_RE.match((handle_id or "").strip())
+        if not m:
+            raise KernelError(
+                "BAD_REQUEST",
+                f"句柄形状不对，无法释放：{handle_id!r}（要 `sha256:<64hex>`）",
+                retryable=False, details={"handle": handle_id})
+        digest = m.group(1)
+        if self._locate(digest) is None:
+            return False
+        self._drop(digest)
+        return True
 
     # ── 读 ────────────────────────────────────────────────────────────────
     def resolve(self, handle_id: str, *, refresh: bool = True) -> Stored:
@@ -172,6 +228,8 @@ class Staging:
             path = self._locate(digest)
             meta = self._read_meta(digest)
             if path is None or not path.is_file() or meta is None:
+                self._index.pop(digest, None)
+                self._persisted_at.pop(digest, None)
                 raise KernelError(
                     "HANDLE_NOT_FOUND",
                     f"句柄 {handle_id} 不在暂存区里（没传过、或已被 TTL 清掉）。"
@@ -191,7 +249,11 @@ class Staging:
                 # 滑动续期保留，但夹在总寿命上限里：轮询不能让对象永生。
                 meta["expires_at"] = min(now + self.ttl, hard_limit)
                 meta["hits"] = int(meta.get("hits", 0)) + 1
-                self._write_meta(digest, meta)
+                self._index[digest] = dict(meta)
+                last_flush = self._persisted_at.get(digest, 0.0)
+                flush_interval = min(5.0, max(0.0, self.ttl * 0.25))
+                if now - last_flush >= flush_interval:
+                    self._write_meta(digest, meta)
             return Stored(id=f"sha256:{digest}", path=path, meta=meta)
 
     # ── 清理 ──────────────────────────────────────────────────────────────
@@ -217,6 +279,8 @@ class Staging:
                     for p in sorted(self.root.glob(f"{digest}.*")):
                         p.unlink(missing_ok=True)
                     meta_file.unlink(missing_ok=True)
+                    self._index.pop(digest, None)
+                    self._persisted_at.pop(digest, None)
         self._dropped += removed
         return {"removed": removed, "freed_bytes": freed, "all": all_, "at": now}
 
@@ -236,13 +300,25 @@ class Staging:
                 "why": "大图传引用不传内联（§4.2）；默认落临时目录，避免真实样张进版本库"}
 
     # ── 内部 ──────────────────────────────────────────────────────────────
+    def _load_index(self) -> None:
+        """启动时从磁盘一次性装入元信息索引，后续统计与命中续期直接走内存。"""
+        with self._lock:
+            for meta_file in self.root.glob("*.json"):
+                m = HANDLE_RE.match(meta_file.stem)
+                if not m:
+                    continue
+                digest = m.group(1)
+                data = self._read_meta_disk(digest)
+                if isinstance(data, dict):
+                    self._index[digest] = data
+                    self._persisted_at[digest] = float(data.get("created_at") or time.time())
+
     def _live_stats(self) -> dict:
         """当前未过期对象数与总字节。**调用方须持有 self._lock**。"""
         objects = 0
         total = 0
         now = time.time()
-        for meta_file in self.root.glob("*.json"):
-            meta = self._read_meta(meta_file.stem) or {}
+        for meta in self._index.values():
             if float(meta.get("expires_at", 0)) >= now:
                 objects += 1
                 total += int(meta.get("bytes", 0))
@@ -263,11 +339,22 @@ class Staging:
     def _meta_path(self, digest: str) -> Path:
         return self.root / f"{digest}.json"
 
-    def _read_meta(self, digest: str) -> dict | None:
+    def _read_meta_disk(self, digest: str) -> dict | None:
         try:
-            return json.loads(self._meta_path(digest).read_text("utf-8"))
+            data = json.loads(self._meta_path(digest).read_text("utf-8"))
+            return data if isinstance(data, dict) else None
         except (OSError, ValueError):
             return None
+
+    def _read_meta(self, digest: str) -> dict | None:
+        hit = self._index.get(digest)
+        if hit is not None:
+            return dict(hit)
+        data = self._read_meta_disk(digest)
+        if data is not None:
+            self._index[digest] = dict(data)
+            self._persisted_at.setdefault(digest, float(data.get("created_at") or time.time()))
+        return data
 
     def _write_meta(self, digest: str, meta: dict) -> None:
         """Write metadata atomically.
@@ -283,6 +370,8 @@ class Staging:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(meta, ensure_ascii=False))
             tmp.replace(self._meta_path(digest))
+            self._index[digest] = dict(meta)
+            self._persisted_at[digest] = time.time()
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -292,6 +381,8 @@ class Staging:
             if found:
                 found.unlink(missing_ok=True)
             self._meta_path(digest).unlink(missing_ok=True)
+            self._index.pop(digest, None)
+            self._persisted_at.pop(digest, None)
             self._dropped += 1
 
 

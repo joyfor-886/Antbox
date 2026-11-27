@@ -4,7 +4,7 @@
  "conf_threshold": 0.6,
  "safety_px": 24,
  "thresholds": {
-  "MODULE": "docscan",
+  "MODULE": "imagefix",
   "HEATMAP_WEIGHT": "fastvit_sa24_h_e_bifpn_256_fp32.onnx",
   "POINT_WEIGHT": "lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx",
   "LCNET100_WEIGHT": "lcnet100_h_e_bifpn_256_fp32.onnx",

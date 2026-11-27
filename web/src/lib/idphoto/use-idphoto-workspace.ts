@@ -1,10 +1,10 @@
 /*
  * use-idphoto-workspace.ts —— 证件照工作面的状态容器（App 级、路由外）。
  *
- * 目标：证件照页面的工作状态与路由解绑，切到试卷扫描/打印再切回全部保持
+ * 目标：证件照页面的工作状态与路由解绑，切到图片矫正/打印再切回全部保持
  * （含界面状态、撤销栈、后台抠像续跑），误触切换无损失。
  *
- * 与页面（IdPhotoV17Page）的约定：
+ * 与页面（IdPhotoPage）的约定：
  *   - 所有返回的**变量名与页面原声明同名**，页面顶部改从 context 解构后，
  *     后续 handler/JSX 零改动（靠 tsc -b 兜底）。
  *   - 模块级函数 preparePhoto / composeSheetImages / solidBg / BG_SOLIDS /
@@ -35,7 +35,7 @@ import {
   type PrepareData,
 } from "@/lib/idphoto/compose"
 import { type BeautyPreset } from "@/lib/idphoto/style"
-import { maxSlotsFor, type SheetSlots } from "@/v17/IdPhotoSheet"
+import { maxSlotsFor, type SheetSlots } from "@/ui/IdPhotoSheet"
 
 // ── 页面迁来的模块级常量与类型（页面从这里 import，保持行为不变）────────────
 export const BG_SOLIDS = [

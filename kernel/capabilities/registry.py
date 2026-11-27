@@ -10,13 +10,15 @@ M4 宿主 `POST /api/v1/tasks` 会照这个形状广播与转发，门禁只放�
 * **单请求单能力**：不在服务端串流水线；编排是页面/M0 的事。
 * **不依赖页面持有密钥**：所以没有任何「签名参数」出现在 input 里。
 
-未接线的桩（docscan）也**必须登记**，这样 `/api/status` 能如实显示「注册了但没实现」，
+未接线的桩（imagefix）也**必须登记**，这样 `/api/status` 能如实显示「注册了但没实现」，
 比让页面拿到 `capability_not_registered` 更诚实 —— 另一条泳道正在写
-`kernel/engine/docscan/geometry.py`，函数签名由主线定，这里只留接线位。
+`kernel/engine/imagefix/geometry.py`，函数签名由主线定，这里只留接线位。
 """
 
 from __future__ import annotations
 
+import os
+import threading
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -24,13 +26,18 @@ from kernel.api.errors import KernelError
 
 REF_SEP = "@"
 
+#: 重型能力（推理 / 大图编解码）的全局并发闸：防止多工作面同时轰炸把门店弱机打爆。
+MAX_CONCURRENT_TASKS = max(1, int(os.environ.get("ANTTOOLBOX_MAX_CONCURRENT_TASKS") or 2))
+TASK_ACQUIRE_TIMEOUT_SECONDS = float(os.environ.get("ANTTOOLBOX_TASK_TIMEOUT") or 120.0)
+_TASK_SEM = threading.BoundedSemaphore(MAX_CONCURRENT_TASKS)
+
 
 @dataclass
 class Capability:
     name: str                      # 点分名，如 toolbox.idphoto.detect_face
     version: str                   # "1"
     title: str
-    module: str                    # idphoto / docscan / print / kernel
+    module: str                    # idphoto / imagefix / print / kernel
     handler: Callable | None = None
     weights: tuple[str, ...] = ()  # 需要的权重文件名（交给 shared.paths 查，别在这拼路径）
     # ready / partial / not_implemented
@@ -102,6 +109,11 @@ class Registry:
             cap = self._by_ref.get(f"{name}{REF_SEP}{version}")
             if cap:
                 return cap, f"精确匹配 {cap.ref}"
+            if version in ("1", "1.0"):
+                alt_ver = "1.0" if version == "1" else "1"
+                alt_cap = self._by_ref.get(f"{name}{REF_SEP}{alt_ver}")
+                if alt_cap:
+                    return alt_cap, f"同主版本匹配 {alt_cap.ref}（请求 {ref}）"
             known = [c.ref for c in self.list() if c.name == name]
             if known:
                 raise KernelError(
@@ -144,7 +156,7 @@ class Registry:
                 "CAPABILITY_NOT_IMPLEMENTED",
                 cap.note or f"{cap.ref} 尚未实现", retryable=False,
                 details={"capability": cap.ref, "state": cap.state,
-                         "wired_by": "kernel/engine/docscan/（另一条泳道在写，函数签名归主线定）"})
+                         "wired_by": f"kernel/engine/{cap.module}/"})
         # partial 是「内核可用、但按交付标准未集齐」：这里**允许调用**（CLI/开发/单测要能测），
         # 但 /api/status 会如实标 partial，界面据此不得把整条工作流当可交付。
         # 不在这里拦，是因为拦截会让「能跑、只是缺 UI 配套」变成「内核也跑不了」，那是另一种谎。
@@ -157,7 +169,19 @@ class Registry:
             raise KernelError("CAPABILITY_NOT_IMPLEMENTED",
                               f"{cap.ref} 登记了但没有接线", retryable=False,
                               details={"capability": cap.ref})
-        return cap.handler(ctx, input or {}), resolved
+        if cap.module == "kernel":
+            return cap.handler(ctx, input or {}), resolved
+        if not _TASK_SEM.acquire(timeout=TASK_ACQUIRE_TIMEOUT_SECONDS):
+            raise KernelError(
+                "SERVER_BUSY",
+                "内核当前任务繁忙，请稍后重试",
+                retryable=True,
+                details={"capability": cap.ref, "max_concurrent_tasks": MAX_CONCURRENT_TASKS},
+            )
+        try:
+            return cap.handler(ctx, input or {}), resolved
+        finally:
+            _TASK_SEM.release()
 
 
 def _check_weights(cap: Capability) -> None:

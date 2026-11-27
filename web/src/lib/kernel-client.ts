@@ -9,7 +9,7 @@
  *   那些只允许活在下面的 `DevHttpTransport` 里，M4 换实现时页面零改动。
  *
  * 三条形状约定（都先于内核能力实现，写死在接口上）：
- *   1. 能力名一律 `name@version` 形态（如 `toolbox.docscan.find_edges@1`），
+ *   1. 能力名一律 `name@version` 形态（如 `toolbox.imagefix.find_edges@1`），
  *      与 Antot `cdr-workspace/desktop-bridge.ts` 的 `capabilityRef()` 同口径。
  *   2. 大图一律「传引用不传内联」：先 `uploadImage()` 拿 `ImageHandle`，
  *      再按 handle 调能力。A4@300dpi 单页原始 RGB 24.89MB / JPEG q90 ≈0.6–1.2MB /
@@ -47,7 +47,7 @@ export type KernelResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: KernelFailure };
 
-/** 能力引用：`name@version`，例如 `toolbox.docscan.find_edges@1`。 */
+/** 能力引用：`name@version`，例如 `toolbox.imagefix.find_edges@1`。 */
 export type KernelCapabilityRef = string;
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -66,8 +66,8 @@ export type ImageHandle = {
 };
 
 export type UploadImageOptions = {
-  /** 业务模块，内核据此选权重/校验（idphoto | docscan | batch）。 */
-  module?: 'idphoto' | 'docscan' | 'batch';
+  /** 业务模块，内核据此选权重/校验（idphoto | imagefix | batch）。 */
+  module?: 'idphoto' | 'imagefix' | 'batch';
   signal?: AbortSignal;
 };
 
@@ -132,6 +132,10 @@ export type ModelEntry = {
   commercialUse?: 'allowed' | 'unknown' | 'forbidden' | string;
   sourceUrl?: string;
   mirrorUrl?: string;
+  adapter?: string;
+  inputSize?: [number, number] | number[] | null;
+  sourceNote?: string;
+  licenseConfirmedAt?: number | null;
   notes?: string;
   warning?: string;
   files: ModelFileInfo[];
@@ -210,11 +214,30 @@ declare global {
 
 /**
  * 内核监听地址。ANTBOX.md 已核实端口 26791 不撞宿主 26789；
- * 可用 VITE_KERNEL_ORIGIN 覆盖（联调/换机用），默认仍是本机直连。
+ * 开发态可用 VITE_KERNEL_ORIGIN 覆盖（联调/换机用），默认仍是本机直连。
+ *
+ * 覆盖值**必须是回环地址**：产品路径禁止外发请求（§2.7）。没有这道闸，
+ * 一次 `VITE_KERNEL_ORIGIN=https://…` 的构建就能把试卷图和任务 JSON 全部发到外部，
+ * 而界面上看不出来。非回环一律回退默认并留一条告警。
  */
-const KERNEL_ORIGIN: string =
-  (import.meta.env?.VITE_KERNEL_ORIGIN as string | undefined)?.replace(/\/$/, '') ??
-  'http://127.0.0.1:26791';
+const DEFAULT_KERNEL_ORIGIN = 'http://127.0.0.1:26791';
+
+function resolveKernelOrigin(raw: string | undefined): string {
+  const value = (raw ?? '').trim().replace(/\/$/, '');
+  if (!value) return DEFAULT_KERNEL_ORIGIN;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const loopback = host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && loopback) return url.origin;
+  } catch {
+    // 解析失败同样回退，不把畸形值拼进 URL
+  }
+  console.warn('[kernel] VITE_KERNEL_ORIGIN 不是回环地址，已回退默认：', value);
+  return DEFAULT_KERNEL_ORIGIN;
+}
+
+const KERNEL_ORIGIN: string = resolveKernelOrigin(import.meta.env?.VITE_KERNEL_ORIGIN as string | undefined);
 
 /** 按句柄取回产物的绝对地址（内核 `GET /api/staged/<sha256>`）。 */
 export function kernelStagedUrl(handleId: string): string {
@@ -242,10 +265,10 @@ export async function probeStagedHandle(handleId: string): Promise<boolean> {
 }
 
 /**
- * 开发态端点约定。**内核 `kernel/api/` 目前是空壳**（见 kernel/api/__init__.py），
- * 这两个端点 + 上传端点等内核在 M-1/M0 补齐。路径与 M4 宿主转发口径对齐
- * （Antot 宿主 `invoke` 打 `POST /api/v1/tasks`），换传输端时内核无需改路由。
- *   - GET  /api/status      → 内核版本 / 权重就绪 / provider 降级（合同 §4.3，M-1 出口条件）
+ * 开发态端点约定（内核已实现，路由见 kernel/api/server.py）。
+ * 路径与 M4 宿主转发口径对齐（AntMate 宿主 `invoke` 打 `POST /api/v1/tasks`），
+ * 换传输端时内核无需改路由。
+ *   - GET  /api/status      → 内核版本 / 权重就绪 / provider 降级（合同 §4.3）
  *   - POST /api/v1/tasks    → body { capability, input }，单请求单能力、无状态（合同 §4.2）
  *   - POST /api/images      → multipart "file"，返回 { id, ...ImageHandle }（传引用第一步）
  */
@@ -258,6 +281,9 @@ const DEV_MODEL_REMOVE_PATH = '/api/models/remove';
 
 // 本地模型推理/上传可能比普通能力慢；超时只用于「内核卡死」，不用于网络不可达。
 const DEV_TIMEOUT_MS = 120000;
+// 单个模型上限 512MiB：慢盘 + SHA256 + onnx 结构校验可能远超普通调用。
+// 沿用 120s 会让前端先报超时、内核仍在写盘，形成「界面失败、实际装好」的假失败。
+const MODEL_INSTALL_TIMEOUT_MS = 600000;
 
 function isAbortError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { name?: string }).name === 'AbortError';
@@ -369,7 +395,12 @@ class DevHttpTransport implements KernelTransport {
   }
 
   installModel(form: FormData, signal?: AbortSignal): Promise<KernelResult<InstalledModel>> {
-    return this.requestJson<InstalledModel>(DEV_MODEL_INSTALL_PATH, { method: 'POST', body: form }, signal);
+    return this.requestJson<InstalledModel>(
+      DEV_MODEL_INSTALL_PATH,
+      { method: 'POST', body: form },
+      signal,
+      MODEL_INSTALL_TIMEOUT_MS,
+    );
   }
 
   removeModel(id: string, signal?: AbortSignal): Promise<KernelResult<{ removed: string }>> {
@@ -481,7 +512,7 @@ export const kernelClient = {
 
   /**
    * 调一条能力。capability 用 `name@version` 形态；大图请传 handle.id，不传内联像素。
-   *   await kernelClient.invoke('toolbox.docscan.find_edges@1', { image: handle.id })
+   *   await kernelClient.invoke('toolbox.imagefix.find_edges@1', { image: handle.id })
    */
   invoke<TResponse = unknown>(
     capability: KernelCapabilityRef,

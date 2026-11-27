@@ -1,4 +1,4 @@
-"""能力实现层：`toolbox.idphoto.*` / `toolbox.docscan.*` / `toolbox.kernel.*`。
+"""能力实现层：`toolbox.idphoto.*` / `toolbox.imagefix.*` / `toolbox.kernel.*`。
 
 线上传输形状由 `web/src/lib/kernel-client.ts` 先定死（端点、`{capability, input}` 信封、
 `name@version`、大图传引用），这一层只做**能力名 → Python 函数**的映射，
@@ -6,8 +6,9 @@
 
 `REGISTRY` 是进程级单例：`/api/status` 广播它、`POST /api/v1/tasks` 分发它、
 M4 宿主 `CapabilityRegistry` 广播的也必须是它（名字带版本、无状态、单请求单能力）。
-证件照四条是现役算法的包装（engine 本体一行未改）；docscan六条是**已登记的桩**，
-等 `kernel/engine/docscan/geometry.py`（签名归主线定）接线。
+证件照四条是现役算法的包装（engine 本体一行未改）；`imagefix` 的能力已随
+`kernel/engine/imagefix/` 接线完毕，只剩 `scan` / `generative_repair` 两条
+`not_implemented`，其余按 `register()` 里的 state 如实上报。
 
 送印（`toolbox.print.submit`）已从内核能力清单移除：内核只做本机图像/PDF 处理，
 真实打印由桌面壳（Electron `webContents.print` / 系统打印对话框）接管，
@@ -15,12 +16,12 @@ M4 宿主 `CapabilityRegistry` 广播的也必须是它（名字带版本、无�
 """
 
 from kernel.api.errors import KernelError
-from kernel.capabilities import batch, docscan, generative, idphoto
+from kernel.capabilities import batch, imagefix, generative, idphoto
 from kernel.capabilities.registry import Registry
 
 REGISTRY = Registry()
 idphoto.register(REGISTRY)
-docscan.register(REGISTRY)
+imagefix.register(REGISTRY)
 generative.register(REGISTRY)   # 实验模块：默认 not_implemented 桩，P1/P2 接线
 batch.register(REGISTRY)        # 批量套打：载入点几何 + 标签 OCR/字体建议
 

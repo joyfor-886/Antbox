@@ -1,4 +1,4 @@
-"""能力名 `name@version` 的解析与分发（合同 §4.1）与 docscan 的桩。
+"""能力名 `name@version` 的解析与分发（合同 §4.1）与 imagefix 的桩。
 
 这一层是 M4 的接线面：宿主按 `name@version` 广播（`CapabilityRegistry.cs:23-25`），
 门禁只放行广播过的引用（`DesktopCapabilityGate.cs:92-120`）。所以**今天就得把形态钉住**，
@@ -14,7 +14,7 @@ from kernel.api.errors import KernelError
 from kernel.api.staging import Staging
 from kernel.capabilities import REGISTRY
 from kernel.capabilities.context import Context
-from kernel.capabilities.docscan import edge_not_found, needs_review
+from kernel.capabilities.imagefix import edge_not_found, needs_review
 from kernel.capabilities.registry import Registry
 
 
@@ -27,7 +27,7 @@ def ctx(tmp_path):
 def test_every_registered_name_carries_a_version():
     for cap in REGISTRY.list():
         assert "@" in cap.ref
-        # M0 冻结契约给 docscan 三条带的是两位版本（`detect@1.0`），其余仍是 `@1`；
+        # M0 冻结契约给 imagefix 三条带的是两位版本（`detect@1.0`），其余仍是 `@1`；
         # 唯一不许的是**没有版本**（§4.1：M4 宿主按 name@version 广播）。
         assert cap.version in ("1", "1.0"), cap.ref
         assert cap.name.startswith("toolbox."), cap.ref
@@ -35,19 +35,29 @@ def test_every_registered_name_carries_a_version():
 
 def test_all_three_contract_namespaces_are_present():
     modules = {c.module for c in REGISTRY.list()}
-    assert {"idphoto", "docscan", "kernel"} <= modules
+    assert {"idphoto", "imagefix", "kernel"} <= modules
     assert {"toolbox.idphoto.detect_face@1", "toolbox.idphoto.matting@1",
             "toolbox.idphoto.blur_check@1", "toolbox.idphoto.swap_bg@1"} <= {
                 c.ref for c in REGISTRY.by_module("idphoto")}
-    assert {"toolbox.docscan.detect@1.0", "toolbox.docscan.rectify@1.0",
-            "toolbox.docscan.export_pdf@1.0"} <= {
-                c.ref for c in REGISTRY.by_module("docscan")}
+    assert {"toolbox.imagefix.detect@1.0", "toolbox.imagefix.rectify@1.0",
+            "toolbox.imagefix.export_pdf@1.0"} <= {
+                c.ref for c in REGISTRY.by_module("imagefix")}
 
 
 def test_exact_version_match(ctx):
     cap, note = REGISTRY.resolve("toolbox.idphoto.blur_check@1")
     assert cap.name == "toolbox.idphoto.blur_check"
     assert "精确匹配" in note
+
+
+def test_same_major_version_alias_resolves():
+    cap_doc, note_doc = REGISTRY.resolve("toolbox.imagefix.detect@1")
+    assert cap_doc.ref == "toolbox.imagefix.detect@1.0"
+    assert "同主版本" in note_doc
+
+    cap_id, note_id = REGISTRY.resolve("toolbox.idphoto.blur_check@1.0")
+    assert cap_id.ref == "toolbox.idphoto.blur_check@1"
+    assert "同主版本" in note_id
 
 
 def test_missing_version_resolves_only_when_unambiguous(ctx):
@@ -59,10 +69,10 @@ def test_missing_version_resolves_only_when_unambiguous(ctx):
 def test_ambiguous_version_is_refused():
     reg = Registry()
     for v in ("1", "2"):
-        reg.add(name="toolbox.docscan.find_edges", version=v, module="docscan",
+        reg.add(name="toolbox.imagefix.find_edges", version=v, module="imagefix",
                 title="x", handler=lambda ctx, inp: {})
     with pytest.raises(KernelError) as ex:
-        reg.resolve("toolbox.docscan.find_edges")
+        reg.resolve("toolbox.imagefix.find_edges")
     assert ex.value.code == "BAD_REQUEST"
     assert "name@version" in ex.value.message
 
@@ -71,9 +81,9 @@ def test_unknown_capability_lists_what_exists(ctx):
     """版本点错了要把**在册的版本**列回去：页面上只说「没这个能力」，
     店员和前端都只能靠猜。"""
     with pytest.raises(KernelError) as ex:
-        REGISTRY.resolve("toolbox.docscan.detect@2")
+        REGISTRY.resolve("toolbox.imagefix.detect@2")
     assert ex.value.code == "CAPABILITY_NOT_REGISTERED"
-    assert ex.value.details["available_versions"] == ["toolbox.docscan.detect@1.0"]
+    assert ex.value.details["available_versions"] == ["toolbox.imagefix.detect@1.0"]
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "@1", None, 123])
@@ -97,52 +107,54 @@ def test_input_must_be_an_object(ctx):
     assert ex.value.code == "BAD_REQUEST"
 
 
-# ── docscan 桩：注册了，但明说没实现 ────────────────────────────────────────
-DOCSCAN_STUBS = ("toolbox.docscan.scan@1",)
+# ── imagefix 桩：注册了，但明说没实现 ────────────────────────────────────────
+IMAGEFIX_STUBS = ("toolbox.imagefix.scan@1",)
 
 
-def test_docscan_stubs_are_registered_and_say_not_implemented(ctx):
+def test_imagefix_stubs_are_registered_and_say_not_implemented(ctx):
     """几何段、增强段与手写擦除接线之后，仍是桩的只有整页流水线（编排层尚未定形状）。"""
-    stubs = [c for c in REGISTRY.by_module("docscan") if c.state == "not_implemented"]
-    assert {c.ref for c in stubs} <= set(DOCSCAN_STUBS)
+    stubs = [c for c in REGISTRY.by_module("imagefix") if c.state == "not_implemented"]
+    assert {c.ref for c in stubs} <= set(IMAGEFIX_STUBS)
     for cap in stubs:
         with pytest.raises(KernelError) as ex:
             REGISTRY.invoke(cap.ref, {"image": "sha256:" + "1" * 64}, ctx)
         err = ex.value
         assert err.code == "CAPABILITY_NOT_IMPLEMENTED"
         assert err.status == 200                      # 业务域：走信封，别丢响应体
-        assert "kernel/engine/docscan/" in err.message or "未随包提供" in err.message
-        if "kernel/engine/docscan/" in err.message:
+        assert "kernel/engine/imagefix/" in err.message or "未随包提供" in err.message
+        if "kernel/engine/imagefix/" in err.message:
             assert "签名归主线定" in err.message          # 不替另一条泳道定形状
 
 
-def test_wired_docscan_capabilities_have_handlers():
-    ready = [c for c in REGISTRY.by_module("docscan") if c.state == "ready"]
-    assert {"toolbox.docscan.detect@1.0", "toolbox.docscan.rectify@1.0",
-            "toolbox.docscan.export_pdf@1.0",
-            "toolbox.docscan.classify_enhance@1.0",
-            "toolbox.docscan.dewarp@1.0",
-            "toolbox.docscan.detect_curves@1.0",
-            "toolbox.docscan.dewarp_curves@1.0"} <= {c.ref for c in ready}
+def test_wired_imagefix_capabilities_have_handlers():
+    ready = [c for c in REGISTRY.by_module("imagefix") if c.state == "ready"]
+    assert {"toolbox.imagefix.detect@1.0", "toolbox.imagefix.rectify@1.0",
+            "toolbox.imagefix.export_pdf@1.0",
+            "toolbox.imagefix.classify_enhance@1.0",
+            "toolbox.imagefix.dewarp@1.0",
+            "toolbox.imagefix.detect_curves@1.0",
+            "toolbox.imagefix.detect_blank@1.0",
+            "toolbox.imagefix.detect_orientation@1.0",
+            "toolbox.imagefix.dewarp_curves@1.0"} <= {c.ref for c in ready}
     for cap in ready:
         assert callable(cap.handler), f"{cap.ref} 标了 ready 却没接线"
-        assert any(k in cap.note for k in ("geometry", "shared/pdf", "color", "erase"))
+        assert any(k in cap.note for k in ("geometry", "shared/pdf", "color", "erase", "blank", "方向"))
 
     # 擦除已升 ready（C-2 配套齐），handler 必须可调。
-    ready_by_ref = {c.ref: c for c in REGISTRY.by_module("docscan") if c.state == "ready"}
-    assert "toolbox.docscan.erase_handwriting@1.0" in ready_by_ref
-    assert callable(ready_by_ref["toolbox.docscan.erase_handwriting@1.0"].handler)
+    ready_by_ref = {c.ref: c for c in REGISTRY.by_module("imagefix") if c.state == "ready"}
+    assert "toolbox.imagefix.erase_handwriting@1.0" in ready_by_ref
+    assert callable(ready_by_ref["toolbox.imagefix.erase_handwriting@1.0"].handler)
 
 
-def test_docscan_weight_table_is_registered_at_wiring_time():
-    """M0 接线时把 docscan 的权重清单登记进底座（§4.3「缺哪个、放哪儿」）。
+def test_imagefix_weight_table_is_registered_at_wiring_time():
+    """M0 接线时把 imagefix 的权重清单登记进底座（§4.3「缺哪个、放哪儿」）。
 
     登记动作由 capabilities 触发（geometry 自己的注释就写了「副作用留给主线在装配
     capability 时显式调用」），所以这里断言的是**装配之后**的表，且不许重复登记。
     """
-    from kernel.engine.docscan import geometry
+    from kernel.engine.imagefix import geometry
     from kernel.shared import paths
-    rows = {r["weight"]: r for r in paths.weights_status("docscan")}
+    rows = {r["weight"]: r for r in paths.weights_status("imagefix")}
     assert set(rows) >= {geometry.UVDOC_WEIGHT, geometry.UVDOC_TORCH_WEIGHT}
     # 2026-11-06：运行态 UVDoc 改发 ONNX（onnxruntime 随包）；DocAligner 找边
     # 权重（fastvit / lcnet050 / lcnet100）仍然不许回来（§6 C-4，2026-10-17 出局）。
@@ -150,7 +162,7 @@ def test_docscan_weight_table_is_registered_at_wiring_time():
     assert not [w for w in rows if any(b in w for b in banned)]
     for row in rows.values():
         assert row["put_it_at"] and row["why"]
-    assert len(paths.EXPECTED_WEIGHTS["docscan"]) == len(set(paths.EXPECTED_WEIGHTS["docscan"]))
+    assert len(paths.EXPECTED_WEIGHTS["imagefix"]) == len(set(paths.EXPECTED_WEIGHTS["imagefix"]))
 
 
 # ── 错误码分域（§4.4：算法判不出来 ≠ 程序坏了）─────────────────────────────
@@ -207,8 +219,28 @@ def test_status_reports_the_capability_table(tmp_path):
     report = handlers.status_report(staging=Staging(tmp_path))
     assert report["kernel"]["process"] == "anttoolbox-kernel"
     refs = {c["ref"] for c in report["capabilities"]}
-    assert "toolbox.docscan.detect@1.0" in refs
-    assert "toolbox.docscan.export_pdf@1.0" in refs
+    assert "toolbox.imagefix.detect@1.0" in refs
+    assert "toolbox.imagefix.export_pdf@1.0" in refs
     assert report["capability_count"]["not_implemented"] >= 2
     assert report["capability_count"]["ready"] >= 7
     assert "partial" in report["capability_count"]          # 计数键仍在（未来能力可用）
+
+
+def test_registry_semaphore_returns_server_busy_on_timeout(ctx, monkeypatch):
+    from kernel.capabilities import registry as reg_mod
+
+    reg = Registry()
+    reg.add(name="toolbox.demo.heavy", version="1", module="imagefix",
+            handler=lambda _ctx, _inp: {"ok": True})
+    sem = threading.BoundedSemaphore(1)
+    assert sem.acquire(blocking=False)
+    monkeypatch.setattr(reg_mod, "_TASK_SEM", sem)
+    monkeypatch.setattr(reg_mod, "TASK_ACQUIRE_TIMEOUT_SECONDS", 0.01)
+    try:
+        with pytest.raises(KernelError) as ex:
+            reg.invoke("toolbox.demo.heavy@1", {}, ctx)
+        assert ex.value.code == "SERVER_BUSY"
+        assert ex.value.domain == "runtime"
+        assert ex.value.retryable is True
+    finally:
+        sem.release()

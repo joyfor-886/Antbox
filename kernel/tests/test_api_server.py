@@ -192,7 +192,7 @@ def test_unknown_capability_codes_as_not_registered(live):
     base, _st, _srv = live
     status, _h, body = request(
         f"{base}/api/v1/tasks",
-        json.dumps({"capability": "toolbox.docscan.find_edges@99", "input": {}}).encode(),
+        json.dumps({"capability": "toolbox.imagefix.find_edges@99", "input": {}}).encode(),
         {"Content-Type": "application/json"})
     assert status == 200
     err = json.loads(body)["error"]
@@ -256,7 +256,7 @@ def test_status_endpoint_never_raises_even_if_probing_breaks(live, monkeypatch):
 # ── GET /api/staged/<sha256>：把产物取回页面 ────────────────────────────────
 def _put(st, data=b"%PDF-1.4 fake", filename="试卷_20261017_01.pdf",
          mime="application/pdf"):
-    return st.put(data, filename=filename, mime=mime, module="docscan",
+    return st.put(data, filename=filename, mime=mime, module="imagefix",
                   kind="artifact")
 
 
@@ -334,12 +334,58 @@ def test_staged_filename_header_cannot_be_injected(live):
     assert "\r\n" not in disp and '"' not in disp
 
 
+def test_doc_dewarp_install_multipart_forwards_compliance_fields(live, tmp_path, monkeypatch):
+    from kernel.shared import model_registry, paths
+
+    monkeypatch.setattr(paths, "MODELS_ROOT", tmp_path / "models")
+    monkeypatch.setattr(model_registry, "_doc_grid_contract", lambda _data: (488, 712))
+    base, _st, _srv = live
+    boundary = "anttoolbox-dewarp-test"
+    fields = {
+        "modelId": "custom",
+        "name": "接口展平模型",
+        "task": "doc-dewarp",
+        "license": "commercial-written",
+        "sourceUrl": "https://example.com/model",
+        "sourceNote": "作者提供的权重",
+        "licenseNote": "书面授权覆盖本产品商业使用",
+        "commercialConfirmed": "yes",
+        "scale": "2",
+    }
+    segments = []
+    for name, value in fields.items():
+        segments.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        )
+    segments.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="grid.onnx"\r\n'
+        "Content-Type: application/octet-stream\r\n\r\nfake-onnx\r\n".encode()
+    )
+    body = b"".join(segments) + f"--{boundary}--\r\n".encode()
+    status, _headers, response = request(
+        f"{base}/api/models/install", body,
+        {"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert status == 200
+    payload = json.loads(response)
+    assert payload["ok"] is True, payload
+    installed = payload["data"]
+    assert installed["task"] == "doc-dewarp"
+    assert installed["license"] == "commercial-written"
+    assert installed["commercialUse"] == "confirmed"
+    assert installed["sourceNote"] == "作者提供的权重"
+    assert installed["licenseNote"] == "书面授权覆盖本产品商业使用"
+    assert installed["adapter"] == "uvdoc-grid-v1"
+    assert installed["inputSize"] == [488, 712]
+    assert installed["scale"] == 1
+
+
 # ── POST 来源门禁（2026-11-06 安全修复回归）───────────────────────────────────
 # CORS 只挡浏览器「读响应」，挡不住 text/plain、multipart/form-data 这类**简单请求**
 # 造成的副作用（调能力 / 装删模型 / 写盘）。所以 POST 必须在服务端自己校验 Origin + Host。
 # 无 Origin 的 curl / CLI / 宿主进程按 cors.is_loopback_origin(None)=True 的既有语义放行。
 
-TASK_BODY = json.dumps({"capability": "toolbox.docscan.detect@1.0", "input": {}})
+TASK_BODY = json.dumps({"capability": "toolbox.imagefix.detect@1.0", "input": {}})
 JSON_HDR = {"Content-Type": "application/json"}
 
 

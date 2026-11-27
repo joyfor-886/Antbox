@@ -568,22 +568,36 @@ def test_swap_bg_gives_needs_review_when_no_person(ctx, monkeypatch):
 
 
 # ── provider 与合规 ─────────────────────────────────────────────────────────
-def test_cloud_providers_never_chosen(ctx):
+def test_cloud_providers_never_chosen_and_not_a_fake_degradation(ctx):
     """onnxruntime 1.31 会把 `AzureExecutionProvider` 列为可用，而它会**真往外发请求**。
-    底座已拉黑，能力层不许绕过或摘掉（§4.5 D-2，合规红线）。"""
+    底座已拉黑；拉黑是正常状态，不许顺手报成「已降级」（§4.5 D-2，合规红线）。"""
     info = ctx.provider()
     assert "AzureExecutionProvider" not in info["providers"]
     assert "AzureExecutionProvider" in info["available"]      # 如实显示「可用但被屏蔽」
     assert any("屏蔽" in r for r in info["reasons"])
-    assert any(w["code"] == "PROVIDER_FALLBACK" for w in ctx.warnings)
+    if "AzureExecutionProvider" in info["available"]:
+        assert info["fell_back"] is False
+        assert not any(w["code"] == "PROVIDER_FALLBACK" for w in ctx.warnings)
 
 
 @needs_modnet
-def test_provider_fallback_is_warning_not_error(ctx):
-    """降级「可见但非错误」：跟着成功结果回，不占 ok 字段（§4.4）。"""
+def test_provider_fallback_is_warning_not_error(ctx, monkeypatch):
+    """真降级「可见但非错误」：跟着成功结果回，不占 ok 字段（§4.4）。
+
+    构造真降级：点名 gpu 但把加速 EP 抹掉，走 CPU 兜底 —— 这时才该出现
+    PROVIDER_FALLBACK；只是「屏蔽 Azure」不算降级。
+    """
+    from kernel.shared import inference
+
+    monkeypatch.setattr(inference, "ACCEL_PROVIDERS", ())
     stored = upload(ctx, studio_portrait())
-    data = call(ctx, "toolbox.idphoto.blur_check@1", {"image": stored.id})
-    assert any(w["domain"] == "runtime" for w in data["warnings"])
+    data = handlers.run_task(
+        ctx.staging,
+        {"capability": "toolbox.idphoto.blur_check@1", "input": {"image": stored.id}},
+        prefer="gpu",
+    )
+    assert any(w["code"] == "PROVIDER_FALLBACK" for w in data["warnings"])
+    assert data["provider"]["fell_back"] is True
     assert data["provider"]["engine_note"]                    # 说清 prefer 不改 engine 内部档
 
 
@@ -620,18 +634,18 @@ def test_status_reports_weights_with_place_to_put_them(tmp_path):
 
 
 def test_status_lists_all_four_weight_domains(tmp_path):
-    """「能力域的权重就绪情况」：idphoto / docscan 有权重表（docscan 那份是 M0 接线时
+    """「能力域的权重就绪情况」：idphoto / imagefix 有权重表（imagefix 那份是 M0 接线时
     由 capabilities 显式登记的），print / kernel 无权重（也要能一眼看出是「不需要」
     而不是「探测挂了」）。"""
     report = handlers.status_report(staging=Staging(tmp_path))
     mods = {r["module"] for r in report["weights"]}
-    assert mods == {"idphoto", "docscan"}
-    assert set(report["weight_dirs"]) == {"idphoto", "docscan"}
-    assert "uvdoc_best_model.pkl" in report["weight_dirs"]["docscan"]["expected"]
+    assert mods == {"idphoto", "imagefix"}
+    assert set(report["weight_dirs"]) == {"idphoto", "imagefix"}
+    assert "uvdoc_best_model.pkl" in report["weight_dirs"]["imagefix"]["expected"]
     # 找边已经没有权重了（DocAligner 三枚 ONNX 2026-10-17 出局）
-    assert "fastvit_sa24_h_e_bifpn_256_fp32.onnx" not in report["weight_dirs"]["docscan"]["expected"]
+    assert "fastvit_sa24_h_e_bifpn_256_fp32.onnx" not in report["weight_dirs"]["imagefix"]["expected"]
     assert report["problems"] == [], report["problems"]
-    assert {c["module"] for c in report["capabilities"]} >= {"idphoto", "docscan", "kernel"}
+    assert {c["module"] for c in report["capabilities"]} >= {"idphoto", "imagefix", "kernel"}
 
 
 def test_http_round_trip_with_real_weights(live):

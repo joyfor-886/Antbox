@@ -354,12 +354,16 @@ class KernelHandler(BaseHTTPRequestHandler):
 
     def _maybe_sweep(self) -> None:
         now = time.time()
-        if now - KernelHandler._last_sweep < SWEEP_INTERVAL_SECONDS:
+        # 用 type(self) 而不是 KernelHandler：create_server 会给每个 server 单独注入
+        # `_sweep_lock/_last_sweep`（测试里多实例并行时各自的时钟才独立）。写死基类
+        # 等于把注入全废掉，一个实例扫过之后另一个也被当成「刚扫过」。
+        cls = type(self)
+        if now - cls._last_sweep < SWEEP_INTERVAL_SECONDS:
             return
-        with KernelHandler._sweep_lock:
-            if now - KernelHandler._last_sweep < SWEEP_INTERVAL_SECONDS:
+        with cls._sweep_lock:
+            if now - cls._last_sweep < SWEEP_INTERVAL_SECONDS:
                 return
-            KernelHandler._last_sweep = now
+            cls._last_sweep = now
             try:
                 self.staging.sweep()
             except OSError:                            # noqa: PERF203 - 清不干净不影响服务

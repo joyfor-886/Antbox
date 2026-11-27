@@ -220,7 +220,7 @@ def test_json_like_filename_does_not_destroy_handle(tmp_path):
     st = Staging(tmp_path / "st", ttl=60)
     payload = b'{"raw":"bytes that must survive"}'
     stored = st.put(payload, filename="a.json", mime="application/json",
-                    module="docscan", kind=staging_mod.KIND_SOURCE)
+                    module="imagefix", kind=staging_mod.KIND_SOURCE)
     assert stored.path.suffix == ".bin"                      # 数据文件不是 .json
     got = st.resolve(stored.id)                              # 能按句柄取回
     assert got is not None
@@ -239,9 +239,9 @@ def test_sweep_removes_all_files_of_same_digest(tmp_path):
     """同内容不同扩展名会落多个文件；sweep 必须按 digest 前缀全删，不能只删第一个。"""
     st = Staging(tmp_path / "st", ttl=1)
     data = b"same bytes"
-    st.put(data, filename="a.jpg", mime="image/jpeg", module="docscan",
+    st.put(data, filename="a.jpg", mime="image/jpeg", module="imagefix",
            kind=staging_mod.KIND_SOURCE)
-    st.put(data, filename="a.png", mime="image/png", module="docscan",
+    st.put(data, filename="a.png", mime="image/png", module="imagefix",
            kind=staging_mod.KIND_SOURCE)
     assert len(list(st.root.iterdir())) >= 3                 # bin + 两个后缀 + 1 meta
     st.sweep(all_=True)

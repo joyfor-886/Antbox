@@ -29,9 +29,9 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
     inference_status: dict = {}
     formats: dict = {}
     layout: dict = {}
-    # 能力表**先**加载：docscan 的权重清单是在装配 capability 时登记进
+    # 能力表**先**加载：imagefix 的权重清单是在装配 capability 时登记进
     # `shared.paths.EXPECTED_WEIGHTS` 的（geometry 明写这个副作用归装配方），
-    # 顺序反过来会让 `/api/status` 这一次回答「docscan 无期望权重」、下一次又报有。
+    # 顺序反过来会让 `/api/status` 这一次回答「imagefix 无期望权重」、下一次又报有。
     capabilities = []
     try:
         from kernel.capabilities import REGISTRY
@@ -151,10 +151,11 @@ class ProviderFallbackProbe:
 
     @staticmethod
     def unavailable(prefer):
+        msg = ("推理后端探测本身失败，已按「无可用 provider」上报；"
+               "依赖模型的这次调用不可用，内核继续跑")
         return inference.ProviderPlan(
             prefer=prefer or inference.DEFAULT_PREFER, tier="none", chosen=(),
-            fell_back=True, reasons=("推理后端探测本身失败，已按「无可用 provider」上报；"
-                                     "依赖模型的这次调用不可用，内核继续跑"))
+            fell_back=True, reasons=(msg,), downgrades=(msg,))
 
 
 def _ui_free() -> dict:
@@ -281,9 +282,9 @@ def upload(store: "staging_mod.Staging", body: bytes, content_type: str) -> dict
     part = file_parts[0]
     module = next((p.data.decode("utf-8", "replace") for p in parts
                    if p.name == "module" and not p.is_file), None)
-    if module not in (None, "", "idphoto", "docscan", "batch"):
+    if module not in (None, "", "idphoto", "imagefix", "batch"):
         raise KernelError("BAD_REQUEST",
-                          f"module 只认 idphoto / docscan / batch，收到 {module!r}", retryable=False)
+                          f"module 只认 idphoto / imagefix / batch，收到 {module!r}", retryable=False)
 
     stored = store.put(part.data, filename=part.filename or "upload.bin",
                        mime=part.content_type or "application/octet-stream",
@@ -343,6 +344,11 @@ def install_model(body: bytes, content_type: str) -> dict:
         part.data,
         scale=scale_i,
         task=fields.get("task") or "upscale",
+        license_id=fields.get("license") or "",
+        source_url=fields.get("sourceUrl") or "",
+        source_note=fields.get("sourceNote") or "",
+        license_note=fields.get("licenseNote") or "",
+        commercial_confirmed=fields.get("commercialConfirmed") or "",
     )
 
 

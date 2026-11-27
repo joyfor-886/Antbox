@@ -5,7 +5,7 @@
     .venv\\Scripts\\python.exe  pack\\assemble.py
 
 权重不进 exe、不进 `_internal`，而是和 exe 同级，且**按模块分子目录**
-（`models\\idphoto\\`、`models\\docscan\\`，ANTBOX.md §10）：买家要能自己看见 models、
+（`models\\idphoto\\`、`models\\imagefix\\`，ANTBOX.md §10）：买家要能自己看见 models、
 换权重也用不着找我重打包，门店补档只拷这个目录就行。
 
 两步走，一步都不能省（证件照那条线上是为了下架一个无授权权重才补的第二步）：
@@ -40,11 +40,11 @@ MANIFEST = {
         {"name": "birefnet-general-lite.onnx", "required": False,
          "why": "可选：单张精修档 224MB，缺失不影响默认流程（走 rembg，认 U2NET_HOME）"},
     ],
-    # docscan 的权重都在 paths.EXPECTED_WEIGHTS["docscan"] 有登记（geometry/quadmodel 自己
+    # imagefix 的权重都在 paths.EXPECTED_WEIGHTS["imagefix"] 有登记（geometry/quadmodel 自己
     # 调 register_expected_weights），清单与 status 端点说同一句话。
     # DocAligner 三枚（fastvit / lcnet050 / lcnet100）2026-10-17 出局，不进包；
     # UVDoc 运行态用 ONNX（onnxruntime 随包），原始 pkl 不发放、不给 torch 加体积。
-    "docscan": [
+    "imagefix": [
         {"name": "docquadnet256.ort", "required": False,
          "why": "可选：四角初值模型 DocQuadNet-256（Apache-2.0，13MB），"
                 "缺失回退经典找边，不影响出图"},

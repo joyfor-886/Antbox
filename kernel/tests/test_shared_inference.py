@@ -110,7 +110,7 @@ def test_env_var_can_override_prefer(monkeypatch):
 
 def test_missing_weight_gives_status_not_crash(tmp_path):
     """缺权重不能抛异常（idphoto --selftest 伪造「N 项异常」工单的教训）。"""
-    sess = inference.open_model("根本不存在.onnx", module="docscan")
+    sess = inference.open_model("根本不存在.onnx", module="imagefix")
     assert sess.ready is False
     d = sess.describe()
     assert d["ready"] is False
@@ -164,8 +164,8 @@ def test_session_cache_hit_for_same_weight_and_provider(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "weight_path", lambda n, m=None: onnx if n == "tiny.onnx" else real(n, m))
     monkeypatch.setitem(__import__("sys").modules, "onnxruntime", None)   # 强制走不可用分支
 
-    a = inference.open_model("tiny.onnx", module="docscan")
-    b = inference.open_model("tiny.onnx", module="docscan")
+    a = inference.open_model("tiny.onnx", module="imagefix")
+    b = inference.open_model("tiny.onnx", module="imagefix")
     assert a.ready is False and b.ready is False   # 后端不可用 → 状态可见，不崩
     assert not opened
 

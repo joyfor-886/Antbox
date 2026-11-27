@@ -1,773 +1,343 @@
-# 蚂蚁工具箱（AntBox） · 内核与承载合同
+# 蚂蚁工具箱（AntBox）· 产品与内核契约
 
-> 本文件是「蚂蚁工具箱」的**接口与治理真源**，不是需求复述。需求真源是
-> `/Users/joyfor/Documents/chajian/docscan/PROJECT-BRIEF.md`（下称 brief），功能条目 F1–F12、
-> 验收指标 §8、前提 A1–A9 都以它为准；这里只冻结**边界、契约、命名、门禁、已裁定项**。
-> 冻结前不写内核业务代码；冻结后要改，必须先改本文件再改代码。
-
----
+> 本文是产品、接口与治理的唯一技术契约。**代码是唯一真源**，本文只描述现行行为。
+> 最后校对：2026-11-19。改代码必须同 PR 改对应章节；不要在这里记录历史争论。
+> UI/UX 底线见 `docs/UIUX.md`；第三方许可见 `docs/THIRD_PARTY_NOTICES.md`。
 
 ## 1. 产品定位与边界
 
-> 英文品牌名：**AntBox**。中文名仍为「蚂蚁工具箱」。内部仓库目录、进程名、环境变量、能力前缀
-> 暂沿用 `anttoolbox*` / `toolbox.*`；代码与打包改名另行处理，本文档不把内部标识当作品牌名。
+蚂蚁工具箱是面向图文快印店 / 社区文印店的本地桌面工具，包含三个工作面和一个输出面：
 
-蚂蚁工具箱是 **AntMate 的独立子产品**（照 AntCraft 先例：独立入口、共用 AntMate 壳、账号与
-UI 底座），内含两个工作面：
+| 工作面 | 路由 | 干什么 |
+|---|---|---|
+| 工作台（首页） | `/` | 快速开始按钮（拖入即开工）+ 收件箱（文件夹监听）+ 最近批次 + 本机状态 |
+| 证件照 | `/toolbox/idphoto` | 抠图换底、取景、模糊预检、本地模型放大 |
+| 图片矫正 | `/toolbox/imagefix` | 拍照 / 截图 → 找边校正 → 增强 / 拉直 → 手写擦除 → 打印 / 导出 |
+| 批量套打 | `/toolbox/batch` | 模板底图 + 名单 / 照片 → 载入点绑定 → 拼版 → PDF / 打印 |
+| 打印 / 导出 | `/toolbox/print` | 图片矫正的送印与 PDF 导出 |
 
-| 工作面 | 路由 | 干什么 | 现状 |
-|---|---|---|---|
-| 证件照换底台 | `/toolbox/idphoto` | 抠图换底色、模糊预检、AI 修图 | 算法层现役（来自 `idphoto`），UI 待重写 |
-| 试卷扫描 | `/toolbox/docscan` | 拍照试卷 → 找边校正 → 分路增强 → 手写擦除 → 直接打印 | 全新 |
+**不做**：账号、云同步、协作、团队；判题、题库、题目切分；移动端；读微信本地数据库；按次计费的云端模型或 OCR。
 
-**边界（不做）**：不自建账号/云同步/协作/团队；不做书本厚页与装订书脊还原；不做判题、知识点
-分析、题目切分导库；不做营销页、订阅、上架运营；不做移动端；**不读微信本地数据库或任何私有
-存储**，只接受「店员另存 / 拖入 / 收件目录监视」的文件。
-
-**方向已定，不再讨论**：算法与 UI 分离。算法 = 无 UI 的 Python 本地服务（内核）；UI = AntMate
-现有 Web 栈；承载 = AntMate 现有 C# + WebView2 宿主。**不新增第二套壳**（PySide6/Qt、
-qfluentwidgets、Tauri、Electron 全部排除），idphoto 的 PySide6 UI 层整体废弃、只作历史参考。
+**端侧底线**：模型全部本地跑，产品路径不得出现任何外发模型请求；`AzureExecutionProvider` 一类云端 provider 在 `kernel/shared/inference.py` 中拉黑。
 
 ## 2. 用户价值与完成标准
 
-店员在微信里收到家长发来的试卷照片 → 存进收件目录 → 批量导入 → 拿到「页面正、无灰底、
-题干完整、彩色卷保留彩色、手写答案已擦净」的可打印件 → 当场打印。
+店员在微信里收到家长发来的试卷或照片 → 存进本地 → 批量导入 → 拿到页面正、灰底去净、题干完整、手写答案已擦净的可打印件 → 当场打印。
 
-**完成判据是打印出来的纸**，不是界面上的预览缩略图。预览与实际输出必须走同一渲染管线。
-
-**失败定义比「没做好」更严重**：擦除把题干擦掉、或裁切切掉题干边缘。
-`宁可少擦，不可误擦` 是本产品的第一排序原则，它直接决定 §6 的提示与恢复设计。
+**完成判据是打印出来的纸**，不是界面预览。预览与输出必须走同一渲染管线。失败定义比“没做好”更严重：裁切切掉题干、擦除擦掉印刷内容都不可接受。`宁可少擦，不可误擦` 是第一排序原则。
 
 ## 3. 主工作流
 
-### 3.1 试卷扫描（新）
-```
-导入/收件监视 → 有效性评估(分辨率·EXIF·时间戳排页) → 找边+透视校正
-  → 色彩模式判定 → 分路增强(彩:白平衡+饱和度保护 / 黑:光照归一+提白)
-  → 方向纠正 → [可选] 手写检测与擦除 → 质检门控 → 版面归一 → PDF/打印
-```
-每一步都可能落到 `需人工确认`；它是**需要人看的终态**，但不再阻断打印/导出：系统不自动推进，
-用户仍可按当前结果打印/导出，界面必须把未确认页标出来。
+### 3.1 图片矫正
 
-### 3.2 证件照（现役算法层）
 ```
-导入 → 人脸度量(RetinaFace) → 抠图(MODNet/BiRefNet-lite) → 反解前景
-  → 取景 → 换底(纯色/渐变/透明) → 出片(300dpi + EXIF)
-模糊预检是独立工作面：只抓 分辨率不足/糊/噪点 三类硬失败，不输出 0-100 评分。
+导入 / 收件监视 → [可选] 有效性评估 → 找边 + 透视校正
+  → 彩色 / 黑白判定 → 分路增强 → 文本行 / UVDoc 拉直
+  → [可选] 手写擦除 → 质检 → 版面归一 → PDF / 打印
 ```
+
+矫正是可选的：导入后可以关闭「自动矫正」直接使用原图，已有页也可「全部用原图」；
+原图以 raw 成品参与打印 / 导出，不强制先校正。
+
+几何与色彩增强是两个独立步骤：不裁切的原图也可以直接做色彩增强，
+增强后的原图同样可打印 / 导出；校正后按当前增强档重出增强层。
+
+每一步都可能落到 `需人工确认`；它是需要人看的终态，但不阻断打印 / 导出。界面必须把未确认页标出来。
+
+### 3.2 证件照
+
+```
+导入 → 人脸度量（YuNet）→ 抠图（MODNet / BiRefNet-lite）
+  → 取景母版 → 浏览器端缩放 / 平移 / 旋转 → 换底 → 出片（300dpi + EXIF）
+```
+
+模糊预检只抓分辨率不足、糊、噪点三类硬失败，不输出 0–100 评分。高清重绘只使用用户在本机安装的模型（BYOM），内核不内置、不下载。
+
+### 3.3 批量套打
+
+```
+模板底图 → 载入点识别 / 标签 OCR → 字段绑定
+  → 名单 + 照片匹配 → 拼版 → 整版 PDF / 打印
+```
+
+载入点与标签建议只回建议，不自动改模板；拼版在浏览器侧完成，内核只写 PDF 壳，不拉伸、不加边距。
 
 ## 4. 能力清单与调用契约
 
-### 4.1 命名（已定，不可变）
+### 4.1 命名
+
 | 项 | 值 |
 |---|---|
 | 英文名 | **AntBox**（中文名：蚂蚁工具箱） |
-| 内核仓库/目录 | `anttoolbox`（内部标识，暂不改名） |
-| 进程名 | `anttoolbox-kernel`（内部标识，暂不改名） |
-| 本合同 | `ANTBOX.md`（内核仓库根） |
-| 内核监听 | `127.0.0.1:26791`（已核实全仓无 26790-26793 占用，不撞宿主 `26789`） |
-| 权限前缀 | `toolbox:*` —— 属 RBAC 侧，形态是 `module:action` 冒号式（`App.tsx:74-90`、`000113_*.up.sql:22-28`），`toolbox` 是全新 module，无冲突 |
-| 能力名 | **`name@version` 点分**，如 `toolbox.docscan.find_edges@1`（照 `CapabilityRegistry.cs:23-25,48-60` 的既有形态，现役 6 个都是 `cdr.*`） |
+| 内核目录 / 进程名 | `anttoolbox` / `anttoolbox-kernel`（内部标识，暂不改名） |
+| 内核监听 | `127.0.0.1:26791`，只绑回环；绑不上明确失败退出，不静默换端口 |
+| 权限前缀 | `toolbox:*`（RBAC 侧，形态 `module:action`） |
+| 能力名 | `name@version` 点分，例如 `toolbox.imagefix.detect@1.0` |
+| Web 命名 | 页面 `*Page.tsx`；共享 UI 在 `web/src/ui/`；CSS 前缀 `ab-` |
 
-> 早先写的「能力命名空间 `toolbox.docscan.*`」不准确：那是权限名的形态，能力名必须带 `@version`。
-> 两者是**两套不同的命名体系**，别混。
+### 4.2 承载形态与传输
 
-### 4.2 承载形态（2026-10-17 店主定案：解耦先行，接入延到 M4）
+- 内核：纯 Python 标准库 `ThreadingHTTPServer`，没有 FastAPI / Flask。
+- Web：Vite + React 19，开发态直连 `127.0.0.1:26791`。
+- 桌面：Electron 是本地演示壳，不是门店正式宿主；正式链路仍是 Windows 上的 AntMate 宿主，接入延到 M4。
+- 大图只传引用：`POST /api/images` 返回 `sha256:<64hex>` 句柄；能力调用只带句柄，不内联像素。
+- 业务错误走 HTTP 200 + `{ok:false, error:{...}}`；4xx / 5xx 只留给真正的传输级错误，因为 `web/src/lib/kernel-client.ts` 在 `!res.ok` 时会丢掉响应体。
 
-侦察带行号核实，brief A1 里「承载壳不再新写、由既有宿主拉起内核」这句**不成立**：
+端点：
 
-- 宿主只有一个服务槽位且为 Bridge 硬编码：`ShellRuntime.cs:23` 单字段 `_service`、`:82-89` 只 `new` 一个；
-  `LocalBridgeService.cs:25` 探针路径写死 `/api/status`、`:190-191`/`:276-278` 优雅退出=往子进程 stdin 写一行
-  （Bridge 专有合同）、`:195-196` 写死注入 `ANTMATE_LOCAL_SESSION_ID/SECRET`。
-- 页面零直连不只是约定而是三处实现：注入自门控 `desktop-bridge-object.js:15-31`、调用期来源校验
-  `BridgeFormBase.cs:102-121`、`OriginPolicy.cs:11-40`；且方法白名单固定 8 个
-  （`DesktopCapabilityGate.cs:12-21`）、`invoke` 只打 `POST /api/v1/tasks`（`BridgeGateway.cs:126-142`）、
-  门禁只放行 **Bridge 广播过的**能力引用（`DesktopCapabilityGate.cs:92-120`）。
-  → **Python 内核今天没有任何一条被批准的入站路径。**
-- 大图机制（`sha256:<64hex>` + `.grant` + TTL 120s + 32MiB 上限，`SceneAssetStaging.cs:22-32,230-235`）
-  确实存在，但坐在 Bridge 侧，且宿主取回后是 **base64 内联回投页面**（`BridgeGateway.cs:228-241`）。
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/api/status` | 版本、权重、provider、能力、格式、暂存、问题 |
+| POST | `/api/images` | multipart 上传图片，返回图像句柄 |
+| POST | `/api/v1/tasks` | `{capability, input}` 调能力 |
+| GET | `/api/models` | 本地模型库（catalog + 安装态） |
+| POST | `/api/models/install` | 安装 catalog 模型或自定义 ONNX |
+| POST | `/api/models/remove` | 删除用户模型 |
+| GET | `/api/staged/<sha256>` | 读取暂存图片 |
 
-**据此定案**：M0–M3 期间内核自带一个最小 Web 壳（**复用 AntMate 同一套 React 19 + shadcn base-mira +
-Tailwind v4 + token**，只是跑在浏览器里、开发态页面直连 `127.0.0.1:26791`），算法、UI、验收全跑通；
-接进 AntMate 的那一次 C# 改动（宿主加槽 或 Bridge 转发）**整体推到 M4 之后单独立项**，届时需要店主
-另外授权动 Antot 这个共享仓库。
-
-这条偏离 brief A1 的字面方向，但**不偏离它的投资方向**：UI 栈是同一套，M4 之后不重做，
-只是把「接入层」往后挪。UI 层与算法层之间只经 HTTP + 一份能力清单，接 AntMate 时换的是**传输端**，
-不是页面。
-
-**仍然成立的既有约束**（写在这里防止 M4 时被推翻重来）：生产形态下页面依旧必须零直连，
-所以内核的能力面必须设计成「可被 Bridge 广播与转发」的形状 —— 能力名带版本、无状态、
-单请求单能力、不依赖页面持有密钥。
-
-#### 4.2.1 备选承载形态：推理全进浏览器（WASM），不设本地内核
-
-2026-10-17 拆解同类已上架产品「爱印工具箱 v0.4.0」（Electron，`/Applications/爱印工具箱.app`）后确认：
-**这条路不是设想，是别人已经 ship 的现实**，且做的正是我们的两个工作面
-（证件照批量处理 + 证卡拼版助手）。证据取自 `app.asar` 解包清单与代码，非推测：
-
-- 随包推理运行时：`ort-wasm-simd-threaded.wasm` 11.0MB、`opencv.js` 10.4MB、
-  `mediapipe/vision_wasm_internal.wasm` 11.2MB、`vendor/ocr/PaddleOCR-LICENSE.txt`，
-  外加 8 个 hash 命名的 `.bin` 模型共约 86MB；启动强制 `enable-features=SharedArrayBuffer`
-  （ONNX Runtime 多线程 WASM 的前提）。
-- 六个 worker 分工：`id-photo-matting` / `multi-card-detect` / `id2pdf-card-correction` /
-  `id2pdf-ocr`（池=2）/ `runtime-worker`（角点检测）/ `source-preview`。
-- 抠图模型 `matting-v1` 参数写死在渲染包里：`inputSize:512, output:"alpha"`，
-  25,888,640 字节，**随包不下载**。
-- 核心链路零出站：主进程所有 POST 的 Content-Type 只有 `application/json|gzip|zip`，
-  无 multipart / FormData / image 类型；诊断日志落盘前先按 key 正则脱敏
-  （`dataUrl|imageData|ocrText|fileName|filePath…` → `[redacted]`），值再剥 dataURI / 路径 / 8 位以上数字。
-  → 「图片不上传」这句宣传是**可核实的**，不是话术。
-
-**它换来了什么**：没有子进程、没有端口、没有 Python 运行时、没有权重寻址问题；
-安装即一个 app 包；Windows 上不需要防杀软误报；更新走 electron-updater 一条路。
-**它付出的代价**（这些正是我们内核路线的理由，别只看好处）：
-WASM 单核 CPU 推理，比 onnxruntime-native 慢；86MB 模型全进安装包，首包体积大；
-`opencv.js` 与 WASM 常驻内存，在店铺弱机上多个 worker 池（OCR×2 + detect×1 + correction×1）有内存压力；
-线程能力受宿主浏览器限制，接进 AntMate 的 Portal 里能不能开 SharedArrayBuffer **未验证**。
-
-**结论与处置**：不改现在的路线。M0–M3 仍按「Python 本地内核 + Web 壳」推进，理由有三：
-① 我们的算法层已经以零回归迁完并冻结了基线，重写成 WASM 等于把已交付的东西重做一遍；
-② 证件照抠图与拉直对算力敏感，native 的余量是产品体验的一部分；
-③ 内核路线在 M4 之后接 AntMate 时能复用宿主已有的能力广播，浏览器路线反而要新开一条权限面。
-但把这一节留在这里，是因为它给出了两个**可借的具体做法**，与承载形态无关：
-(a) **模型分档 + 首用后台下载 + sha256 校验 + 可取消 + 可关**（它用 41MB 的增强矫正模型走这条路，
-    基础识别随包、增强识别按需，两条路都能出片）——直接对应我们「基础档常带 + 按需下载」的既定架构；
-(b) **打印校准页**——它藏在「设置 → 实验功能 → 打印测试页」里，用真实身份证尺寸 85.6×54mm
-    画一个方框 + 编号红圈，印出来把证件放上去比对，两句话告诉用户「① 证件比方框大 → 整页被缩小了」
-    「② 边上红框被切掉几圈 → 把安全边距设为最外侧完整可见的数字」。纯前端 canvas + jsPDF 即可，
-    不需要内核，**建议进 M0**（见 §13 缺口清单）。
-
+限制：单文件上传 32 MiB；单件模型 512 MiB；暂存 TTL 900s 滑动，总寿命上限 24h，最多 512 件 / 512 MiB；暂存目录默认在系统临时目录，可用 `ANTTOOLBOX_STAGING_DIR` 改。
 
 ### 4.3 状态端点
-`GET /api/status` 必须回答：内核版本、权重就绪情况（**缺哪个、该放哪儿**，而不是抛异常）、
-推理 provider 探测结果与是否发生降级。M-1 的出口条件之一就是这个端点应答。
+
+`GET /api/status` 必须回答：
+
+- `kernel`：版本、Python、平台、是否冻结。
+- `weights` / `missing` / `weight_dirs`：每件权重是否就绪、缺了该放哪儿、为什么需要。
+- `weight_provenance` / `algo_freeze`：溯源与算法常量核对，问题进 `problems`。
+- `inference.plan`：provider 档位、是否降级、降级原因。
+- `capabilities`：能力名、版本、状态、输入形状、权重依赖。
+- `image_formats`：PDF / HEIC 可用性与说明。
+- `staging`：暂存目录、TTL、单件上限。
+- `offline`：`outbound_allowed=false` 与云端 provider 黑名单。
+- `error_codes` / `routes` / `problems` / `checked_at`。
 
 ### 4.4 错误码纪律
-错误码要能区分**「算法判不出来」**与**「程序坏了」**，因为前者的产品动作是「提示重拍 / 转人工」，
-后者才是报错。至少要能表达：`EDGE_NOT_FOUND`（四角不可见，提示重拍，不许硬猜）、
-`NEEDS_REVIEW`（进人工确认态）、`WEIGHT_MISSING`（权重缺失）、`PROVIDER_FALLBACK`（降级到 CPU，
-可见但非错误）。`PRINT_BLOCKED` 是 2026-10-18 前的旧打印门禁码，已不用于打印/导出；保留兼容代码时
-不得再把打印入口禁用。具体表待 §4.2 冻结时一并给出。
 
-### 4.5 三个已裁定的口径（底座落地时撞出来的，不裁定就会各写一份）
+错误码区分“算法判不出来”与“程序坏了”：
 
-**D-1 分辨率口径：brief §6.6 与 F1 的算术是错的，界面主数字走几何口径。**
-A4 = 210×297mm，300dpi 下是 **2480×3508**，所以 **2480 是短边，长边是 3508**。
-brief 两处都按「长边约 2480px = 300dpi」写，把短边当长边了；顺带「微信 1280 长边 ≈ 150dpi」
-也偏乐观 —— 1280 铺 A4 长边实为 **109dpi**。
-验收项「分辨率评估值与实际测量一致（误差 ≤5%）」按错的口径必然对不上，所以定：
-`imageio.PrintEstimate` 同时给 `printable_dpi`（brief 口径，仅为对齐旧文档）与
-`conservative_dpi`（几何口径），**界面主数字与验收一律用 `conservative_dpi`**。
-这条要回写进 brief 勘误，别让它继续以讹传讹。
+| 域 | 错误码 |
+|---|---|
+| algorithm | `EDGE_NOT_FOUND`、`NEEDS_REVIEW`、`FACE_NOT_FOUND`、`PERSON_NOT_FOUND`、`IMAGE_UNREADABLE`、`IMAGE_TOO_LARGE` |
+| setup | `WEIGHT_MISSING`、`DEPENDENCY_MISSING` |
+| runtime | `PROVIDER_FALLBACK`、`SERVER_BUSY` |
+| policy | `PRINT_BLOCKED`（历史码，不用于打印门禁） |
+| transport | `BAD_REQUEST`、`NOT_FOUND`、`HANDLE_NOT_FOUND`、`METHOD_NOT_ALLOWED`、`PAYLOAD_TOO_LARGE`、`UNSUPPORTED_MEDIA_TYPE`、`CAPABILITY_NOT_REGISTERED`、`CAPABILITY_NOT_IMPLEMENTED`、`ORIGIN_DENIED` |
+| internal | `INTERNAL_ERROR`、`BIND_FAILED` |
 
-**D-2 默认 provider = cpu，不是 auto。**
-基线 meta 记载 idphoto 现役代码把 `CPUExecutionProvider` 写死；若默认自动上 GPU，
-同一张图在不同机器上输出不同，「零回归逐位相等」这把尺子当场失效。定：
-证件照能力默认 cpu（回归锁死），独显由调用方**显式**请求；试卷扫描是新增能力、无历史基线，
-允许默认 auto，但降级必须在 `status` 里可见。
-另：本机 onnxruntime 1.31 会把 `AzureExecutionProvider` 列为「可用」，而它会**真往外发网络请求** ——
-已入黑名单并屏蔽。这条是合规红线级别的，不许摘。
+### 4.5 已裁定口径（D-1…D-4）
 
-**D-3 HEIC 与 PDF 首页要读，就得起两个依赖。**
-F1 明写支持 JPEG/PNG/HEIC/PDF，但纯 Pillow 读不了后两者，现在返回
-`code=missing_dependency`。定：M0 起引入 `pillow-heif` 与 `pypdfium2`（各约几 MB，
-相对 onnxruntime 可忽略，不算「把包搞重」），**引入前逐个核实 LICENSE 本体与二进制许可两处**
-（PDFium 是 BSD-3，包装层另算）。iPhone 经微信转发的图通常已是 JPG，所以 HEIC 是兜底不是主路径，
-文案要给「装哪个包」和「让家长改存 JPG」两条路。
+- **D-1 分辨率口径**：`imageio.PrintEstimate` 同时给 `printable_dpi`（旧口径）与 `conservative_dpi`（几何口径）；界面主数字与验收一律用 `conservative_dpi`，按最差那页算。
+- **D-2 默认 provider**：全局默认 `cpu`；调用方可显式传 `prefer=gpu/auto`。证件照回归基线在 CPU 上录，默认不得改回 `auto`；图片矫正可显式请求 `auto`，但降级必须在 `/api/status` 可见。`AzureExecutionProvider` 永久拉黑。
+- **D-3 PDF 与 HEIC**：`pypdfium2` 随包，PDF 可读；`pillow-heif` 二进制 wheel 按 GPLv2 处理，**不随包**，缺依赖时给“装包 / 改存 JPG”两条路。HEIC 缺失不进 `problems`，只写在 `image_formats.notes`。
+- **D-4 torch 与拉直**：默认包不带 torch；UVDoc 走 `uvdoc_best_model.onnx` + onnxruntime，不带 torch 也能拉直。`.pkl` + torch 只服务开发机回退，`ANTTOOLBOX_PACK_TORCH=1` 才带。
 
-> **2026-11-07 更新（核实二进制许可后的处置）**：
-> - **PDF 随包**：`pypdfium2`（5.15.0，BSD-3 + 捆绑 PDFium/BSD-3 与 Apache-2.0 组件，**无 GPL**）
->   已进 `requirements.txt` 直接依赖，`imageio._from_pdf` 实测能读首页；`/api/status` 的
->   `image_formats.pdf = true`。
-> - **HEIC 不随包**：`pillow-heif` 的**源码**是 BSD-3，但其**二进制 wheel 是 GPLv2**
->   （捆绑 libheif/libde265 LGPLv3 + x265 GPLv2）。随包分发会给闭源产品带来 GPL 传染风险，
->   违反本文件 §8.2「权重/依赖许可没闭环就不随包」的精神。故 **HEIC 不列进依赖、不打包**，
->   缺依赖时按上面两条路处理（`imageio` 回 `missing_dependency` 并给「装 pillow-heif / 改存 JPG」），
->   `/api/status` 的 `image_formats.notes.heif` 如实说明「GPLv2、有意不随包」。
->   本条取代早先「两个都随包」的写法；如以后拿到干净许可的 HEIC 解码器再改回随包。
+## 5. 核心能力入参
 
-**D-4 默认包不带 torch，所以拉直档默认不可用（已接受的范围决定）**
-打包泳道把 torch 判为**体积决策而非 UI 依赖**，默认排除、`ANTTOOLBOX_PACK_TORCH=1` 才带。
-连带后果要说白：**UVDoc 是 torch 模型，不带 torch 就没有弯曲拉直**，只有裁切。
-这条按接受处理，理由有三：拉直本就是 brief 的 P1（A6 认定单张平铺纸占多数）；
-`uvdoc_net.py` 的 import 已被包在 try/except 里，缺席时**如实回 reason 而不是静默降级**；
-M-1 出口条件里不含拉直。
-**但界面上不许装看不见** —— 拉直不可用时要在能力清单里显示为「未随包提供」，
-不能显示成「已尝试且无需拉直」。要开拉直档：构建机装 torch 后用 `ANTTOOLBOX_PACK_TORCH=1` 重打，不改代码。
+能力名与状态以 `toolbox.kernel.status@1` / `GET /api/status` 为准。当前在册：
 
-**2026-11-06 事实更新（不推翻裁定，只更正已过期的前提）**：UVDoc 已转出
-`uvdoc_best_model.onnx`（随包、走 onnxruntime），默认包**不带 torch 也能拉直**，
-`ANTTOOLBOX_PACK_TORCH=1` 现在只影响「`.pkl` + torch 开发回退」这条老路，
-见 `pack/anttoolbox-kernel.spec:96-104` 与 `requirements.txt:25-28`。所以本条里
-「UVDoc 是 torch 模型，不带 torch 就没有弯曲拉直」这句**已不成立**，勿再据此做 UI 判断；
-拉直是否可用改由 `/api/status` 的 `weights` / `problems` 决定。
-**「界面不许装看不见」这条原则仍然有效**，且当前实现未落实：`describeDewarp()` 是死代码，
-界面显示的是「拉直模型 未加载 · 回退文本行拉直」而非「未随包提供」（见 §14.2 台账）。
+| 模块 | 能力 | 状态 | 用途 |
+|---|---|---|---|
+| batch | `toolbox.batch.detect_slots@1` | ready | 底图载入点识别 + 类别 / 列 / 字体建议 |
+| batch | `toolbox.batch.detect_labels@1` | ready | 底图标签 OCR + 列绑定 + 字体字号建议 |
+| imagefix | `toolbox.imagefix.detect@1.0` | ready | 找边 + 四角检出 + 几何自检 |
+| imagefix | `toolbox.imagefix.detect_blank@1.0` | ready | 空白页检测（空白 / 疑似 / 内容三态） |
+| imagefix | `toolbox.imagefix.detect_orientation@1.0` | ready | 0°/180° 方向检测（只回建议） |
+| imagefix | `toolbox.imagefix.rectify@1.0` | ready | 透视校正，自带 2mm 安全边 |
+| imagefix | `toolbox.imagefix.classify_enhance@1.0` | ready | 彩色 / 黑白判定 + 分路增强 |
+| imagefix | `toolbox.imagefix.dewarp@1.0` | ready | 文本行 / UVDoc 弯曲拉直 |
+| imagefix | `toolbox.imagefix.detect_curves@1.0` | ready | 曲边自动识别（贝塞尔初值） |
+| imagefix | `toolbox.imagefix.snap_curves@1.0` | ready | 曲边吸附到真纸边（只读） |
+| imagefix | `toolbox.imagefix.dewarp_curves@1.0` | ready | 手动曲边拉直（Coons） |
+| imagefix | `toolbox.imagefix.split_spread@1.0` | ready | 书籍双页自动找中缝拆页，两半各自展平 |
+| imagefix | `toolbox.imagefix.erase_handwriting@1.0` | ready | 半自动手写擦除（笔刷 / 恢复 / 指印模式 / NS 填补） |
+| imagefix | `toolbox.imagefix.export_pdf@1.0` | ready | 版面归一 + A4 / Letter PDF |
+| imagefix | `toolbox.imagefix.export_sheets@1.0` | ready | 自定义纸张整版 PDF（拼版后入） |
+| imagefix | `toolbox.imagefix.scan@1` | not_implemented | 整页流水线编排 |
+| idphoto | `toolbox.idphoto.detect_face@1` | ready | YuNet 人脸框 + 5 关键点 |
+| idphoto | `toolbox.idphoto.matting@1` | ready | 抠图出 alpha |
+| idphoto | `toolbox.idphoto.prepare@1` | ready | 取景母版（全分辨率 RGBA + 头部几何） |
+| idphoto | `toolbox.idphoto.preflight@1` | ready | 出片前体检 |
+| idphoto | `toolbox.idphoto.blur_check@1` | ready | 模糊预检（三类硬失败，不评分） |
+| idphoto | `toolbox.idphoto.compose@1` | ready | 按头高 / 留白取景出片 |
+| idphoto | `toolbox.idphoto.swap_bg@1` | ready | 换底色（纯色 / 渐变 / 透明） |
+| idphoto | `toolbox.idphoto.fit_size@1` | ready | 按目标文件大小重压 |
+| idphoto | `toolbox.idphoto.upscale@1` | ready | 本地模型高清重绘（ONNX / BYOM） |
+| idphoto | `toolbox.idphoto.generative_repair@1` | not_implemented | 生成式精修实验桩 |
+| kernel | `toolbox.kernel.status@1` | ready | 内核状态；与 `/api/status` 同一份报告 |
 
+核心入参：
 
-- 直接消费 AntMate 的语义 token（`web/src/index.css`：`--radius: 0.875rem` 在 `:96`、radius scale
-  `:56-62`、`--am-layer-*` 12 档在 `:108-119`、`--background` `:66`）、组件、lucide 图标与 Shell；
-  栈版本已核实：React/react-dom 19.2.8、Vite ^6.0.5、TS ^5.6.3、Tailwind ^4.3.3、
-  shadcn ^4.19.0 + `@base-ui/react ^1.7.0`、`components.json:3` `style: "base-mira"`。
-  **禁止**引入 idphoto `theme.py` 的色值，禁止以 `#2563eb` 为主色。
-- `check:ui` 实际只管三件事（`web/scripts/check-ui-conformance.mjs`）：裸色与调色板类
-  （`:121-128`，例外登记 `:137-179`，并有 stale 例外反证 `:228-240`）、依赖白名单（`:258-294`）、
-  CSS 预算与全局 CSS 白名单（`:297-343`）。**它不查 Portal**；层级与裸 `z-index`（预算 36）
-  归另一条 `check:ui-layer`（`check-ui-layer-contract.mjs:9-26`）。brief 里「check:ui 管 Portal 边界」
-  那句不准，以这里为准。
-- 注意 `navigation.tsx:2-13` 仍在用 tdesign-icons 遗留，新页一律用 lucide，别跟着抄。
+- `imagefix.detect`：`{image, model: "auto"|"classical"|"docquadnet256"}`；返回四角、置信度、`quad_source` / `quad_model`。
+- `imagefix.rectify`：`{image, quad: [[x,y]×4], paper: "auto"|"a4"}`；判疑照出成品但带 `NEEDS_REVIEW`。
+- `imagefix.classify_enhance`：`{image, mode: "auto"|"color"|"gray"|"bw"|"stamp_bw"|"white"|"shadow"|"contrast", params?: {shadow,contrast,white,bw}}`。
+- `imagefix.dewarp`：`{image, quad?, method: "auto"|"text"|"uvdoc", cropped?, paper, model?}`；`model` 缺省或 `default` 用内置 UVDoc，自定义 id 走已安装的合规展平模型。
+- `imagefix.dewarp_curves`：`{image, curves, folds?, paper?, spatial?, dewarp?, model?}`；`spatial=true` 或次级 dewarp 使用同一 `model` 选择。
+- `imagefix.erase_handwriting`：`{image, mode?: "manual"|"color_ink"|"auto_ai", brush?: [{points, radius}], restore?: 同格式, avoid_printed_lines?}`。
+- `imagefix.export_pdf`：`{images: [句柄…], layout: {paper, margin_mm, fit, filename?}}`。
+- `batch.detect_slots` / `detect_labels`：`{image, columns?: [列名…]}`；只回建议，不改模板。
+- `idphoto.prepare`：`{image, model?, post?, shrink?, dpi?, size?}`；返回母版句柄 + 头部几何。
+- `idphoto.upscale`：`{image, model, outscale: 2|4}`；模型由用户安装。
 
-> **2026-11-06 归属澄清**：上面三条（`:189-199`）描述的是 **Antot / AntMate 侧 Web 仓**的栈与
-> 规范脚本，行号指向那边的文件；本仓 `web/` 自 `aa8e922`（2026-11-06）起已换成 v17 手写 CSS 壳，
-> `web/src/index.css`、`components.json`、`web/scripts/check-ui-*.mjs`、`navigation.tsx` **都不在本仓**，
-> `web/package.json` 也没有 `check:ui` / `check:ui-layer`。因此：① §11 表里 M-1 出口条件
-> 「`check:ui` PASS」是当时在 Antot 侧验的，本仓无法复跑；② 本仓不能声称这些约束有门禁
-> （实测 `web/src/styles/*.css` 共 6995 行、282 处裸 hex、44 处 `z-index`、0 个 `--am-layer-*` token）。
-> M4 接宿主时这三条形同接入目标，仍要遵守；在此之前请勿把本仓 v17 壳当成「已过 check:ui」。
+## 6. 裁定合同（C-1…C-5）
 
-- 三个必须做出来的图像编辑控件：**找边四角手柄**、**涂抹笔刷 + 恢复笔刷**、**擦除前后滑动对比**。
-  取色器属于 UI 侧工具，不进内核。
-- 批量队列界面不许冻结；单页可重试、可取消、状态可见：
-  `待处理 / 处理中 / 已完成 / 需人工确认 / 失败`。
+- **C-1 打印 / 导出**：入口始终可用；任一页 `需人工确认` 时只显示页级状态和常驻提示，**不弹二次确认、不禁用、不阻断**。有跳过页时用页内非模态的“再点一次”，不弹 `window.confirm`。实现见 `web/src/pages/PrintPage.tsx`。
+- **C-2 手写擦除**：涂抹笔刷 + 恢复笔刷 + 单页撤销 + 擦除前后分别导出 + 原图不覆盖；填补引擎为非墨纸底场重建 + 默认开启印刷线保护（`avoid_printed_lines` 默认 `true`，关掉后手写残留降到 4.0% 但印刷线会出现约 9 处断口），并支持免模型红蓝批注光谱消元（`color_ink`）、指印擦除（`fingers`）与可选本地模型自动去手写（`auto_ai`），不训练，SAM2 未接。实现见 `kernel/engine/imagefix/erase.py`、`web/src/ui/EraseEditor.tsx`。
+- **C-3 彩色内容保护**：彩色 / 黑白判定用色调分布 + 高饱和像素占比，置信度低时按彩色处理；淡黄 / 淡蓝底纹、彩色边框、彩色表格线属于印刷内容，禁止当灰底抹除。彩色打印要给耗材提示。实现见 `kernel/engine/imagefix/color.py`。
+- **C-4 找边不训练**：几何自检与置信度无关；判疑一律转人工确认，不硬给结果。拖四角是主交互，不是异常分支。DocQuadNet-256 只给四角初值，过自检且无结构硬伤才采用，否则回经典档；`quad_source` / `quad_model` 必须写清。实现见 `kernel/engine/imagefix/geometry.py`、`kernel/engine/imagefix/quadmodel.py`。
+- **C-5 同卷差分不做**：门店没有空白电子原卷，配准差分这条捷径已排除，不再提。擦除仍按 C-2 的半自动档做。
 
-## 6. 三条裁定合同（C-1 已于 2026-10-18 改判）
+## 7. 数据与隐私
 
-**C-1 打印/导出提示（原硬阻断，2026-10-18 店主改判）**
-打印/导出入口**始终可用**；任一页处于 `需人工确认`，或该页擦除质检不合格时，打印页显示页级状态
-和常驻提示，但**不弹二次确认、不禁用、不阻断**。用户按当前结果执行。
-理由：用户自治——入口和结果由店员决定，产品不替用户做“不能印”的判断。代价是未确认结果可能
-被印出来；提示必须让用户看得见，不能静默。
-**同步状态（2026-11-04）**：内核已移除 `kernel/capabilities/print.py` 与 `toolbox.print.submit`
-（不再保留永远返回未实现的死能力）；送印由桌面壳接管：渲染层生成与 PDF 导出同版面的打印文档，
-Electron 主进程用 `webContents.print` 走系统对话框或直接送印。macOS 已实测取到真实打印机列表并提
-交打印任务；Windows 真机送印仍需在带打印机的环境复核。C-1 仍作为界面提示：有跳过页时用
-**页内非模态的「再点一次」**提示（不弹 `window.confirm`、不冻结主线程，见 §14.2 Q1 2026-11-06 裁定）。
+- 试卷含学生姓名 / 学号 / 班级 / 成绩，未成年人信息按《个人信息保护法》处理；产品不得存在向外部模型服务发起请求的代码路径。
+- 原图永不覆盖：上传只存副本，删除只动暂存区。暂存区 `sweep(all=True)` / `purge()` 可一键清空。
+- 暂存区默认落在系统临时目录，不进仓库；TTL 与配额见 §4.2。
+- 门店真实样张与任何 `kernel/tests/actual/` 下的内容都不进版本库、不转发；仓库内样张只保留可溯源资产，许可见 `docs/THIRD_PARTY_NOTICES.md`。
+- 用户安装的模型在 `kernel/models/user/<id>/`，与内核自带权重分开；`model.json` 是安装态唯一真源。
+- 首页「收件箱」只监听用户显式选择的本地文件夹（Chromium File System Access），文件在本机读取、不上传；不读取微信本地数据；监听仅在应用打开期间生效。
 
-> **历史口径冲突，已裁定（§14.2 Q1，2026-11-06）**：本段主文（`:226-229`）「不弹二次确认」与
-> 早先括注「跳过页需用户确认」冲突。已**按主文**统一：`web/src/pages/PrintV17Page.tsx` 已删
-> `window.confirm`，改为页内非模态「再点一次」确认；入口始终可用、不 disabled、不阻断、不冻结主线程。
-> `needs_review` 页仍是常驻提示。这条不再待裁定，细节以 §14.2 台账 Q1 为准。
+## 8. 模型与许可
 
-**C-2 擦除首版只有半自动档，自动档推二期**
-店主 2026-10-17 裁定：认可「笔刷圈选 + SAM2 吸附 + LaMa 修补」的半自动形态上线，
-**不做训练、不自采数据**，所以自动擦除这条腿整个砍掉。
-实测依据：现成分割模型把 88.72% 的印刷括号、66.52% 的装订孔判成手写，手写召回仅 0.32%，
-离「误擦 ≤1%」差 1~2 个数量级。（半自动档那两个「残留 0.09~0.22%、结构性误擦 0」的数字**已作废**，
-台架坏了，重测结果与新的验收线见 §13「⚠️ 撤回」条。）
-brief §7.2 那三档（保守/标准/激进）是**按自动判据设计的，v1 不适用**，等二期真开了自动档再启用。
-批量擦除中某页质检不合格**必须停下来等人工**，不许整批静默通过。
-配套必须有：涂抹笔刷、**恢复笔刷**（救回被误擦的题干）、单页撤销/重做 ≥3 步、擦除前后都能单独
-导出、原图永不覆盖。缺任何一条，本功能按不可交付处理。
+### 8.1 权重溯源
 
-> **2026-11-06 事实更新**：本段记的是 2026-10-17 当时的裁定形态。后续 §8.2 / §13 已判
-> **LaMa 出局**（许可 UNVERIFIED + 真实页残留 10.64% 不达标）、**SAM2 吸附未接**，
-> 现役实现是「店员笔刷 + 7px 外扩 + `cv2.inpaint` NS r1」（`kernel/engine/docscan/erase.py`）：
-> 「不做训练、不自采」「半自动档」「自动档推二期」三条不变，模型与修补件以 §13 为准。
-> 另：`toolbox.docscan.erase_handwriting@1.0` 的 C-2 配套**已于 2026-11-07 补齐**——web 侧
-> 涂抹笔刷 + 恢复笔刷（restore，从底图重算）+ 擦除前后滑动对比 + 单页撤销 + 擦除前后分别导出，
-> 能力状态由 `partial` 升 `ready`（原 2026-11-06 记的「只做出四角手柄、应判未交付」已过时）。
-> 剩下的是**质量验收线**：§11 M2 原「结构性误擦 0」无法达成，已重写为「断口 ≤1 处/页 + 恢复笔刷
-> 可当场补回 + 残留 ≤10%」。细节见 §14.2 台账 Q7；「缺任何一条按不可交付处理」这条裁定**不作废**。
+每份随包或 catalog 可安装权重旁边必须有 `<文件>.provenance.json`，字段至少包含：`name / source / sourceRevision / sourceModelSha256 / onnxSha256 / license / licenseFile / usage`。缺溯源文件会进 `/api/status` 的 `problems`，不要当“只是少个文件”。用户自备权重不新增随包 provenance，安装记录写入该模型目录的 `model.json`。
 
-**C-4 找边不训练：几何自检 + 手动四角是主路径，不是兜底**
-店主 2026-10-17 裁定：不为找边投训练（DocAligner 官方无训练代码，要做得自己复现训练环）。
-据此定三件事：
-1. 置信度阈值定 **0.6**，自动放行约 1/3、**判需人工确认约 64%** —— 这个比例**是可接受的产品形态**，
-   不是待优化的缺陷。
-2. 必须加一层**与置信度无关的几何自检**（退化度 / 面积占比 / 长宽比 / 四角贴边 / 是否抓到大块杂物），
-   因为实测 4 例「静默输出错误结果」的置信度 0.64~0.80 与干净检出完全重叠，**光调阈值拦不住**。
-   几何自检判疑 → 一律 `需人工确认`，不许硬给结果（C-1 提示据此才有意义）。
-3. 既然六成页面要人动手，**拖四角手柄就从 P0 兜底升级成主要交互**，它的顺手程度决定这个产品能不能用。
-   UI 重心按这条排，别按「全自动为主」排。
+### 8.2 判定口径
 
-**2026-11-06 增补（不推翻上面的裁定）**：找边仍不训练，但接入一枚**现成、许可已核实**的四角初值
-模型 DocQuadNet-256（Apache-2.0，13MB，`.ort`）。它只给四角初值：过同一套几何自检且**没有结构
-硬伤**（退化 / 整帧 / 出界 / 太小 / 长宽比异常）才采用，置信度用纯几何档同一套像素证据复算；
-被否决或缺权重时**如实落回经典档**，响应里的 `quad_source` / `quad_model` 写清这一页是谁给的四角。
-同一批 25 张样张实测模型四角被采用 **10/25**，其余被硬 flags 或无效四边形挡回。
-「拖四角是主交互」与「几何自检是强制门」两条不变。
+- 代码许可与权重许可**分开**核实，读 LICENSE / 模型卡正文，不认 README 徽章，不认第三方转述。
+- 只允许三值：`CLEAN`（授予明确）、`UNVERIFIED`（读不到授权）、`VETOED`（明确禁止）。`UNVERIFIED` 不等于可用。
+- 新增权重先补溯源，再进 `pack/assemble.py` 的 `MANIFEST`；不要先装上再补手续。
 
-**C-3 彩色内容的删除保护**
-判定彩色/黑白用**色调分布 + 高饱和像素占比**，不是「有三个通道就算彩色」；置信度低时**默认按彩色
-处理**。淡黄/淡蓝印刷底纹、彩色边框、彩色表格线属于**印刷内容**，禁止当灰底抹除；只有整页均匀的
-拍摄色偏才允许被归一掉。彩色页送印前提示耗材更高，并给「转灰度打印」的一键选项与前后对比预览。
+### 8.3 禁止清单
 
-**C-5 「同卷差分」这条捷径已排除（店主 2026-10-17：「没有原卷，我什么都没有」）**
-我曾提过一条零误擦的取巧路：门店既然印考卷，手上就该有**空白电子原卷**，把空白卷与学生填过的卷子
-配准后做差，差异区就是答案，**不需要检测模型、不需要修补模型、误擦率理论上为零**。
-店主明确答复店里**没有电子原卷**，此路**作废，不要再提**。
-擦除仍按 C-2 的半自动档做。但这条追问带出了一个更值钱的结果：既然掩码由店员笔刷给出、
-**掩码本身就是准的**，那么真正没底的一环不是「检测」而是「**填补**」——
-所以 M2 的关键实验被重排成「**无权重填补能不能达标**」
-实测结果已回（见 §13「⚠️ 撤回」条）：**这条假设两头都不成立**——
-无权重档残留全过 ≤10%，但「结构性误擦 0」连 LaMa 也做不到（它断 3 处 / 25px，
-`cv2.inpaint` NS 断 9 处 / 187px）。所以 LaMa 出局出在**许可 + 每区慢 5300 倍 +
-真实页残留 10.64% 反而不达标**三条上，不是出在「质量差一个数量级」上。
-真正要补的是**让掩码别盖住印刷线**（笔刷落下时把长水平细条、高对比、与基线共线的像素
-从掩码里剔掉——保守方向的启发式，不是检测模型，不违反「不训练」），
-外加笔刷自带约 7px 膨胀（tight 掩码下所有填补法残留 97~99.8%，等于全废）。
+DocAligner 三枚找边权重、RetinaFace-ResNet50、RVM、LaMa、`pillow-heif` 均按禁止 / 不随包处理；具体理由与证据见 `docs/THIRD_PARTY_NOTICES.md`。**不许把 DocAligner 找回来，也不许下载“等价替代”。**
 
-## 7. 数据与隐私真源
+### 8.4 用户自备文档展平模型（BYOM）
 
-- 试卷含学生姓名/学号/班级/成绩，属个人信息，未成年人信息按《个人信息保护法》第 31 条须经监护人
-  同意并有专门处理规则。**因为模型全部本地跑，不存在数据外发**，这是端侧路线除成本外的第二个理由。
-- 产品中**不得存在任何向外部模型服务发起请求的代码路径**。按次计费云接口一律禁止进入产品；
-  一次性对照实验也已取消（店主 2026-10-17 裁定：「腾讯云啥的都不考虑」），所以**连实验代码也不写**。
-- 原图永不覆盖；原图与中间产物必须可一键彻底删除。
-- 门店真实样张含未成年人个人信息：**`.gitignore` 已排除 `_samples/` 与 `kernel/tests/actual/`**，
-  真实照片不得进版本库，也不得转发到别处（README 要写明这条操作纪律）。
+- 自定义安装只支持 `upscale`（2× / 4×）与 `doc-dewarp`；默认仍用内置 UVDoc，壳不下载、不镜像文档展平权重。
+- `doc-dewarp` 使用 `uvdoc-grid-v1` 适配器：单文件 ONNX，输入为 float32 `[1,3,H,W]` RGB，输出为 float32 `[1,2,Gh,Gw]` 的 `[-1,1]` 归一化采样网格。安装时由 ONNX Runtime 校验输入输出契约并记录尺寸，不兼容文件直接拒绝。
+- 安装必须填写商用许可、来源链接或来源说明，并显式确认商业使用；书面商用授权还需授权说明。接受 MIT、Apache-2.0、BSD-2-Clause、BSD-3-Clause、CC0-1.0 或 `commercial-written`。这是用户声明，不代替独立法律核查；免责声明不代替授权。
+- 模型元数据记录文件名、SHA256、适配器、输入尺寸、许可、来源、确认时间。每次解析检查路径与安装记录；自定义展平推理前复核 SHA256，文件变化即停止使用。
+- 自定义模型仍必须先完成裁边 / 四角校正；边未检出时不推理。推理失败返回 `PROVIDER_FALLBACK`，不静默换成内置模型或文本行档；默认模型的既有降级行为不变。
+- 受限权重不得进入 catalog、下载流程、安装包或分发目录。前端按页保存实际模型 id / 名称与是否使用，恢复批次和重导出时沿用各页模型；模型被移除后新页选择回到默认，旧页重放会明确失败。
+- 成功响应带 `model` / `model_name` / `model_used`，调用方必须如实显示，不得把几何兜底称为模型展平。
 
-## 8. 模型与许可台账
+## 9. 打包与交付
 
-**优先级：现成预训练 > 少量微调 > 从零自训。现成模型普查没做完，禁止任何训练动作。**
-推理后端不设限（ONNX Runtime / NCNN / TFLite / 纯算法皆可），**效果达标即可**；provider 必须
-可配置且自动降级，代码里不得写死任何运行时。权重外置，绝不打进可执行文件。
+### 9.1 内核绿色包
 
-| 环节 | 首选现成件 | 状态 |
-|---|---|---|
-| 找边 + 透视 | ~~DocAligner~~ **已出局**（店主 2026-10-17 裁定：权重许可未闭环 = 有版权风险 = 不用，也不去要授权）→ **经典 OpenCV 找边**（`document-scanner` 思路，MIT 无权重）+ **人工四角为主交互**；2026-11-06 增补可选四角初值 **DocQuadNet-256**（Apache-2.0 已核实、13MB、`.ort`，过几何自检且无结构硬伤才采用，否则回经典档） | **已接入**（`detect` 默认 `auto`）；UVDoc 拉直（MIT 已核实）不受影响 |
-| 弯曲拉直 | UVDoc（MIT，代码许可最干净）；**权重外置**：`uvdoc_best_model.onnx` 随包放在 `models\docscan\`，原始 `.pkl` 仅开发回退、不进库不进包（2026-11-06 更正，此前误写「权重在 git 里」） | **已定，须 gate 在裁边成功之后** |
-| 色彩判定与增强 | 纯 OpenCV，**这个环节不需要模型** | — |
-| 文字行方向 | ~~PP-LCNet_x1_0_doc_ori~~ **出局**（§8.2 第 2 条：权重无授予语句；我上轮推荐它是拿竞品的溯源标签当证据，已撤回）→ 整页方向**先不自动判**，走人工旋转 | 待 M1 重开：只找「代码许可点名覆盖权重」的方向分类件，或纯算法（文字行梯度投票） |
-| OCR（P1） | RapidOCR（Apache-2.0，16MB，6~10s/页） | 只当候选区，不作判据 |
-| **手写检测** | **v1 不做自动检测**（店主裁定：不训练、不自采） | 改由店员笔刷指定 + SAM2 吸附 |
-| 手写擦除/修补 | **LaMa 出局**（`LICENSE-AUDIT.md` 判 UNVERIFIED；且每区 1543ms、真实页残留 10.64% 不达标）→ 改 `cv2.inpaint` NS r1（Apache-2.0，**零权重**，0.29ms/区）+ **印刷线保护掩码**（内核已接线，默认关：开启后残留 4.0%→16.9%；`avoid_printed_lines` 为内核入参，**web 侧开关尚未接入**） | 断口 9 处/187px，**未达「结构性误擦 0」**；见 §13 撤回条 |
-| 笔刷吸附 | SAM2（Apache-2.0 含权重，176MB） | 只作辅助，不作主判据 |
+只在 Windows x64 + Python 3.13 上出交付包；PyInstaller 不能跨平台编译，macOS 上只能证明 spec 不炸。
 
-**训练路线全线作废**（店主 2026-10-17：不训练、不自采）。§6.3 的「②微调 / ③从零自训」两档、
-§6.8 的路线 A/B、以及为找边复现 DocAligner 训练环的选项，**都不再执行**；
-下面这段许可纪律保留，是因为它约束的是**集成现成件**，与训练无关。
+```bat
+py -3.13 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+.venv\Scripts\pyinstaller.exe pack\anttoolbox-kernel.spec --noconfirm
+.venv\Scripts\python.exe pack\assemble.py
+```
 
-**许可纪律（吃过亏，写死在流程里）**：代码许可与权重许可**必须分开、各自读本体核实** ——
-看 LICENSE 文件原文而非 README 徽章，权重看 HF 页 `license:` 标签与授权说明。证件照那条线上
-`RobustVideoMatting` 就是「仓库通篇没有 License 章节、唯一声明是 GPL-3.0 且权重无单独授权」，
-结果是**下架不发**。已知风险点：UVDoc 未见明确 LICENSE、DocTr++ 明示商用需联系作者（已排除）、
-CASIA-HWDB 需学术授权且可能限制商用。
+- 入口是 HTTP 服务：无参数 = 起服务，`--json-status` = 打一份状态后退出。
+- 权重永远在 exe 旁边，不在 exe / `_internal` 里；清单以 `pack/assemble.py` 的 `MANIFEST` 为准。
+- 缺可选权重只降级，不拦构建；`BANNED` 里的文件出现在任何位置都会被删除，写进清单会中止构建。
+- 默认包不带 torch；UVDoc 走 ONNX；`pillow-heif` 不在依赖里。
 
-### 8.1 竞品模型台账（爱印工具箱 v0.4.0，逐个拆头部 + 与我们手里的权重做 sha256 交叉比对）
+### 9.2 Electron 演示壳
 
-随包 10 个模型共 86MB，运行时另 32.6MB（`ort-wasm-simd-threaded.wasm` 11.0 + `opencv.js` 10.4 +
-`mediapipe/vision_wasm_internal.wasm` 11.2）。文件命名规则 = **sha256 前 16 位**（10 个里 8 个自洽，
-两个不自洽的恰好是 DocAligner 那两个——它们用的是原始发布名而非内容哈希）。
+Electron 只用于 Mac / Windows 本地双击试用，不是门店正式交付。打包前先构建 Web 与内核，再把 `web/dist` 与内核产物放进 `desktop/build-win/`（Windows）或 `desktop/build/`（macOS），最后：
 
-**最重要的发现：10 个模型里 5 个和我们手上已有的文件逐字节相同。** 下表「我们是否已有」是把
-两边文件都算过 sha256 得出的，不是看名字猜的。
+```bash
+npm --prefix desktop run dist:win
+```
 
-| 文件 | 大小 | 判定依据（实测） | 是什么 | 我们是否已有 |
-|---|---|---|---|---|
-| `07c308cf…` | 25.9MB | sha256 全等 | **MODNet**（pytorch 1.7 / opset 11 / 输入 512 / 输出 alpha；张量名 `lr_branch.conv_lr16x`、`hr_branch.*`、`f_branch.*` 是 MODNet 三分支的原名） | ★ **已有，就是 `kernel/models/idphoto/modnet.onnx`** |
-| `6d5d564f…` | 4.77MB | sha256 全等 | **DocAligner 快速档** `lcnet100_h_e_bifpn_256_fp32.onnx`（PP-LCNet 骨干 + BiFPN，输入 `img` 256×256，输出 `heatmap` 4 通道） | ★ 已有，`kernel/models/docscan/` |
-| `7b2f255e…` | 13.2MB | sha256 全等 | **DocAligner 质量档** `fastvit_t8_h_e_bifpn_256_fp32.onnx`（FastViT-T8，`token_mixer.reparam_conv`+`mlp.fc1`） | ★ 已有，probe 下载目录 |
-| `d2a7720d…` | 4.75MB | sha256 全等 | **PP-OCRv4 文本检测** `ch_PP-OCRv4_det_infer.onnx`（RapidOCR 随包） | ★ 已有，probe venv |
-| `48fc40f2…` | 10.9MB | sha256 全等 | **PP-OCRv4 文本识别** `ch_PP-OCRv4_rec_infer.onnx`（metadata 键 `character`） | ★ 已有，probe venv |
-| `28b2362a…` | 26KB | 简体中文单字表 | ppocr 字典 | ✗ **本机 `rapidocr_onnxruntime` 包内根本没有 .txt**（本表早先记的"随 RapidOCR 已有"是错的，2026-10-17 已更正） |
-| `96e898f0…` | 6.78MB | 旁证 JSON 明示 | **PP-LCNet_x1_0_doc_ori**（整页方向分类，Paddle 3.x PIR 导出 opset 17） | ✗ **没有 → 新候选，见下** |
-| `5a96c782…` | 509B | 纯 JSON | 上一条的溯源旁证 | — |
-| `64184e22…` | 3.76MB | ZIP 内 4 个 `.tflite` + graph binarypb | **MediaPipe FaceLandmarker**（detector 230K + landmarks 2.55M + **blendshapes 955K**） | ✗ 我们用 RetinaFace-ResNet50，**109MB** |
-| `c6748b12…` | 16.4MB | TFLite `SEGMENTER_METADATA` + `labels.txt` | **MediaPipe ImageSegmenter**（人像分割，用于磨皮只作用皮肤、避开眉眼唇） | ✗ 我们没有 |
-
-按需下载、不随包的两个：`card-correction-fp32.onnx` 41.4MB（户口本矫正）、`retouch-v1` 53.6MB
-（AI 匀肤），目录里都写了 `license:"Apache-2.0"` + sha256 + size。
-
-**据此要改我们做法的四条：**
-
-1. **抠图与找边这条线上，我们与竞品是同一起跑线，且用的就是同一份权重。** 它没有任何模型优势，
-   它的差异全在交互与信息组织上（尺寸库、文件大小限制、批量编辑模型、页脚单号）。
-   → 反过来也成立：**我们不可能靠换模型赢它**，别在这上面花时间。
-2. **DocAligner 的 44% 检出率是它共同的天花板**，而它的解法就是把「调整四角」做成常驻主交互 +
-   `需检查` 徽标 + 首次一次性说明。这与店主 2026-10-17 的 C-4 裁定完全一致，**等于被一个上架产品
-   独立验证过一次**。
-3. **`PP-LCNet_x1_0_doc_ori` 是唯一一个我们缺、且许可干净的现成件**：Apache-2.0、6.8MB、
-   已被证明能被 paddle2onnx 2.1.0 转出并在 onnxruntime 跑通。§8 表里「文字行方向」一行已据此改为
-   **先用 doc_ori 判整页 0/90/180/270，再用行倾角微调**。
-4. **借它的溯源格式。** `5a96c782` 那 509 字节 JSON 是最省事的权重台账形态，字段为
-   `name / source(HF URL) / sourceRevision / sourceModelSha256 / conversion{tool,version,opset} /
-   onnxSha256 / license / licenseFile`。它 10 个模型里**只有 1 个配了**，我们全配即可超过它。
-   → 建议 `kernel/models/<模块>/<权重>.provenance.json` 采用同一组字段，并把「缺溯源文件」做成
-   `GET /api/status` 的一条 `problems`（与陈旧字节码那条同机制）。
-
-**另记一条自我更正（写进流程防再犯）**：本节初稿我曾把 `07c308cf` 判成 PPMatting、把
-`7b2f255e` 判成 RepViT，依据都是「张量命名很像」。两个都错了——真实答案是 MODNet 与 FastViT，
-而**正确答案只需要算一次 sha256 并去自己硬盘上比对**。教训：**凡是判第三方二进制的出处，
-先做哈希交叉比对，再看符号命名**；命名只能生成假设，不能确认假设。
-
-### 8.2 许可判定口径（2026-10-17 由主线拍板，店主授权「你自己看到办」；可推翻）
-
-DocAligner 那次翻车之后，必须先把**尺子**定下来，否则每个权重都要重新吵一遍。
-我采用的口径是下面四条，**这是判断不是事实**，店主一句话就可以改：
-
-1. **授予写在哪个文件里不重要，点名才重要。**
-   同一项目内（LICENSE、README、模型卡正文皆可）**存在任何明确指向 model / weight / checkpoint
-   的授予语句**，即算成立。→ `modnet`（README 明写 "code, **models**, and demos … Apache 2.0"）、
-   `SAM2`（README 明写 "model **checkpoints** … Apache 2.0"）**成立**。
-   *反面：若改成"必须写在 LICENSE 本体才算"，modnet 也要回炉，而 modnet 就是证件照这个产品本身。*
-2. **仓库有 LICENSE、但通篇不提模型，且权重在仓库树之外发布 → 不成立。**
-   → `DocAligner`、`retinaface-resnet50`、`LaMa`、`PP-OCRv4`、`PP-LCNet_doc_ori` 全在这一类。
-3. **"All rights reserved" 出现在 LICENSE 第一行，但同一文件内另有完整授予正文 →
-   以授予为准，不单独否决。** 否则连 OpenCV 自己的 BSD-3 旧声明都要一起否掉。
-   → `RapidOCR` 那份 LICENSE 属此类，**但**它指向的 `MODEL_LICENSES.md` 在 main/develop/master
-   三个分支全 404，且上游 PaddleOCR 通篇不提模型、HF 三个权重仓无 LICENSE ——
-   所以 PP-OCRv4 仍是**不成立**，死在第 2 条而不是第 3 条。
-4. **读到明确禁止（GPL / AGPL / All Rights Reserved 且无任何授予语句）= 永久否决；
-   只是读不到授权 = 理论上可补一句话。** 两者结论相同但补救成本天差地别，
-   台账里**永远分开写**。→ `rvm_mobilenetv3`（GPL-3.0）、`yolov8n`（AGPL）属永久否决。
-
-**据这把尺子，本轮判定与处置：**
-
-| 权重 | 判定 | 处置 |
-|---|---|---|
-| `modnet.onnx` | 成立（Apache-2.0 点名 models） | **留用**，证件照主链不受影响 |
-| `uvdoc_best_model.pkl` | 成立（MIT，权重在树内、逐位相同） | **留用** |
-| SAM2（笔刷吸附） | 成立（Apache-2.0 点名 checkpoints） | **留用**，M2 依赖它 |
-| `retinaface-resnet50.onnx` | **不成立** | **不进任何对外版本**；本机文件只留作冻结回归基线。证件照取景与眼区判定已于 2026-10-18 全部改用 YuNet（BSD-3，0.2MB），能力层不再调用 RetinaFace，打包清单也已禁止出货 |
-| `lama.onnx` / `big-lama.pt` | **不成立** | **出局**，M2 改 `cv2.inpaint`（见 §13 撤回条） |
-| PP-OCRv4 det/rec + 字典 | **不成立** | **出局**。影响很小：它在计划里只是 P1 的"候选区，不作判据"，本就不是主判据 |
-| `PP-LCNet_x1_0_doc_ori` | **不成立** | **出局**。⚠️ 我上一轮推荐过它，依据是竞品溯源 JSON 里的 `license: apache-2.0` 标签——那正是第 1 条里"第三方转述"级别的最弱证据，**我自己定的规矩自己第一次就破了** |
-| `docaligner/*.onnx` ×3 | 不成立 | 已隔离出仓库，替代方案实测更强（§8.3） |
-
-**一条元规则**：判一个权重能不能用，**先算 sha256 去自己硬盘和上游对，再读授予语句**。
-本轮两次翻车（把 `07c308cf` 认成 PPMatting、把 `doc_ori` 当成可用）都不是读得不够细，
-而是**没有先做那个成本最低的动作**。
-
-### 8.3 DocAligner 的权重许可不成立（2026-10-17 复核，推翻本文件早先的记载）
-
-**我早先在 §8 表里写「DocAligner（Apache-2.0，读文件核实）」，这句话是错的**，错在只读了仓库
-根目录的 `LICENSE` 就下了结论。本轮把权重溯源台账落盘时重查，实测：
-
-- `DocsaidLab/DocAligner` 仓库根 `LICENSE` 是**一字未改的 Apache-2.0 模板正文**，
-  全文 `grep -i "model|weight|checkpoint"` **零命中**——它按措辞只约束 "Works of Authorship"
-  即代码与文档。
-- 仓库内**没有** `MODEL_LICENSE`、没有 docs 里的许可章节、README 除了一枚
-  `license-Apache 2` 徽章之外**没有任何关于权重的文字**。
-- 三个 `.onnx` 走的是 **GitHub Release 1.1.1 附件**，不在仓库树里，附件本身不带 license 字段。
-- 结论：**代码 Apache-2.0 成立；权重许可未成立**（既没说允许，也没说禁止）。
-  这与当初逼停 `RobustVideoMatting` 的是同一个形状——只是 RVM 更糟（通篇无 License 章节 + GPL-3.0）。
-
-**同时销一条旧案**：`UVDoc` 早先记为「未见明确 LICENSE」，本轮读到
-`tanguymagne/UVDoc` 的 `LICENSE` 正文为 "MIT License, Copyright (c) 2023 Tanguy MAGNE"，
-且我们那份 `.pkl` 与仓库内 git blob **逐位相同**（`7e90861b8a51…`）→ **MIT 成立，可分发**。
-`modnet.onnx` 亦已确认可分发：MODNet 上游 LICENSE 正文 Apache-2.0，且 README 明写
-"code, **models**, and demos … Apache License 2.0"——**权重被点名包含**，这是许可闭环该有的写法。
-
-**处置（店主 2026-10-17 已裁定，覆盖我原先提的"开发继续用 + 打包闸门"两档方案）**：
-
-> 原话：**「给 DocAligner 作者写授权询问没有必要，如果有版权风险，就不要！」**
-
-即：**不询问、不使用、不分发**。三个 `.onnx` 已从内核默认权重路径移出（隔离到仓库外，未删除，
-可恢复），`geometry.py` 的模型档在找不到权重时如实回 `WEIGHT_MISSING` 并降级到经典算法，
-不静默、不假装成功。
-
-**替代方案已定**：`找边` 改为**经典 OpenCV**（自适应阈值 + 轮廓 + 四点拟合）。参考实现取
-`document-scanner`（**MIT、纯代码、无权重**，已在 probe 仓内）——它证明这条路不需要任何模型。
-去掉模型之后产品形态不变，因为 C-4 早就把「拖四角」定成主交互；变的只是自动档的命中率。
-拉直档 `UVDoc` 是 MIT 且权重逐位核实过，**不受本条影响**。
-
-**为什么这条裁定其实不贵**：C-4 已经把"拖四角"定成主交互、把几何自检定成强制门，
-所以去掉一个 44% 命中率的模型，产品形态不变，只是转人工的比例更高。
-反过来，如果当初把自动找边当主路径设计，这条裁定就会要重做整个界面——**先设计了退路，
-退路才用得起**。
-
-**同类排查已顺手做完**：`DocScanner`（Hao Feng 2024）LICENSE 正文是
-"Copyright © Hao Feng 2024. All Rights Reserved." —— **保留所有权利，本来就不能用**，
-不列入候选。今后凡"仓库有 LICENSE 文件"不等于"允许商用"，`All Rights Reserved` 字样
-是硬否决项，看 LICENSE 第一行就够。
-
-## 9. 成本与定价约束
-
-对客约 **1 元/页**，因此模型推理边际成本必须 ≈ 0，任何按次云调用都不可能是生产路径。
-彩色打印耗材 0.5–1.5 元/页，**彩色单页本身就可能超过 1 元**。
-
-**归店主拍的三项（我不自行决定）**：黑白/彩色分别定价（建议黑白 1 元、彩色 2–3 元）、手写擦除
-是否作为增值项 +1 元、训练的一次性投入是否批（数据标注 + 租 GPU，会先给金额区间）。
-应用必须产出**成本台账**：每页耗时、是否启用擦除、当日累计页数与预估耗材。
+NSIS 安装器为 per-user、不请求管理员权限；Windows 壳保留无边框 + 三色圆点 + 系统边缘缩放。
 
 ## 10. 实施架构
 
 ```text
-anttoolbox/                         内核仓库（本文件所在）
+anttoolbox/
 ├─ kernel/
-│   ├─ api/          HTTP + 宿主签名校验 + 能力路由（空壳，待 §4 冻结）
-│   ├─ capabilities/ toolbox.idphoto.* / toolbox.docscan.* / toolbox.kernel.*（打印由桌面壳接管）
-│   ├─ engine/
-│   │   ├─ idphoto/  迁自 idphoto 的算法层：matting / face / blur_check / swap_bg
-│   │   └─ docscan/  geometry / color / erase / layout（M-1 只建空壳）
-│   ├─ shared/       paths / inference / imageio / naming / pdf / printing
-│   ├─ models/       权重外置，按模块分子目录（idphoto/、docscan/），不进版本库
-│   ├─ cli/          命令行入口，必须能脱离 UI 与 HTTP 服务跑
-│   └─ tests/        用例 + baselines/（基线 JSON 进库，实际产物与真实样张不进）
-└─ tools/            record_algo_baseline.py / check_algo_baseline.py
+│  ├─ api/           HTTP、来源门禁、multipart、暂存、错误信封
+│  ├─ capabilities/  idphoto / imagefix / batch / generative / kernel
+│  ├─ engine/
+│  │  ├─ idphoto/    人脸、抠图、取景、模糊预检
+│  │  ├─ imagefix/    找边、几何、增强、拉直、擦除
+│  │  └─ batch/      载入点、标签 OCR、字体匹配
+│  ├─ shared/        paths / inference / imageio / naming / pdf / printing / model_registry
+│  ├─ models/        权重外置；idphoto/、imagefix/、user/ 与 catalog.json
+│  ├─ cli/           命令行入口，可脱离 HTTP 跑
+│  └─ tests/
+├─ web/src/
+│  ├─ pages/         HomePage / ImageFixPage / IdPhotoPage / PrintPage / BatchPage
+│  ├─ ui/            Shell / Topbar / Panes / Button / 编辑器等共享 UI
+│  ├─ lib/           kernel-client、imagefix / idphoto / batch 状态与契约
+│  └─ styles/        app.css（原型生成）+ shell.css + base-reset.css
+├─ pack/             PyInstaller spec 与 assemble.py
+├─ desktop/          Electron 演示壳
+├─ samples/          可溯源样张与批量套打夹具
+└─ docs/             UIUX.md、THIRD_PARTY_NOTICES.md
 ```
-约定：**不建 `pyproject.toml`、不建 `src/`、不建 Makefile、不加 CI**（与 idphoto 一致）；
-内核不得 import 任何 UI 框架；除根级入口与本类必须文件外不新增根级专题文档。
 
-**回归判据（已落地并自证有效）**：`tools/record_algo_baseline.py` 把算法输出
-（人脸度量、alpha 哈希、换底成品哈希、模糊预检三闸门取值）落盘；
-`tools/check_algo_baseline.py` 重跑并逐位对照，不等即非零退出。alpha 先量化 uint8、成品统一
-PNG 编码再哈希，避开 float 末位抖动的假回归。判据本身反向验过：把 `Options.shrink` 从 1 改 0
-这一处「看着无害」的改动，检出 18 处不一致。
-当前基线：`v9-algo-freeze` @ `71bd49f`，6 个文件去重仅 **4 个不同输入**（张三/李四/王五是同图
-副本），模糊预检**全是正样本** —— 它能证明迁移没改算法，**证明不了算法本身好不好**。
+约定：内核不建 `pyproject.toml`、不建 `kernel/src/`、不建 Makefile、不加 CI；内核不得 import 任何 UI 框架；除根级入口与 `docs/` 外不新增根级专题文档。
 
 ## 11. 分阶段实施
 
 | 阶段 | 内容 | 出口条件 |
 |---|---|---|
-| **M-1** | 工程合并 8 步：冻结并记基线 → 建仓库 → 算法层迁入 → 抽 `shared/` → docscan 空壳 → 内核打包 → Web 侧挂空页 → idphoto 原目录处置。**只搬不改** | ① `check_algo_baseline` 零回归 ② `GET /api/status` 应答 ③ Web 空页可达且 `check:ui` PASS |
-| M0 | 导入 + 找边校正 + A4 PDF 导出（不含擦除） | 10 张真实样本导出正、平、清的 PDF |
-| M1 | 增强 + 方向纠正 + 多页批量 + 手动兜底 | brief §8 前五项达标 |
-| M2 | 手写擦除 v1（**半自动**：笔刷自带膨胀 + 恢复笔刷 + `cv2.inpaint` 填补 + **印刷线保护掩码**；**不做训练、不用 LaMa**） | **2026-11-07 重写为可测量线**（原「结构性误擦 0」经实测无任何方法可达，含 LaMa，故作废）：① 下划线/表格线**断口 ≤1 处/页** ② 断口**能被恢复笔刷当场补回**（不是终态）③ 手写**残留 ≤10%**（无权重档实测全过）。N=1 是 provisional 拍的（一处断口 3 秒能补，两处以上店员会烦、家长一眼看出），店主可再收紧/放宽 |
-| M3 | 质检门控 + 恢复笔刷 + 遮挡修补 | §8 全项 |
-| M4 | 打包分发 + 打印预设与拼版 + 处理记录 | 门店实际使用 3 天无阻塞 |
-
-**PyInstaller 不能跨平台编译**：内核打包与宿主改动必须在 Windows 上做；macOS 上直跑内核 +
-CLI/dev-stub 验证。mac 实测耗时**不能**当作门店机器指标（证件照那条线上已见过 mac 与 Windows
-的模型快慢次序相反）。
+| M-1 | 工程合并：冻结基线 → 建仓库 → 迁算法 → 抽 shared → 空壳 → 打包 → Web 空页 | 算法基线零回归；`/api/status` 应答；Web 页可达 |
+| M0 | 导入 + 找边校正 + A4 PDF | 10 张真实样本导出正、平、清的 PDF |
+| M1 | 增强 + 方向纠正 + 多页批量 + 手动兜底 | 找边、校正、增强、多页、手动兜底五项达标 |
+| M2 | 手写擦除 v1（半自动） | 下划线断口 ≤1 处/页；断口能被恢复笔刷补回；手写残留 ≤10%（代理集）。能力已 ready，真实目标样张定量验收仍需补 |
+| M3 | 质检门控 + 遮挡修补 | §12 验收项全项 |
+| M4 | 打包分发 + 打印预设 + 拼版 | 门店实际使用 3 天无阻塞；Windows 冻结包必须在 Windows 上验证 |
 
 ## 12. 验收场景
 
-按 brief §8 逐项给**数据**，不接受「看起来可以」。核心几条：找边成功率 ≥95% 且失败页 100% 被
-正确标记（无一例静默输出歪斜结果）；安全边 ≥2mm 且无页切到题干/页码/装订线；**误擦率 ≤1%、
-残留率 ≤10%**；恢复笔刷救回 ≥95%；断网跑完 找边→校正→增强→导出→打印；抓包验证全流程零外部
-模型服务请求；无独显机器必须能跑完（不许因缺独显直接不可用）；存在 `需人工确认` 页时打印/导出
-仍可用，界面必须显示待确认提示（不静默）；**证件照模块零回归**。测试集要求 ≥50 张真实样本并覆盖 brief 列的全部情形。
+逐项给数据，不接受“看起来可以”。核心几条：
 
-> **两处验收线不冲突的说明**：本节（§12）的「误擦率 ≤1%」是 **brief §8 原文**，指
-> **手写擦除的误擦比例**（该擦的没擦干净/不该擦的擦了），是最终产品目标；§11 M2 出口的
-> 「下划线断口 ≤1 处/页」是**工程阶段的代理指标**（手写笔画与印刷线交叉处断几段），
-> 用它在没有目标场景实拍卷时判断擦除质量。两者层级不同，不要互相顶替。
+- 找边成功率 ≥95%，失败页 100% 被正确标记，无一例静默输出歪斜结果。
+- 安全边 ≥2mm，无页切到题干、页码、装订线。
+- 手写擦除误擦率 ≤1%、残留率 ≤10%；恢复笔刷救回 ≥95%。
+- 断网跑完找边 → 校正 → 增强 → 导出 → 打印；抓包验证零外部模型请求。
+- 无独显机器能跑完；不得因缺独显直接不可用。
+- 存在 `需人工确认` 页时打印 / 导出仍可用，界面必须显示待确认提示。
+- 证件照模块零回归。
 
-## 13. 当前事实与明确缺口
+§12 的“误擦率 ≤1%”是最终产品目标；§11 M2 的“断口 ≤1 处/页”是工程代理指标，两者层级不同，不要互相顶替。
 
-**已成立的事实**
-- 内核仓库已建，`kernel/shared/`（paths / inference / imageio / naming / pdf / printing）
-  与 `kernel/cli/` 落地，**109 项测试在主线自己机器上实跑通过**（挂真权重；空装机是 106 passed + 3 skipped）
-  —— 这是 2026-10 的历史快照，不是当前数。
-  **最近一次实跑（2026-11-07，`.venv/bin/python -m pytest -q`）**：477 collected /
-  **476 passed / 1 skipped**；typecheck 与 build 均通过。唯一 skip 是本机沙箱拒绝系统 PDF
-  渲染器 qlmanage（与环境有关，非代码缺陷）。几何 25 张闸门与 4 例硬验收已改默认真跑
-  （见 §14.2 台账 Q9）；test 数随能力拆分上升，别再用 458/459/461 这些旧数。
-  途中修掉一个真 bug：PDF 的 `/Contents` 曾写成裸流（缺 `/Length`），结构合法但**整页空白**。
-- 证件照算法层冻结在 tag `v9-algo-freeze` @ `71bd49f`，回归基线与判据已落库并反向验效。
-- **几何段普查完成，结论是不需要训练**（普查结论仍成立）：现役链路 = `cv2` 找边 +
-  可选 DocQuadNet-256 四角初值（2026-11-06 增补，见 §4.2）+ UVDoc 拉直（MIT，代码许可最干净）。
-  **⚠️ 本条早先写的「DocAligner（Apache-2.0 读文件核实、权重与字体两处必须预放）」已于
-  2026-10-17 复核推翻并作废**：见 §8.3「不询问、不使用、不分发」、三枚权重已移出仓库、
-  `.trae/rules/project_rules.md:16` 明令不许找回；**不要按这句把 DocAligner 找回来**。
-  同样作废的还有「32MB pkl 权重直接提交在 git 里」——权重**一律外置**：`uvdoc_best_model.onnx`
-  随包放在 `models\docscan\`，原始 `.pkl` 仅开发机回退、不进版本库也不进安装包
-  （实测 `git ls-files kernel/models` 只有 `.provenance.json` / `catalog.json` / 台账 / `.gitkeep`）。
-  Mac CPU 实测合计 0.9~1.3s，**x86 外推 1.9~3.7s 会超 1.5s 线**，先走工程压缩再定档。
-  被排除的：DocUNet（原仓 401、无权重、Dropbox 不可达）、DewarpNet/PaperEdge/DocProj（权重全挂
-  Google Drive）、page_dewarp（需 4 处 py2 补丁、2/23 超时 >45s、只出二值图）、
-  DocGeoNet（LICENSE 非商用，**HF 页标 mit 是假的**）。
-- 样张 25 张落地（逐张目视验真为实拍），分桶覆盖弯曲17/灰底16/强阴影15/四角裁14/歪斜11/透印5/
-  彩色5/长边≤1280 十张。**2026-11-07 处置**：其中 12 张来源不可溯源/许可未声明（own_img*/course_notes*），
-  已移出版本库到本机 gitignored 的 `_samples/untraceable/`（仅本地测试），仓库 `samples/real/` 只留
-  **13 张可溯源**（page_dewarp / DewarpNet / DocUNet 三族 + 派生件）；几何闸门只对磁盘上真有的样张活跑。
-- **同类已上架产品完成一次源码级拆解**（爱印工具箱 v0.4.0，Electron，见 §4.2.1）。与本契约直接相关的
-  三条实测事实：
-  ① 它的角点检测是**两个 heatmap CNN**（fast 4.8MB / quality 13MB，输入 256×256 CHW float32 /255，
-     输出 4 通道 heatmap，阈值 0.3 取连通块质心），验收门是
-     `置信度≥0.25 / 四边形面积占框 0.025~0.98 / 对边长度比≥0.2 / 最短边≥32px / bbox 长宽比 1.1~2.35`
-     ——**这五项与我们 `geometry.py` 的自检门是同一类东西，可用来交叉校对我们的阈值拍法**；
-  ② 它的兜底链条是「模型 → canvas 启发式 → 保守裁切 → 手动四角」，且**手动四角是常驻入口不是异常分支**，
-     文案 `自动边缘检测置信度不足时,可通过手动校正兜底。`——与 D-4/C-4 裁定的「拖四角升为主交互」同向；
-  ③ 它把「识别不准」当成一等公民产品形态：卡片徽标 `需检查`，首次进入弹一次性说明
-     `识别不准时可以手动改`，并明写 `仅作引导，不阻止生成`。
-     → 我们 88% needs_review 这个数字，在这类产品里是**默认形态**而不是缺陷。
-- **撤回一条我上一轮说错的观感**：我曾说它「小圆角 4–6px，比 AntMate 那套 0.875rem 克制得多」。
-  解包 CSS 核实：`--radius:.875rem`，**与 AntMate 完全相同**；主色 `rgb(26,90,209)`，
-  字体 `Bricolage Grotesque`。→ 「把圆角改小到 4–6px」这条待办**作废，不要执行**；
-  它视觉上比我们耐看的原因不在半径，大概率是留白与卡片层级，另找。
+## 13. 当前事实与限制
 
-**brief 里被证据推翻的四条**（以本文件为准，并应回写 brief 勘误）
-1. `§12.2` 把 `color_picker.py`、`workflow.py` 列为「要迁移的算法层」—— 两者 `import PySide6`，是 UI 层。
-   真正的 Qt-free 算法层是 `matting.py` / `face.py` / `blur_check.py` / `swap_bg.py`（根级那个）。
-2. `§6.6`/`F1` 的「A4 300dpi 长边约 2480px」把短边当长边（见 D-1）；「1280 ≈ 150dpi」实为 109dpi。
-3. `§6.2` 引用的宿主环境变量 `ANTMATE_HOST_KERNEL_EXE` 不存在，实为 `ANTMATE_HOST_BRIDGE_EXE`
-   （`HostConfig.cs:22`）；宿主自有端口 `26789`（`LocalHttpServer.cs:27`）。
-4. `A1` 的「由既有宿主拉起内核，不新写壳」不成立（见 §4.2，已据此定案）；`check:ui` 也不管 Portal。
-   另：`§12` 说打包配置里有 `--add-data ../models/modnet.onnx;models` 一行 —— 现役 spec **没有**这行，
-   权重是 `pack/assemble.py:31` 在打包后拷到 exe 旁的，本来就符合「权重外置」。
-
-**实测结论（2026-10-17，三条泳道跑完，数字均可追到 probe 下的 result.json）**
-
-*找边不够用，且置信度拦不住错。* DocAligner(heatmap sa24) 在 25 张真实样张上返回满 4 角
-**11/25 = 44%**；对 GT 可靠的 8 张逐张 6× 放大标定，角点误差 mean-of-means **198.9px、中位 127.6px、
-最差单角 1011px**，**只有 2/8 落在 2mm(25px) 内**；找的是纸边本身，**0 张自带 ≥2mm 安全边**，
-8 张可靠检出里 **6 张会切进内容**。
-🔴 **4 例「静默输出错误结果」**（退化四边形裁掉半张 ×2、左缘漏 ×1、抓到压在纸上的蓝书封面 ×1），
-其置信度 0.64 / 0.72 / 0.75 / **0.80** 全在正常区间 —— **与干净检出完全重叠，靠阈值拦不住**。
-这直接撞 brief §8 的「无一例静默输出歪斜结果」零容忍。
-推荐阈值 0.6 时自动放行 9 张、**判需人工确认 16/25 = 64%**；结论是**必须再加一层与置信度无关的
-几何自检**（退化度/占比/长宽比/贴边/抓错目标），光调阈值没有出路。
-注意样本偏置：这 25 张是书与装订本，不是 brief 目标场景「桌面单页试卷」，44% 偏悲观；
-但「静默错 + 置信度正常」这条与样张难度无关。
-
-*拉直这一段可以用。* UVDoc 在边检出的 8 张弯曲样张上把文字行展平且**不引入新扭曲**；
-边失败时会连背景一起拉歪 → **拉直必须 gate 在裁边成功之后**。此段可先行进 M0。
-
-*耗时：几何段能压线，擦除段全灭。* Mac 实测 sa24 中位 0.28s、warp 0.010s；三条工程压缩逐条验过
-（point 边 0.0085s、`cv2.remap` 替 torch unwarp 省 0.09s 且**等价性实测 maxdiff=1**（网格须按
-`align_corners` 上采样，否则差 240）、预热无冷启动尖峰），全用上 x86 外推约 0.93s；
-**20 页批量 x86 约 19~30s，远低于 120s 线**。
-但 LaMa ONNX 单块 512² 实测 2.86~4.19s，全页 35 块 **100.1s**、掩码局部 61 块 186.1s、
-1/4 分辨率仍 14.7s —— **降级档「CPU 单页 ≤5s」全部不达标**，且 208MB 单件就超 200MB 体积预算。
-
-*手写擦除：自动档不现实，**而手动档此前被高估了——那组数字是坏的台架量出来的**。*
-现成分割模型**不是保守，是乱判**：自造 §7.1 对照页实测印刷括号 **88.72%**、装订孔 **66.52%**、
-页码 3.74% 被判成手写（下划线与表格线 0%，方向不一致），而**手写召回仅 0.32%**
-—— 与「误擦 ≤1%」差 1~2 个数量级。这一半仍然成立。
-
-**⚠️ 撤回（2026-10-17）：本节早先写的「半自动档在 oracle 掩码下残留 0.09~0.22%、
-结构性误擦 0、排除后 0.000%」全部作废**，因为量它们的台架本身有两处坏：
-
-1. `artifacts/make_synth.py:116` 与 `make_control.py:95` 用 `np.maximum(printed, canvas)` 叠手写层。
-   笔色逐通道**低于**纸色，`maximum` 于是把整层手写丢掉 —— 实测合成页 128,002 个手写像素里
-   只有 **267** 个与纯印刷底有 >10 的差别。**「残留 0.09%」量的是空气。**
-2. `artifacts/run_lama_onnx.py:25` 做了 `np.clip(y,0,1)*255`，而这份 `lama.onnx`
-   **输出本来就是 0..255**（掩码为空时 raw 均值 238.2、逐位等于输入）→ 反量化把整页压成纯白。
-   **「结构性误擦 0.000%」量的是一页涂白。**
-
-**重测后的真实对比**（同一套 oracle 掩码；`band` = 掩码带内被吃掉且没长回来的印刷墨；
-`断口` = 对照页 8 条印刷下划线里断了几处、共缺多少像素）：
-
-| 方法 | 合成页 残留/带内误擦 | 真实页(DEHW 12) 残留/带内误擦 | 下划线断口 | 每区耗时 |
-|---|---|---|---|---|
-| 涂白 / 环带统计 | 0.27 / 100 | — | **15 处 / 452px** | 0.07–0.47ms |
-| `cv2.inpaint` NS r1（无权重最好） | 0.45 / 24.7 | 9.50 / 19.8 | **9 处 / 187px** | 0.29ms |
-| `cv2.inpaint` TELEA r1 | 0.47 / 40.8 | 7.33 / 23.2 | 12 处 / 276px | 0.32ms |
-| **LaMa（修好台架后，作参照）** | 0.25 / 25.2 | **10.64 / 12.6** | 3 处 / 25px | **1543ms/块** |
-
-三条结论，跟原来不一样：
-
-- **「结构性误擦 0」这个验收线，目前没有任何方法达标**，包括 LaMa（3 处 / 25px）。
-  M2 的出口条件要重写，不能继续挂一条做不到的线。
-  **2026-11-07 已重写**（见 §11 M2 出口条件）：改为「下划线断口 ≤1 处/页 **且** 断口能被
-  恢复笔刷当场补回 **且** 手写残留 ≤10%」。三条都可测：断口数在手写下划线对照页上数，
-  残留按代理集百分比，补回由恢复笔刷（`erase_handwriting` 的 `restore` 入参）实测。
-  ⚠️ 仍是**代理集**数字（目标场景「印刷题干+手写+红笔批改」同页实拍卷仍无，见下条），
-  真实场景定量复测等拿到那批样张再做。
-- **LaMa 的优势比原先以为的小得多，代价大得多**：断口从 9 处降到 3 处，
-  但每区耗时 0.29ms → 1543ms（**全页 0.05s vs 33s**），而且在真实页上它的残留 **10.64%
-  反而不达标**（无权重 5.6~9.5% 全过）。叠加它的权重许可已判 UNVERIFIED，
-  **「为了质量上 LaMa」这个理由基本不成立了**。
-- **最值钱的一条是设计级的：掩码不膨胀时，所有填补方法全部失效。** tight 掩码下
-  TELEA 残留 97.1%、NS 99.8%、LaMa 99.78% —— 因为**墨晕长在掩码外面**，
-  边界一圈全是墨，任何从边界往里推的算法都只能推出墨。**所以 SAM2 吸附到笔画轮廓
-  ≠ 拿到可用掩码，笔刷必须自带约 7px 膨胀。** 这条以前没人写下来过。
-
-**店员视角的失败模式**（这才是该拿去问人的那句话）：拿无权重最好的一档，
-店员把「3.5 ＿＿」后面的手写答案一抹，答案没了、纸也干净，
-但**填空那条下划线在抹过的地方断掉一截（最长 67px ≈ 0.5cm）**，笔画交叉处留一点灰黑渣。
-家长拿到打印件会说：**「你把我家孩子的横线擦断了」**。
-LaMa 的抱怨是另一头：红笔圈被它照着上下文**又画了一遍**，且擦过的地方纸色发白一块。
-→ 真正要解的不是「换个更强的修补模型」，而是**别让掩码盖住印刷线**：
-  笔刷落下时把「看起来是印刷内容」的像素从掩码里剔掉（长水平连通细条、高对比、
-  与周围基线共线），这是一个保守方向的启发式，不是检测模型，不违反 C-4 的「不训练」。
-许可敞口：`big-lama.pt` 与 LaMa-ONNX 权重均无授权声明（`LICENSE-AUDIT.md` 判 UNVERIFIED）。
-
-*分离数据全线不可商用，只有一个底座可谈。* SHPIT 官网 403 已关、许可不可考；Tobacco800 原站不可达、
-TC11 下载需登录且无许可声明；CASIA-HWDB 可直连但条款**明文禁止任何商用**；IAM 官方站不可达、
-HF 镜像卡自相矛盾；SCUT 两库 NC/ND。**唯一亮点 StainDoc/HW5K**（WACV2025/TCE2025，代码 MIT 亲验、
-HF 卡自声明 MIT、5000+ 对相机实拍「 stained/干净」文档图、含红蓝墨水与 mark/seal 变体，
-47.6GB 经 hf-mirror 可续传）—— 但它是**墨水污渍 ≠ 学生答题**，只能当预训练底座。
-合成+微调路线：OFL 中文手写字体（Zhi Mang Xing / Long Cang / Liu Jian Mao Cao 字体本体已验证可达）
-+ 门店空白卷差分自采 500–1000 页 + HW5K 底座，**现金约 ¥300–4000、2–4 周**，
-含 PIPL 监护人同意的合规项。
-
-**仍然未闭合**
-- 决定生死的那批样张仍然没有：公开素材里**不存在**「印刷题干 + 手写答案 + 红笔批改」同页的实拍考卷
-  （含手写 11 张全是笔记批注型，「铅笔」「红笔批改」两桶 0 命中）。
-  → 「误擦率 ≤1%」至今**无法在目标场景上定量测量**，上面所有擦除数字都是代理集与对照页上的。
-- 打印全链、`sys.frozen` 打包态、CUDA/DirectML 真实加速档：**mac 测不到，3.13 冻结包未验证**；
-  Windows 分支目前是桩，代码注释里列了 5 个待验点。
-  **2026-11-06 更正**：「一律未验证」这句过宽 —— `desktop/release-win/` 确有 2026-11-04 的
-  Windows NSIS alpha 产物，`desktop/README.md:76` 记「Win11 静默安装与启动均通过」，
-  本文件 `:232` 记 macOS 已提交打印任务。但那份产物是 **cp312 + pillow 13.0.0**、
-  内嵌 web bundle 比源码旧 2 天，而 `e47efb5`（2026-11-06）才把文档统一到 Python 3.13：
-  **3.13 + 当前 pin 的冻结包从未出过、仍未验证**。
-- 门店处理机配置（有无独显、显存多大）与打印机型号仍未提供 → §6.8 硬件分档无法定档。
-- 定价三项（黑白/彩色单价、擦除是否加价、训练一次性投入是否批）归店主，未回。
-  （**2026-10-17 店主答「没有原卷，我什么都没有，你自己想办法」**→ 同卷差分作废，见 C-5；
-  定价三项仍未回。）
-- **M2 出口条件目前是一条做不到的线**：原写「结构性误擦 0、残留 ≤10%」，
-  重测后**没有任何方法达到 0**，包括 LaMa（3 处/25px）；`cv2.inpaint` 是 9 处/187px。
-  建议改成「下划线断口 ≤1 处/页 **且** 恢复笔刷能当场补回」——**N=1 是我 provisional 拍的**
-  （理由：一处断口用恢复笔刷 3 秒能补，两处以上店员就会开始烦，家长则一眼能看出来），店主可改。
-- **几何自检五道门带「正视角偏置」**：填充比 0.85 / 最小内角 75° 是照着 DocAligner 只出
-  近正视角四边形这个习惯标定的，**真实透视下的摊开书页本来就过不了**
-  （实测 2 例陡视角摊开页被判退化四边形，而它们的角点其实是对的）。
-  门不能放松（它是拦静默出错的），要**重标**——需要一批带真实透视角度的手工标注样张。
-- **证件照尺寸库缺一个字段**：`295×413` 在国考是**下限**、在经济师是**公告定值**，
-  数据文件现在表达不出这个区别，前端只能靠备注里的限定语猜（已按窄窗口做，
-  且明令「命中『约/换算』一律不收」，因为第一版就把审计者的换算值当成了公告值）。
-  → 应加 `pxBound: "min"|"max"|"exact"` 与 `fileKbMin`；**但补字段要重读来源逐条判，
-  不许凭印象填**，所以挂在这里等有出处的那一轮再做。
-- **`retinaface-resnet50.onnx` 判许可不成立，能力层已不再依赖**（2026-10-18）：
-  证件照取景、`detect_face@1`、模糊预检的眼区门全部改用 0.2MB 的 YuNet；
-  `kernel/engine/idphoto/face.py` 只作为冻结回归基线保留，打包清单已禁止出货。
-  何时把这份 109MB 文件从本机移走，等基线重记那一轮再定。
-- **打包清单已补，但只在 Mac 上验过**（2026-11-06 更新）：`pack/assemble.py` 的
-  `MANIFEST["docscan"]` 已含 `docquadnet256.ort` 与 `uvdoc_best_model.onnx`（均标 optional），
-  且会按清单名把同名 `.provenance.json` 一起拷走。打包态（`sys.frozen`、Windows）仍**未实测**，
-  M4 前必须在 Windows 上跑一遍自检与 `/api/status`。
-  **⚠️ 2026-11-06 审查补记**：`pack/assemble.py` 的 `BANNED` / `_check_manifest` / `sweep_stale`
-  只作用于绿色 zip（`pack/dist`）；**唯一真实出货的 Windows 包**走
-  `desktop/electron-builder.yml:26-32` 的 `filter: "**/*"` 全量打包，绕过了这三道许可闸门
-  （实测 `win-unpacked/resources/kernel/models/idphoto/` 里有 25.9MB 的 `modnet.onnx`）。
-  且 `BANNED` 未收录 DocAligner 三枚（`fastvit` / `lcnet050` / `lcnet100`），
-  `ANTTOOLBOX_DOCQUAD_MODEL` 环境变量也只 `is_file()` 不校验 sha256/许可
-  → **「不许找回」目前没有构建期与运行期硬闸**。M4 前必须把 BANNED 抽成共享清单并让桌面组装同样执行。
-- **正文倾斜纠偏只在少数页生效**（2026-11-06 实测 3/25）：只转 0.3°~5°、且行间角度 MAD ≤0.7° 的页；
-  14 张因 MAD 超阈值被判「不是整页倾斜」而不转（宁可不转，也不硬转）。auto 档转完扩画布保留
-  安全边，a4 档尺寸不变、压到安全边就不转，并把原因写进 `skew_reason`。两档在同一页上估出的角度
-  可能略有差异 —— 估计是在各自输出尺寸上做的，不是 bug。
+- 三个工作面与打印 / 导出均已落地；内核能力见 §5。
+- 未实现：`toolbox.imagefix.scan@1`（整页流水线编排）、`toolbox.idphoto.generative_repair@1`（生成式实验桩，默认关闭）。
+- 批量套打标签 OCR 依赖可选 `rapidocr-onnxruntime`：缺包时几何载入点照常，labels 为空并 warning；macOS 可回退系统 Vision，Windows 没有系统 OCR 回退。默认包不随带 OCR 权重。
+- HEIC 默认不支持；PDF 默认支持。缺失时 `/api/status` 的 `image_formats` 会如实说明。
+- 默认 UVDoc 拉直依赖可选权重；缺权重时只用文本行拉直或原样返回，不报错。用户显式选择的自定义展平模型不套用此降级，失败必须可见且不替换模型。
+- 正文倾斜纠偏只在 0.3°–5°、行间角度 MAD ≤0.7° 时执行；不满足时如实不转，原因写进返回。
+- 图片矫正是可选流程：页面提供「自动矫正」开关和「全部用原图」；用户可不矫正直接输出原图。
+- 色彩增强不依赖几何校正：原图页也能选择增强档并「应用增强到当前页」。
+- 空白页检测为三态：三项判据都低于低阈值才判「空白」，高于高阈值判「内容」，中间判「疑似」（默认按内容处理，只提示人工确认）。误判可点「仍按内容处理」重跑；阈值用 `tools/calibrate_blank.py` 在本地标注样张上复核，门店样张不进仓库。翻正是手动 180°；方向检测用关闭角度分类器的 RapidOCR 对 0°/180° 各识别一次，只给建议，人工确认后才翻；缺 rapidocr-onnxruntime 时如实提示安装。
+- 双面计数支持「交错」与「两遍扫描（背面倒序 / 正序）」；两遍模式必须先点「按两遍重排」把 f1..fn,b… 重排成 f1,b1,f2,b2… 再打印，重排可撤销。
+- 擦除质量指标尚未在“印刷题干 + 手写 + 红笔批改”同页实拍卷上完成定量验收；现有数字来自代理集与对照页。
+- Windows 3.13 冻结包需要在 Windows 上构建与验证；本仓库在 macOS 上只能验证开发态与 spec。
+- **测试数以实跑为准**：运行 `.venv/bin/python -m pytest -q`，不要把某次输出写进文档。
 
 ## 14. 文档治理
 
-### 14.1 界面文案不得出现内部标识（2026-10-17 立，docscan 页面首版踩了才定）
+### 14.1 界面文案不得出现内部标识
 
-本文件里的裁定号（C-1…C-4、D-1…D-4、§F7、§F12、§7）、内核内部名
-（`export_pdf`、`shared/pdf.export`、`ANTTOOLBOX_PACK_TORCH`、`conservative_dpi`、
-`MARGIN_MIN/MAX_MM`、"内核上限"）**一律不许出现在用户看得见的文字、`title` 提示、
-占位符里**——它们是给我们看的索引，不是给店员看的说明。代码注释里保留没问题，
-那正是它们该在的地方。
+界面可见文字、`title`、占位符里不得出现：裁定编号、文件 / 模型 / 内部字段名、端口、英文异常原文。技术细节放在可展开的“技术详情”里。前端统一走 `humanizeKernelFailure` / `humanizeReasonDetail`（`web/src/lib/imagefix/use-imagefix-workspace.ts`、`web/src/lib/imagefix/contract.ts`）。常驻文案不得解释实现或筛选口径，规则与例外登记见 `docs/UIUX.md` 第 2 节，门禁 `web/scripts/check-ui-copy.mjs`。
 
-要表达同一个意思，换成人话：`该功能在本版本里没有` 就够了，别写
-`D-4 / ANTTOOLBOX_PACK_TORCH / 默认包不带 torch`；`按最不清楚的那一页算`
-也不要写成 `口径 = conservative（D-1）`。（D-4 举的那档现已随包提供，见 §4.5 的
-2026-11-06 更新，别再拿它当「本版本不含此功能」的例子。）
-判据很简单：**一句话里出现下划线、大写驼峰或等号，基本就是漏了**。
+### 14.2 现行口径索引
 
-本文件落内核仓库根，是内核侧唯一专题文档。Antot 仓库**不新增根级专题文档**，只在
-`docs/README.md` 与 `docs/PRD.md` 里按既有格式登记「蚂蚁工具箱」这一子产品关系并指向本文件。
-`docs/archive/**`、`.tmp-vmshot/`、`audit-artifacts/` 属禁读目录，不引用、不复制其内容。
-brief（`docscan/PROJECT-BRIEF.md`）保持需求真源地位，本文件不复制其正文，只引用小节号。
+编号保留，便于代码注释引用；表内只写“现在按哪个执行”。
 
-### 14.2 现役口径台账（2026-11-06 审查后建立）
+| # | 事项 | 现行口径 |
+|---|---|---|
+| Q1 | 打印 / 导出门禁 | 入口始终可用；有跳过页用页内“再点一次”，不弹 `window.confirm` |
+| Q2 | 手写擦除实现 | 笔刷 + 7px 外扩 + 非墨纸底场重建（默认开启印刷线保护）+ 免模型红蓝批注消元（`color_ink`）+ 可选本地模型自动档（`auto_ai`）；SAM2 未接 |
+| Q3 | Electron 地位 | 本地演示壳；生产目标仍是 AntMate 宿主，M4 再议接入 |
+| Q4 | 生成式精修 | 未批准；能力保持 `not_implemented` 桩，不装 torch / diffusers |
+| Q5 | UVDoc 与 torch | ONNX 随包即可拉直；torch 只服务 `.pkl` 开发回退 |
+| Q6 | 前端门禁 | 本仓是手写 CSS 壳，没有 `check:ui` / `check:ui-layer`；文案门禁为 `npm --prefix web run check:copy`，前端整体验证用 `npm --prefix web run verify`；接入 AntMate 时再遵守宿主规范 |
+| Q7 | 擦除能力状态 | `erase_handwriting@1.0` 为 ready；C-2 五件配套已齐，质量验收线另算 |
+| Q8 | 样张入库 | 仓库只留可溯源样张；不可溯源 12 张在本机 `_samples/untraceable/`，不对外分发 |
+| Q9 | 测试数 | 文档不写死；以 `pytest` 实跑输出为准 |
 
-历史上多次「同步状态 / 增补 / 撤回」把互相否定的结论留在了同一份文档里，下一轮接手的人
-无法判断哪条算数。这张表是**唯一现役答案索引**：「当前按哪个执行」写的是今天代码与流程
-实际走的那条；状态词只用 `已对齐` / `已裁定（2026-11-06 店主授权「你定」）` / `待裁定` / `已作废`。
-
-> **2026-11-07 店主授权**：店主说「你定」。以下 Q1/Q3/Q4/Q7/Q8 五项由主线按「最保守、
-> 最贴合本文档原意、且可反向恢复」的原则裁定，全部落地到代码与测试，**未 commit**。
-> 如不认可，逐条回退即可（每处都在代码里有注释指向本节）。
-
-| # | 冲突两边 | 当前按哪个执行 | 状态 |
-|---|---|---|---|
-| Q1 | C-1 主文 `:226-229`「不弹二次确认」 vs `:233` 括注「跳过页需用户确认」 | **按主文（2026-10-18 改判，是更晚的正式裁定）**：`PrintV17Page.tsx` 已删 `window.confirm`，改页内「再点一次」非模态确认；入口始终可用、不 disabled、不阻断、不冻结主线程 | 已裁定 2026-11-06 |
-| Q2 | C-2 `:235-244`「SAM2 吸附 + LaMa 修补」 vs §13「LaMa 出局、SAM2 未接」 | 按 **§13**：笔刷 + 7px 外扩 + `cv2.inpaint` NS r1；「不训练 / 半自动 / 自动档推二期」不变 | 已对齐（C-2 加注记） |
-| Q3 | §1 `:28-29` / §4.2「Electron 全部排除、不新增第二套壳」 vs 实存 Electron 壳 + NSIS 产物 + `:230-233` 生产送印 | **按代码事实承认 Electron 为 M0–M3 的临时演示壳并接管送印**；§1/§4.2「不新增第二套壳」仍是**生产目标**，M4 接入 AntMate 宿主前 Electron 不转正、不对外分发（见 `desktop/README.md`） | 已裁定 2026-11-06（M4 是否转正仍留代码事实为准，届时另议） |
-| Q4 | `generative.py` / `docs/generative-repair-design.md` 称 2026-10-22「正式突破生成式红线」 vs 本文件无记录 + `requirements.txt:35` 仍列「已实测淘汰」 | **按本文件 + requirements.txt：红线未突破**。生成式能力保持 `not_implemented` 桩、不装 torch/diffusers、不启用；`docs/generative-repair-design.md` 降为「未获批准的设计草案」，其「已突破」表述以本条为准 | 已裁定 2026-11-06（若要真突破须先改本节再动代码） |
-| Q5 | D-4 `:179-186`「不带 torch 就没有拉直」 vs spec / requirements「UVDoc ONNX 随包」 | 按**代码事实**：不带 torch 也能拉直；「界面不许装看不见」原则保留，`describeDewarp` 已接进页面、`not_available` 时显示「本版本不含此功能」 | 已对齐 + 前端已落实 |
-| Q6 | §5 `:189-199` 以本仓路径引用 Tailwind/shadcn/check:ui 精确行号 vs 本仓从未有这些文件 | 那些行号属 **Antot 侧 Web 仓**；本仓 v17 手写 CSS 壳无这些门禁，M4 接入时仍要遵守 | 已对齐（§5 加归属注记） |
-| Q7 | 能力表把 `erase_handwriting` 标 `ready` vs C-2「缺任何一条按不可交付处理」+ §13「M2 出口未闭合」 | **2026-11-07 已补齐 C-2 五件配套**：涂抹笔刷 + 恢复笔刷（restore，从底图重算、区域精确还原）+ 单页撤销 + 擦除前后分别导出 + 原图不覆盖（以擦除前句柄为底）→ 能力状态已由 `partial` 升 `ready` | 已裁定 + 已交付 2026-11-07（§13 M2「结构性误擦 0」那条验收线仍待店主重写，与本条「是否可交付」是两回事） |
-| Q8 | `.gitignore:20-21` / 测试 docstring「样张不进版本库」 vs `samples/real` 25 张已跟踪（19 张许可未闭环） | **把 12 张来源不可溯源样张移出版本库**（挪至 gitignored 的 `_samples/untraceable/`，仅本机测试用）；仓库只留 13 张可溯源样张；artifact 保留历史记录，闸门只对磁盘上真有的样张活跑 | 已裁定 2026-11-06 |
-| Q9 | 测试数 109 / 448 / 459 / 458 等多头写过；「sys.frozen 一律未验证」 vs 11-04 已有 Windows 产物 | 统一改成**可追溯实跑记录**：现为 **476 passed / 1 skipped / 477 collected**（2026-11-07，typecheck+build 通过）；3.13 冻结包仍未验证 | 已对齐 |
-
-**维护规则**：今后任何改判，必须带**绝对日期**在对应条目下写「旧结论 → 新结论 → 依据」，
-并同步更新本表；**不要在正文里留下两套都没标状态的结论**。状态词只用
-`已对齐` / `已裁定` / `待裁定` / `已作废` 四种。本表不记过程，过程进 git log 与审查报告。
+维护规则：新增或推翻裁定，先改本节，再改代码；编号只增不改，作废的写“已作废”，不要留两套都没标状态的结论。

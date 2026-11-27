@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蚂蚁工具箱 · 试卷扫描</title>
+<meta name="color-scheme" content="light">
+<link rel="stylesheet" href="./glass.css">
+<link rel="stylesheet" href="./themes.css">
+<link rel="stylesheet" href="./refinements.css">
+<link rel="stylesheet" href="./file-views3.css">
+<link rel="stylesheet" href="./file-grid.css">
+<script>
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("theme");
+      var t = q || localStorage.getItem("ant-toolbox-theme") || "default";
+      if (t && t !== "default") document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true">
+  <!-- 取自 antbot-logo.svg 的绿色标记；白色主项目名称不取 -->
+  <symbol id="ant-mark" viewBox="0 0 158.2 95.87">
+    <g fill="currentColor" fill-rule="nonzero">
+      <path d="M101.63 0l0 16.24 20.43 0 0 31.7c0,17.17 -13.73,31.17 -30.79,31.66 -4.12,5.62 -9.3,10.42 -15.25,14.09 4.53,1.42 9.35,2.19 14.34,2.19 26.43,0 47.94,-21.51 47.94,-47.94l0 -47.93 -36.66 0z"/>
+      <path d="M47.93 16.24c-17.48,0 -31.7,14.22 -31.7,31.7 0,17.48 14.22,31.7 31.7,31.7 17.48,0 31.7,-14.22 31.7,-31.7l0 -31.7 -31.7 0zm0.96 79.63c-27.19,0.53 -49.42,-21.7 -48.89,-48.89 0.51,-25.85 23.16,-46.98 49.02,-46.98l46.84 0 0 46.83c0,25.86 -21.12,48.53 -46.98,49.03z"/>
+      <path d="M68.88 30.69c-14.05,-7.42 -42.8,2.92 -33.77,20.26 6.03,11.57 18.82,-18.26 33.77,-20.26z"/>
+      <path d="M151.37 89c0,3.77 -3.06,6.83 -6.83,6.83 -3.77,0 -6.83,-3.06 -6.83,-6.83 0,-3.77 3.06,-6.83 6.83,-6.83 3.77,0 6.83,3.06 6.83,6.83z"/>
+    </g>
+  </symbol>
+  <symbol id="i-idphoto" viewBox="0 0 24 24">
+    <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/>
+    <circle cx="12" cy="10" r="2.3"/><path d="M7.7 17c.7-2.2 2.3-3.1 4.3-3.1s3.6.9 4.3 3.1"/>
+  </symbol>
+  <symbol id="i-imagefix" viewBox="0 0 24 24">
+    <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>
+    <path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.2"/><path d="m15.2 15.2 4.6 4.6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10" width="13" height="9.5" rx="1.2"/><path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.3 4.3L19 6.8"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24">
+    <rect x="4" y="5" width="3" height="3" rx="1"/>
+    <rect x="4" y="10.5" width="3" height="3" rx="1"/>
+    <rect x="4" y="16" width="3" height="3" rx="1"/>
+    <path d="M10 6.5h10M10 12h10M10 17.5h10"/>
+  </symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24">
+    <rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/>
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/>
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/>
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>
+  </symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24">
+    <path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.2 0 2-.8 2-2 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1.1.9-2 2-2h1.2a4.6 4.6 0 0 0 4.6-4.6c0-3.6-3.9-6.6-8.8-6.6Z"/>
+    <circle cx="7.4" cy="10.2" r=".85" fill="currentColor" stroke="none"/>
+    <circle cx="9.5" cy="6.6" r=".85" fill="currentColor" stroke="none"/>
+    <circle cx="13.9" cy="6.2" r=".85" fill="currentColor" stroke="none"/>
+    <circle cx="17" cy="9.2" r=".85" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2.3 6.3"/><path d="M4 5v5h5"/></symbol>
+  <symbol id="i-corners" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="i-rescan" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path d="M9 12h6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 7 5 5-5 5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.2"/></symbol>
+  <symbol id="i-compare" viewBox="0 0 24 24"><path d="M12 4v16"/><path d="M6 8H4v8h2M18 8h2v8h-2"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24">
+    <circle cx="5.5" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+    <circle cx="18.5" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24">
+    <path d="M6.6 9.5a5.4 5.4 0 0 1 10.8 0c0 4.2 1.6 5.8 1.6 5.8H5s1.6-1.6 1.6-5.8Z"/>
+    <path d="M10 18.2a2 2 0 0 0 4 0"/>
+  </symbol>
+  <symbol id="i-store" viewBox="0 0 24 24">
+    <path d="M4 9.2 5.4 4h13.2L20 9.2"/>
+    <path d="M4.8 9.2h14.4v9.6a1.2 1.2 0 0 1-1.2 1.2H6a1.2 1.2 0 0 1-1.2-1.2V9.2Z"/>
+    <path d="M9.5 20v-5.4h5V20"/>
+  </symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="3"/>
+    <path d="M12 3.8v2M12 18.2v2M3.8 12h2M18.2 12h2M6.2 6.2l1.4 1.4M16.4 16.4l1.4 1.4M17.8 6.2l-1.4 1.4M7.6 16.4l-1.4 1.4"/>
+  </symbol>
+
+  <symbol id="i-files" viewBox="0 0 24 24">
+    <path d="M8.5 3.5h7l3 3v10.5h-10z"/>
+    <path d="M6 7v13.5h10"/>
+  </symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24">
+    <path d="M4.5 5.5h15v10h-9l-4 3v-3h-2Z"/>
+    <path d="M8.5 9.5h7M8.5 12.5h4"/>
+  </symbol>
+  <symbol id="i-print" viewBox="0 0 24 24">
+    <path d="M7 8V4h10v4M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+    <path d="M7 14h10v6H7z"/>
+  </symbol>
+</svg>
+
+<div class="backdrop" aria-hidden="true">
+  <i class="orb mint"></i>
+  <i class="orb sky"></i>
+  <i class="orb lilac"></i>
+</div>
+
+<div class="app">
+
+  <aside class="sidebar">
+    <div class="side-brand">
+      <svg class="brand-mark" viewBox="0 0 158.2 95.87" aria-hidden="true"><use href="#ant-mark"/></svg>
+      <div class="brand-text">
+        <b>蚂蚁工具箱</b>
+        <span>图文工作台</span>
+      </div>
+    </div>
+
+    <div class="nav-label">工作区</div>
+    <div class="ws-list">
+      <button class="ws-tag" aria-label="证件照，换底排版" title="证件照 · 换底排版">
+        <span class="ws-ico"><svg class="ic"><use href="#i-idphoto"/></svg></span>
+        <span class="ws-text"><b>证件照</b><em>换底 · 排版</em></span>
+      </button>
+      <button class="ws-tag is-on" aria-label="试卷扫描，12页，3页待确认" title="试卷扫描 · 12页 · 3页待确认" aria-current="page">
+        <span class="ws-ico"><svg class="ic"><use href="#i-imagefix"/></svg></span>
+        <span class="ws-text"><b>试卷扫描</b><em>12 页 · 3 待确认</em></span>
+      </button>
+    </div>
+
+    <div class="side-head"><span class="side-label">最近批次</span><span class="side-count">2</span></div>
+    <div class="recent-list">
+      <button class="recent is-on">
+        <span class="recent-dot"></span>
+        <span class="recent-text"><b>三年级数学</b><em>12 页 · 3 待确认</em></span>
+        <span class="recent-time">今天</span>
+      </button>
+      <button class="recent">
+        <span class="recent-dot is-idle"></span>
+        <span class="recent-text"><b>五年级语文</b><em>8 页 · 已出片</em></span>
+        <span class="recent-time">昨天</span>
+      </button>
+    </div>
+
+    <div class="side-head"><span class="side-label">工具</span></div>
+    <div class="tool-list">
+      <button class="tool-link" aria-label="打印校准页" title="打印校准页"><svg class="ic"><use href="#i-print"/></svg><span>打印校准页</span></button>
+      <button class="tool-link" aria-label="设置" title="设置"><svg class="ic"><use href="#i-gear"/></svg><span>设置</span></button>
+    </div>
+
+    <div class="side-bottom">
+      <button class="help-link" aria-label="帮助与反馈" title="帮助与反馈"><svg class="ic"><use href="#i-chat"/></svg><span>帮助与反馈</span></button>
+      <button class="store-card" type="button" aria-label="育才图文，营业中，打开门店设置" title="育才图文 · 营业中">
+        <span class="store-ico"><svg class="ic"><use href="#i-store"/></svg></span>
+        <div class="store-meta">
+          <b>育才图文</b>
+          <span><i class="dot ok"></i>营业中</span>
+        </div>
+        <span class="icon-btn" aria-hidden="true"><svg class="ic"><use href="#i-gear"/></svg></span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ── 顶栏 ───────────────────────────────────────────────────── -->
+
+
+  <header class="topbar">
+    <div class="welcome">
+      <span class="hello">下午好</span>
+      <div class="title-line">
+        <h1>三年级数学 · 第 3 页</h1>
+        <span class="pill coral">四角待确认</span>
+      </div>
+    </div>
+
+    <div class="searchbar">
+      <svg class="ic"><use href="#i-search"/></svg>
+      <span>搜索文件、页码或动作</span>
+      <kbd>⌘K</kbd>
+    </div>
+
+    <div class="tb-actions">
+      <div class="theme-menu">
+        <button class="round-btn theme-trigger" aria-label="切换主题" aria-haspopup="true" aria-expanded="false" title="切换主题">
+          <svg class="ic"><use href="#i-theme"/></svg>
+        </button>
+        <div class="theme-popover" id="theme-menu" role="menu" aria-label="界面主题">
+          <div class="theme-pop-title">界面主题</div>
+          <button class="theme-option is-on" data-theme-set="default" data-theme-name="青瓷" role="menuitemradio" aria-checked="true">
+            <span class="theme-swatch swatch-default"></span><span class="theme-name">青瓷</span><svg class="ic theme-check"><use href="#i-check"/></svg>
+          </button>
+          <button class="theme-option" data-theme-set="black-gold" data-theme-name="磨砂黑金" role="menuitemradio" aria-checked="false">
+            <span class="theme-swatch swatch-gold"></span><span class="theme-name">磨砂黑金</span><svg class="ic theme-check"><use href="#i-check"/></svg>
+          </button>
+          <button class="theme-option" data-theme-set="pink" data-theme-name="少女粉" role="menuitemradio" aria-checked="false">
+            <span class="theme-swatch swatch-pink"></span><span class="theme-name">少女粉</span><svg class="ic theme-check"><use href="#i-check"/></svg>
+          </button>
+          <button class="theme-option" data-theme-set="blue" data-theme-name="海盐蓝" role="menuitemradio" aria-checked="false">
+            <span class="theme-swatch swatch-blue"></span><span class="theme-name">海盐蓝</span><svg class="ic theme-check"><use href="#i-check"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <button class="round-btn" aria-label="通知">
+        <svg class="ic"><use href="#i-bell"/></svg>
+        <i class="noti-dot"></i>
+      </button>
+      <button class="user-chip" aria-label="李师傅，店主，打开用户菜单" title="李师傅 · 店主">
+        <span class="avatar">李</span>
+        <span class="user-meta"><b>李师傅</b><em>店主</em></span>
+        <svg class="ic chev"><use href="#i-chev"/></svg>
+      </button>
+    </div>
+  </header>
+
+
+
+  <!-- ── 文件窗（平铺面板） ─────────────────────────────────────── -->
+  <aside class="file-pane">
+    <div class="shelf-head">
+      <div class="shelf-title">
+        <span class="shelf-label">本批文件</span>
+        <b>三年级数学 · 第一单元</b>
+      </div>
+      <span class="shelf-count">12 页</span>
+    </div>
+
+    <div class="file-tools">
+      <div class="seg filters" role="group" aria-label="筛选页面">
+        <button class="is-on">全部 <b>12</b></button>
+        <button>待确认 <b class="warn">3</b></button>
+      </div>
+      <div class="view-toggle" role="group" aria-label="文件显示方式">
+        <button class="view-btn is-on" data-view="list" aria-pressed="true" aria-label="列表视图" title="列表视图"><svg class="ic"><use href="#i-list"/></svg></button>
+        <button class="view-btn" data-view="grid" aria-pressed="false" aria-label="缩略图视图" title="缩略图视图"><svg class="ic"><use href="#i-grid"/></svg></button>
+      </div>
+    </div>
+
+    <div class="filelist">
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">01</em></span>
+        <span class="file-info">
+          <b>IMG_1402.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.1 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">02</em></span>
+        <span class="file-info">
+          <b>IMG_1408.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.0 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-on" aria-current="true">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">03</em></span>
+        <span class="file-info">
+          <b>IMG_1432.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.1 MB</span>
+          <span class="file-status warn"><i></i>待确认四角</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">04</em></span>
+        <span class="file-info">
+          <b>IMG_1441.jpg</b>
+          <span class="file-meta">4032 × 3024 · 1.9 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-review">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">05</em></span>
+        <span class="file-info">
+          <b>IMG_1455.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.2 MB</span>
+          <span class="file-status warn"><i></i>待确认四角</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">06</em></span>
+        <span class="file-info">
+          <b>IMG_1503.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.0 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">07</em></span>
+        <span class="file-info">
+          <b>IMG_1512.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.0 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">08</em></span>
+        <span class="file-info">
+          <b>IMG_1520.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.1 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-review">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">09</em></span>
+        <span class="file-info">
+          <b>IMG_1533.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.1 MB</span>
+          <span class="file-status warn"><i></i>待确认四角</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">10</em></span>
+        <span class="file-info">
+          <b>IMG_1541.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.0 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">11</em></span>
+        <span class="file-info">
+          <b>IMG_1549.jpg</b>
+          <span class="file-meta">4032 × 3024 · 2.1 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+      <button class="file-row is-done">
+        <span class="thumb"><i class="thumb-lines"></i><i class="thumb-hw"></i><em class="mono">12</em></span>
+        <span class="file-info">
+          <b>IMG_1558.jpg</b>
+          <span class="file-meta">4032 × 3024 · 1.9 MB</span>
+          <span class="file-status ok"><i></i>已就绪</span>
+        </span>
+      </button>
+    </div>
+
+
+
+
+
+
+
+
+
+    <div class="file-grid" id="fileGrid" aria-label="文件缩略图"></div>
+
+    <button class="import">
+      <svg class="ic"><use href="#i-plus"/></svg>
+      <span>导入照片</span>
+      <span class="import-hint">也可拖入</span>
+    </button>
+  </aside>
+
+  <!-- ── 预览窗（平铺画布，纸张是唯一浮起物体） ─────────────────── -->
+  <main class="preview-pane" id="previewPane">
+
+
+    <button class="file-toggle" aria-label="打开文件仓" aria-expanded="false">
+      <svg class="ic"><use href="#i-files"/></svg>
+      <span class="file-badge">12</span>
+    </button>
+
+    <aside class="file-drawer" aria-label="本批文件">
+      <div class="drawer-head">
+        <div><span>本批文件</span><b>12 页</b></div>
+        <button class="drawer-close" aria-label="关闭文件仓"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="drawer-sum"><span>9 就绪</span><span>3 待确认</span></div>
+      <div class="drawer-list">
+        <button class="drawer-row" title="IMG_1402.jpg · 已就绪">
+          <span class="dnum mono">01</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1402.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row" title="IMG_1408.jpg · 已就绪">
+          <span class="dnum mono">02</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1408.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row is-on" title="IMG_1432.jpg · 待确认">
+          <span class="dnum mono">03</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1432.jpg</span>
+          <span class="dstatus warn"><i class="dot warn"></i>待确认</span>
+        </button>
+        <button class="drawer-row" title="IMG_1441.jpg · 已就绪">
+          <span class="dnum mono">04</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1441.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row" title="IMG_1455.jpg · 待确认">
+          <span class="dnum mono">05</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1455.jpg</span>
+          <span class="dstatus warn"><i class="dot warn"></i>待确认</span>
+        </button>
+        <button class="drawer-row" title="IMG_1503.jpg · 已就绪">
+          <span class="dnum mono">06</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1503.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row" title="IMG_1512.jpg · 已就绪">
+          <span class="dnum mono">07</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1512.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row" title="IMG_1520.jpg · 已就绪">
+          <span class="dnum mono">08</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1520.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row" title="IMG_1533.jpg · 待确认">
+          <span class="dnum mono">09</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1533.jpg</span>
+          <span class="dstatus warn"><i class="dot warn"></i>待确认</span>
+        </button>
+        <button class="drawer-row" title="IMG_1541.jpg · 已就绪">
+          <span class="dnum mono">10</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1541.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row" title="IMG_1549.jpg · 已就绪">
+          <span class="dnum mono">11</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1549.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+        <button class="drawer-row" title="IMG_1558.jpg · 已就绪">
+          <span class="dnum mono">12</span>
+          <span class="dthumb"></span>
+          <span class="dname">IMG_1558.jpg</span>
+          <span class="dstatus ok"><i class="dot ok"></i>已就绪</span>
+        </button>
+      </div>
+      <button class="drawer-import"><svg class="ic"><use href="#i-plus"/></svg><span>导入照片</span></button>
+    </aside>
+
+    <div class="stage" id="stagePane">
+    <span class="canvas-meta">原图 · 4032 × 3024</span>
+
+    <div class="canvas-tools">
+      <div class="seg view-seg">
+        <button class="is-on">原图</button>
+        <button>校正后</button>
+      </div>
+      <div class="zoom-pill">
+        <button aria-label="缩小">−</button><span>100%</span><button aria-label="放大">+</button>
+      </div>
+    </div>
+
+    <div class="paper-wrap">
+      <div class="paper">
+        <div class="paper-inner">
+          <div class="sheet-mast"><span>育才小学</span><span>2026 秋季学期</span></div>
+          <h2>三年级数学 · 第一单元检测</h2>
+          <div class="sheet-meta">
+            <span>姓名 <i></i></span><span>班级 <i></i></span><span>学号 <i></i></span><span>得分 <i class="short"></i></span>
+          </div>
+          <div class="sheet-rule"></div>
+
+          <div class="sheet-q">
+            <span class="qn">一</span>
+            <p>直接写出得数。<em>（每题 2 分，共 12 分）</em></p>
+            <div class="sheet-grid3">
+              <span>36 + 24 = <b class="hw">60</b></span>
+              <span>78 − 39 = <b class="hw">39</b></span>
+              <span>15 × 4 = <b class="hw">60</b></span>
+              <span>640 ÷ 8 = <b class="hw">80</b></span>
+              <span>205 + 95 = <b class="hw">300</b></span>
+              <span>7 × 8 + 6 = <b class="hw">62</b></span>
+            </div>
+          </div>
+
+          <div class="sheet-q">
+            <span class="qn">二</span>
+            <p>用竖式计算，并验算。</p>
+            <div class="sheet-grid2">
+              <span>408 + 275 =<b class="hw">683</b></span>
+              <span>900 − 468 =<b class="hw">432</b></span>
+            </div>
+            <div class="vert">
+              <div><span>4 0 8</span><span>+ 2 7 5</span><span>———</span><span>6 8 3</span></div>
+              <div><span>9 0 0</span><span>− 4 6 8</span><span>———</span><span>4 3 2</span></div>
+            </div>
+          </div>
+
+          <div class="sheet-q">
+            <span class="qn">三</span>
+            <p>一块长方形菜地，长 18 米，宽 12 米。它的周长是多少米？</p>
+            <div class="figure">
+              <span class="fig-rect"></span>
+              <span class="fig-len">18 m</span>
+              <span class="fig-wid">12 m</span>
+            </div>
+            <div class="answer-lines"><i></i><i></i></div>
+            <b class="hw ans">答：60 米</b>
+          </div>
+
+          <div class="sheet-q">
+            <span class="qn">四</span>
+            <p>在括号里填上合适的单位。</p>
+            <div class="sheet-grid2 fill">
+              <span>一支铅笔长约 18 <em>（　　）</em></span>
+              <span>教室的门高约 2 <em>（　　）</em></span>
+              <span>一枚硬币厚约 2 <em>（　　）</em></span>
+              <span>一辆汽车每小时行 60 <em>（　　）</em></span>
+            </div>
+          </div>
+
+          <div class="sheet-q">
+            <span class="qn">五</span>
+            <p>下面是三年级各班图书角的本数统计表。</p>
+            <table class="sheet-table">
+              <tr><th>班级</th><th>一班</th><th>二班</th><th>三班</th><th>四班</th></tr>
+              <tr><td>本数</td><td>128</td><td>96</td><td>145</td><td>117</td></tr>
+            </table>
+            <div class="sheet-sub">（1）四个班一共有多少本书？　（2）一班比二班多多少本？</div>
+            <div class="answer-lines"><i></i><i></i></div>
+            <b class="hw ans small">128 + 96 + 145 + 117 = 486</b>
+          </div>
+
+          <div class="sheet-q">
+            <span class="qn">六</span>
+            <p>商店运来 3 箱苹果，每箱 24 千克，卖出 45 千克。还剩多少千克？</p>
+            <div class="answer-lines"><i></i><i></i></div>
+            <b class="hw ans small">24 × 3 = 72　72 − 45 = 27</b>
+          </div>
+
+          <div class="sheet-foot">第 1 页 · 共 2 页</div>
+        </div>
+
+        <svg class="crop-dim" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="rgba(62,56,45,.20)" fill-rule="evenodd" d="M0 0H100V100H0Z M2.6 3.6L97.4 2.0L97.2 97.3L2.8 97.6Z"/>
+        </svg>
+        <svg class="crop-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <polygon points="2.6,3.6 97.4,2.0 97.2,97.3 2.8,97.6"/>
+        </svg>
+
+        <i class="handle tl" aria-hidden="true"></i>
+        <i class="handle tr" aria-hidden="true"></i>
+        <i class="handle br" aria-hidden="true"></i>
+        <i class="handle bl" aria-hidden="true"></i>
+      </div>
+    </div>
+
+
+
+
+
+
+
+
+
+    <div class="canvas-hint">
+      <svg class="ic"><use href="#i-corners"/></svg>
+      <span>拖动四角调整 · 方向键微调</span>
+    </div>
+    </div>
+  </main>
+
+  <!-- ── 第三栏：平铺设置 + 底部常驻动作卡 ─────────────────────── -->
+  <aside class="inspector">
+    <div class="insp-scroll">
+      <header class="insp-head">
+        <div class="insp-kicker">
+          <span>第 03 页</span>
+          <span class="pill coral">四角待确认</span>
+        </div>
+        <h2>四角需要你看一眼</h2>
+        <p>自动找边没把握。拖一下四个角，确认后会自动打开下一张。</p>
+      </header>
+
+      <div class="tool-row">
+        <button><svg class="ic"><use href="#i-rotate"/></svg><span>旋转 90°</span></button>
+        <button><svg class="ic"><use href="#i-corners"/></svg><span>重置四角</span></button>
+        <button><svg class="ic"><use href="#i-rescan"/></svg><span>重新找边</span></button>
+      </div>
+
+      <section class="ins-section">
+        <div class="ins-label">本页设置</div>
+        <div class="flat-list">
+          <button class="flat-row"><span>增强</span><b>彩色 · 标准</b><svg class="ic"><use href="#i-chev"/></svg></button>
+          <button class="flat-row"><span>擦除</span><b class="is-muted">未启用</b><svg class="ic"><use href="#i-chev"/></svg></button>
+          <button class="flat-row"><span>送印</span><b>A4 · 安全边 2 mm</b><svg class="ic"><use href="#i-chev"/></svg></button>
+        </div>
+      </section>
+
+      <button class="why">
+        <svg class="ic"><use href="#i-info"/></svg>
+        <span>为什么这一页需要确认？</span>
+      </button>
+
+      <section class="ins-section">
+        <div class="ins-label">本批待确认</div>
+        <div class="queue">
+          <button class="queue-item is-on"><span>03</span><i class="dot warn"></i></button>
+          <button class="queue-item"><span>05</span><i class="dot warn"></i></button>
+          <button class="queue-item"><span>09</span><i class="dot warn"></i></button>
+          <span class="queue-more">共 3 页</span>
+        </div>
+        <p class="ins-note">确认后自动打开下一张，不用回左侧找。</p>
+      </section>
+
+    </div>
+
+    <div class="insp-action">
+      <div class="action-context"><i class="dot warn"></i><span>第 3 页 · 四角待确认</span></div>
+      <button class="btn-confirm">
+        <svg class="ic"><use href="#i-check"/></svg>
+        <span>确认四角，下一张</span>
+        <svg class="ic arrow"><use href="#i-arrow"/></svg>
+      </button>
+      <a class="btn-print-entry" href="./print.html" title="3 页待确认；仍可打印/导出">
+        <svg class="ic"><use href="#i-print"/></svg>
+        <span>打印 / 导出…</span>
+      </a>
+      <p class="action-note">3 页待确认 · 打印页会提示，不阻断</p>
+    </div>
+  </aside>
+
+  <!-- ── 底部状态线：只读信息，不放按钮 ────────────────────────── -->
+  <footer class="statusbar">
+    <div class="st-left">
+      <span class="st-count"><b>9</b> / 12 就绪</span>
+      <div class="st-bar"><i class="ok" style="width:75%"></i><i class="warn" style="width:25%"></i></div>
+      <span class="st-review"><b>3</b> 待确认</span>
+    </div>
+    <div class="st-center">
+      <svg class="ic"><use href="#i-lock"/></svg>
+      <span>原图只在本机处理</span>
+      <i class="sep"></i>
+      <span>暂存 15 分钟后清理</span>
+    </div>
+    <div class="st-right">
+      <span>内核 0.1.0</span><i class="sep"></i><span>CPU</span><i class="sep"></i><span>42 ms</span><i class="sep"></i><span>空格 对比</span>
+    </div>
+  </footer>
+
+  <!-- ── 可拖动分隔线 ───────────────────────────────────────────── -->
+  <div class="splitter" data-split="nav" role="separator" aria-orientation="vertical" aria-label="调整导航栏宽度" tabindex="0"></div>
+  <div class="splitter" data-split="files" role="separator" aria-orientation="vertical" aria-label="调整文件窗宽度" tabindex="0"></div>
+  <div class="splitter" data-split="inspector" role="separator" aria-orientation="vertical" aria-label="调整第三栏宽度" tabindex="0"></div>
+
+</div>
+
+<div class="too-narrow">
+  <div class="tn-box">
+    <svg class="brand-mark" viewBox="0 0 158.2 95.87" aria-hidden="true"><use href="#ant-mark"/></svg>
+    <h2>窗口过窄</h2>
+    <p>紧凑模式最低支持 1024px 宽。请把窗口拉宽一点。</p>
+  </div>
+</div>
+
+<script src="./glass.js"></script>
+<script src="./themes.js"></script>
+</body>
+</html>

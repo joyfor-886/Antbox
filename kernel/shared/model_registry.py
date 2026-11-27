@@ -24,14 +24,31 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 from kernel.api.errors import KernelError
-from kernel.shared import paths
+from kernel.shared import inference, paths
 
 MAX_MODEL_BYTES = 512 * 1024 * 1024
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
 _SAFE_NAME_RE = re.compile(r"^[^/\\\x00]+$")
 _LOCK = threading.Lock()
+DEWARP_ADAPTER = "uvdoc-grid-v1"
+COMMERCIAL_LICENSES = frozenset({
+    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "commercial-written",
+})
+
+
+def _safe_source_url(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urlparse(text)
+        valid = parsed.scheme in ("http", "https") and bool(parsed.netloc) and not parsed.username
+    except ValueError:
+        valid = False
+    return text if valid else ""
 
 
 def catalog_path() -> Path:
@@ -73,7 +90,7 @@ def _safe_id(model_id: str) -> str:
 
 def _safe_filename(name: str) -> str:
     text = str(name or "").strip()
-    if not text or not _SAFE_NAME_RE.match(text) or text in (".", ".."):
+    if not text or len(text) > 180 or not _SAFE_NAME_RE.match(text) or text in (".", ".."):
         raise KernelError("BAD_REQUEST", f"模型文件名不合法：{name!r}", retryable=False)
     return text
 
@@ -91,11 +108,24 @@ def _read_model_json(dir_: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _model_file_path(dir_: Path, entry: dict) -> Path:
+    name = _safe_filename(str(entry.get("name") or ""))
+    path = dir_ / name
+    try:
+        path.resolve().relative_to(dir_.resolve())
+    except (ValueError, OSError):
+        raise KernelError("WEIGHT_MISSING", "模型文件路径不合法，请卸载后重新安装", retryable=False) from None
+    return path
+
+
 def _file_status(dir_: Path, entry: dict) -> dict:
     name = str(entry.get("name") or "")
-    path = dir_ / name
-    present = bool(name) and path.is_file()
-    actual = path.stat().st_size if present else None
+    try:
+        path = _model_file_path(dir_, entry)
+        present = path.is_file()
+        actual = path.stat().st_size if present else None
+    except KernelError:
+        present, actual = False, None
     expected = entry.get("bytes")
     return {
         "name": name,
@@ -116,11 +146,15 @@ def _public(record: dict, dir_: Path) -> dict:
         "task": record.get("task"),
         "runtime": record.get("runtime"),
         "scale": record.get("scale"),
+        "adapter": record.get("adapter") or "",
+        "inputSize": record.get("inputSize"),
         "license": record.get("license"),
         "licenseNote": record.get("licenseNote"),
         "commercialUse": record.get("commercialUse"),
-        "sourceUrl": record.get("sourceUrl"),
-        "mirrorUrl": record.get("mirrorUrl") or "",
+        "licenseConfirmedAt": record.get("licenseConfirmedAt"),
+        "sourceUrl": _safe_source_url(str(record.get("sourceUrl") or "")),
+        "sourceNote": str(record.get("sourceNote") or "")[:500],
+        "mirrorUrl": _safe_source_url(str(record.get("mirrorUrl") or "")),
         "notes": record.get("notes"),
         "warning": record.get("warning") or "",
         "custom": bool(record.get("custom")),
@@ -261,25 +295,95 @@ def install_catalog(model_id: str, filename: str, data: bytes,
             "files": [{"name": stored_name, "bytes": len(data), "sha256": digest}],
         }
         _write_record(dir_, record)
-        return _public(record, dir_)
+        result = _public(record, dir_)
+    inference.reset_cache()
+    return result
+
+
+def _doc_grid_contract(data: bytes) -> tuple[int, int]:
+    try:
+        import onnxruntime as ort
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 1
+        opts.inter_op_num_threads = 1
+        opts.log_severity_level = 3
+        session = ort.InferenceSession(data, sess_options=opts,
+                                       providers=["CPUExecutionProvider"])
+        sources, targets = session.get_inputs(), session.get_outputs()
+        if len(sources) != 1 or len(targets) != 1:
+            raise ValueError("必须只有一个输入和一个输出")
+        source, target = sources[0], targets[0]
+        if source.type != "tensor(float)" or target.type != "tensor(float)":
+            raise ValueError("输入和输出必须是 float32")
+        dims = source.shape
+        if len(dims) != 4 or dims[0] != 1 or dims[1] != 3:
+            raise ValueError("输入形状必须是 [1, 3, 高, 宽]")
+        width, height = 488, 712
+        for index, default in ((2, height), (3, width)):
+            dim = dims[index]
+            if isinstance(dim, int):
+                if dim < 1 or dim > 4096:
+                    raise ValueError("输入高宽必须在 1–4096 像素之间")
+                if index == 2:
+                    height = dim
+                else:
+                    width = dim
+        out_dims = target.shape
+        if len(out_dims) != 4 or out_dims[0] != 1 or out_dims[1] != 2:
+            raise ValueError("输出形状必须是 [1, 2, 网格高, 网格宽]")
+        for dim in out_dims[2:]:
+            if isinstance(dim, int) and dim < 2:
+                raise ValueError("采样网格至少为 2×2")
+        return width, height
+    except Exception as ex:
+        raise KernelError(
+            "BAD_REQUEST",
+            "这个文件不是可用的单文件网格展平模型。仅支持输入 RGB、"
+            "输出 [1,2,高,宽] 归一化采样网格的 UVDoc 兼容 ONNX。",
+            retryable=False, details={"contract": DEWARP_ADAPTER, "reason": str(ex)[:500]},
+        ) from ex
 
 
 def install_custom(name: str, filename: str, data: bytes, *, scale: int = 2,
-                   task: str = "upscale") -> dict:
+                   task: str = "upscale", license_id: str = "", source_url: str = "",
+                   source_note: str = "", license_note: str = "",
+                   commercial_confirmed: bool = False) -> dict:
     clean_name = str(name or "").strip()
     if not clean_name or len(clean_name) > 60:
         raise KernelError("BAD_REQUEST", "自定义模型名要 1–60 个字符", retryable=False)
     task = str(task or "upscale")
-    if task != "upscale":
+    if task not in ("upscale", "doc-dewarp"):
         raise KernelError("BAD_REQUEST",
-                          "当前壳只接了 upscale 的通用 ONNX 运行时；"
-                          "人脸修复等多文件模型暂不支持。", retryable=False)
+                          "自定义模型只支持图片放大和文档展平；多文件模型暂不支持。", retryable=False)
+    license_id = str(license_id or "").strip()
+    source_url = str(source_url or "").strip()
+    source_note = str(source_note or "").strip()
+    license_note = str(license_note or "").strip()
+    confirmed = commercial_confirmed is True or commercial_confirmed in ("yes", "true", "1")
+    input_size = None
+    if task == "doc-dewarp":
+        if license_id not in COMMERCIAL_LICENSES or not confirmed:
+            raise KernelError("BAD_REQUEST",
+                              "安装展平模型前，必须选择许可并确认拥有商用授权。", retryable=False)
+        if license_id == "commercial-written" and not license_note:
+            raise KernelError("BAD_REQUEST",
+                              "书面商业授权需填写授权方、授权范围和证明留存位置。", retryable=False)
+        if source_url and not _safe_source_url(source_url):
+            raise KernelError("BAD_REQUEST", "模型来源链接必须是有效的 HTTP 或 HTTPS 地址。", retryable=False)
+        if not source_url and not source_note:
+            raise KernelError("BAD_REQUEST", "请填写模型来源链接或来源说明。", retryable=False)
+        if len(source_note) > 500 or len(license_note) > 500:
+            raise KernelError("BAD_REQUEST", "来源和授权说明不能超过 500 个字符。", retryable=False)
+        input_size = _doc_grid_contract(data)
     try:
         scale = int(scale)
     except (TypeError, ValueError):
         scale = 0
-    if scale not in (2, 4):
+    if task == "upscale" and scale not in (2, 4):
         raise KernelError("BAD_REQUEST", "自定义 ONNX 的放大倍数只支持 2 或 4", retryable=False)
+    if task == "doc-dewarp":
+        scale = 1
     filename = _safe_filename(filename)
     if not filename.lower().endswith(".onnx"):
         raise KernelError("BAD_REQUEST", "自定义模型只接受 .onnx 单文件", retryable=False)
@@ -306,19 +410,29 @@ def install_custom(name: str, filename: str, data: bytes, *, scale: int = 2,
             "task": task,
             "runtime": "onnx",
             "scale": scale,
-            "license": "user-provided",
-            "licenseNote": "用户自行提供的模型；许可、来源与商用权限由用户负责。",
-            "commercialUse": "unknown",
-            "sourceUrl": "",
+            "adapter": DEWARP_ADAPTER if task == "doc-dewarp" else "",
+            "inputSize": list(input_size) if input_size else None,
+            "license": license_id if task == "doc-dewarp" else "user-provided",
+            "licenseNote": (license_note or "用户确认已核对模型权重的商用许可。")
+                           if task == "doc-dewarp"
+                           else "用户自行提供的模型；许可、来源与商用权限由用户负责。",
+            "commercialUse": "confirmed" if task == "doc-dewarp" else "unknown",
+            "licenseConfirmedAt": time.time() if task == "doc-dewarp" else None,
+            "sourceUrl": _safe_source_url(source_url) if task == "doc-dewarp" else "",
+            "sourceNote": source_note[:500] if task == "doc-dewarp" else "",
             "mirrorUrl": "",
-            "notes": "自定义 ONNX；壳只做通用 RGB→NCHW 推理，兼容性由用户负责。",
+            "notes": ("用户自备网格展平模型；仅在本机运行，兼容性以安装时校验为准。"
+                      if task == "doc-dewarp"
+                      else "自定义 ONNX；壳只做通用 RGB→NCHW 推理，兼容性由用户负责。"),
             "warning": "",
             "custom": True,
             "installedAt": time.time(),
             "files": [{"name": stored_name, "bytes": len(data), "sha256": digest}],
         }
         _write_record(dir_, record)
-        return _public(record, dir_)
+        result = _public(record, dir_)
+    inference.reset_cache()
+    return result
 
 
 def resolve(model_id: str) -> dict:
@@ -335,12 +449,12 @@ def resolve(model_id: str) -> dict:
                           f"模型 {model_id!r} 还没安装；先到「设置 → 本地模型」安装。",
                           retryable=False)
     files = [f for f in record.get("files", []) if isinstance(f, dict)]
+    file_paths = []
     for entry in files:
-        name = str(entry.get("name") or "")
-        p = dir_ / name
-        if not name or not p.is_file():
+        p = _model_file_path(dir_, entry)
+        if not p.is_file():
             raise KernelError("WEIGHT_MISSING",
-                              f"模型 {record.get('name') or model_id} 的文件 {name!r} 不在了；"
+                              f"模型 {record.get('name') or model_id} 的文件 {p.name!r} 不在了；"
                               "到「设置 → 本地模型」卸载后重新安装。",
                               retryable=False)
         expected = entry.get("bytes")
@@ -348,8 +462,74 @@ def resolve(model_id: str) -> dict:
             raise KernelError("WEIGHT_MISSING",
                               f"模型 {record.get('name') or model_id} 的文件大小不对；"
                               "可能没拷完，重新安装一次。", retryable=False)
+        file_paths.append(str(p))
     public = _public(record, dir_)
-    return {**public, "dir": str(dir_), "filePaths": [str(dir_ / f["name"]) for f in files]}
+    return {**public, "dir": str(dir_), "filePaths": file_paths}
+
+
+_VERIFIED_FILES: set[tuple[str, int, str]] = set()
+
+#: 指纹采样窗口：首尾各 64KB。足够抓住「整份换掉」「半截拷贝」「中间被替换」，
+#: 成本只有 128KB 读取，可以每次推理前都跑，不必依赖 mtime 偷懒。
+_FP_CHUNK = 64 * 1024
+
+
+def sha256_file(path: Path) -> str:
+    """流式 SHA256：512MiB 的模型不整份读进内存。"""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def weight_fingerprint(path: Path) -> tuple[str, int, str]:
+    """权重文件的快速指纹：(路径, 体积, 首尾 64KB + 体积的 SHA256)。
+
+    旧实现用 `(路径, mtime_ns, size)` 当缓存键，命中就跳过 SHA256 复核 —— 但
+    `touch` 能改 mtime，替换文件也能照着原 size 伪造，等于把「推理前必验」的承诺
+    交给了文件系统时间戳。换成内容指纹后，只有「首尾 128KB 与体积都没变」的替换
+    才可能蒙过去，构造成本远高于直接改 mtime。
+    """
+    p = Path(path)
+    size = p.stat().st_size
+    with p.open("rb") as fh:
+        head = fh.read(_FP_CHUNK)
+        if size > _FP_CHUNK * 2:
+            fh.seek(-_FP_CHUNK, os.SEEK_END)
+            tail = fh.read(_FP_CHUNK)
+        else:
+            tail = head
+    digest = hashlib.sha256(head + b"\0" + tail + f"\0{size}".encode()).hexdigest()
+    return (str(p), size, digest)
+
+
+def resolve_doc_dewarp_model(model_id: str) -> dict:
+    model = resolve(model_id)
+    if (not model.get("custom") or model.get("task") != "doc-dewarp"
+            or model.get("adapter") != DEWARP_ADAPTER):
+        raise KernelError("BAD_REQUEST", "所选模型不是可用的文档展平模型。", retryable=False)
+    if (model.get("license") not in COMMERCIAL_LICENSES
+            or model.get("commercialUse") != "confirmed"
+            or not model.get("licenseConfirmedAt")):
+        raise KernelError("BAD_REQUEST", "所选展平模型缺少商用授权确认，请卸载后重新安装。", retryable=False)
+    if len(model["filePaths"]) != 1:
+        raise KernelError("BAD_REQUEST", "展平模型必须是单文件 ONNX。", retryable=False)
+    path = Path(model["filePaths"][0])
+    key = weight_fingerprint(path)
+    if key not in _VERIFIED_FILES:
+        entry = model["files"][0]
+        expected = str(entry.get("sha256") or "").lower()
+        digest = sha256_file(path)
+        if len(expected) != 64 or digest != expected:
+            raise KernelError("WEIGHT_MISSING",
+                              "展平模型文件与安装记录不一致，已停止使用。请卸载后重新安装。",
+                              retryable=False)
+        _VERIFIED_FILES.add(key)
+    size = model.get("inputSize")
+    if not isinstance(size, list) or len(size) != 2 or not all(isinstance(v, int) and v > 0 for v in size):
+        raise KernelError("WEIGHT_MISSING", "展平模型的输入尺寸记录缺失，请重新安装。", retryable=False)
+    return model
 
 
 def remove(model_id: str) -> dict:
@@ -364,4 +544,5 @@ def remove(model_id: str) -> dict:
         raise KernelError("NOT_FOUND", f"模型 {model_id!r} 还没安装", retryable=False)
     with _LOCK:
         shutil.rmtree(dir_)
+    inference.reset_cache()
     return {"removed": model_id}

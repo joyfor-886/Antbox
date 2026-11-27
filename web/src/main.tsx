@@ -2,8 +2,8 @@ import React from "react"
 import ReactDOM from "react-dom/client"
 
 import "./styles/base-reset.css"
-import "./styles/v17.css"
-import "./styles/v17-shell.css"
+import "./styles/app.css"
+import "./styles/shell.css"
 import { App } from "./App"
 
 // Mac 桌面壳通过 preload 注入；网页端没有这个全局，保持原有卡片外框。
