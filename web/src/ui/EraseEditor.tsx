@@ -134,6 +134,7 @@ export function EraseEditor({
           <input type="checkbox" checked={avoidLines} onChange={(e) => setAvoidLines(e.target.checked)} />
           <span>保护印刷线</span>
         </label>
+        <span className="ab-key-hint">撤销 <kbd>⌘Z / Ctrl+Z</kbd> · 重做 <kbd>⇧⌘Z / Ctrl+Y</kbd></span>
         <div className="ab-erase-spacer" />
         <button type="button" className="ab-model-btn is-quiet" onClick={onUndo} disabled={busy || !canUndo} title="撤销上一笔（⌘Z / Ctrl+Z）；重做 ⇧⌘Z / Ctrl+Y">撤销</button>
         <button type="button" className="ab-model-btn is-quiet" onClick={onBack}>返回</button>

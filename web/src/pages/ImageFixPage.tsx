@@ -126,9 +126,17 @@ export function ImageFixPage() {
    * 检查器默认只展开「当前最相关」的一节：没校正时开校正，已出成品时开增强，
    * 其余收起 —— 四节全开会把 1168px 内容塞进 600px 视口，说明文字把操作挤没了。
    */
-  const defaultFolds = (hasResult: boolean) => ({
-    correct: !hasResult, dewarp: false, enhance: hasResult, erase: false, paper: false, batch: false,
-  })
+  const defaultFolds = (hasResult: boolean) => {
+    const narrow = typeof window !== "undefined" && window.innerWidth <= 1180
+    return {
+      correct: !hasResult,
+      dewarp: false,
+      enhance: hasResult && !narrow,
+      erase: false,
+      paper: false,
+      batch: false,
+    }
+  }
   const [folds, setFolds] = useState(() => defaultFolds(false))
   const foldNonce = useRef<string | null>(null)
   const toggleFold = (key: keyof typeof folds) => setFolds((cur) => ({ ...cur, [key]: !cur[key] }))
@@ -428,6 +436,14 @@ export function ImageFixPage() {
     if (ws.confirmPage(selected.uid) && next) ws.setSelectedUid(next.uid)
   }
 
+  /** 当前页已经确认时，只负责跳到下一张待确认页，不重复改当前页状态。 */
+  const goNextReview = () => {
+    if (reviewPages.length === 0) return
+    const index = selected ? ws.pages.findIndex((p) => p.uid === selected.uid) : -1
+    const next = reviewPages.find((p) => ws.pages.findIndex((row) => row.uid === p.uid) > index) ?? reviewPages[0]
+    if (next) ws.setSelectedUid(next.uid)
+  }
+
   const moveTo = (to: number) => {
     const from = dragIndexRef.current
     dragIndexRef.current = null
@@ -500,7 +516,7 @@ export function ImageFixPage() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
         const key = e.key.toLowerCase()
         if (key === "z") {
-          if (!e.shiftKey && ws.pendingRemoval) {
+          if (!e.shiftKey && ws.canUndoRemove) {
             e.preventDefault()
             ws.undoRemove()
           } else if (editorMode === "erase") {
@@ -552,7 +568,7 @@ export function ImageFixPage() {
       window.removeEventListener("keyup", onKeyUp)
       window.removeEventListener("blur", onBlur)
     }
-  }, [drawerOpen, editorMode, selected?.rectified, ws.pendingRemoval, ws.undoRemove, ws.undoErase, ws.redoErase, selected?.status])
+  }, [drawerOpen, editorMode, selected?.rectified, ws.canUndoRemove, ws.undoRemove, ws.undoErase, ws.redoErase, selected?.status])
 
   // 换页/切到擦除时松开对比态。
   useEffect(() => { setCompareHeld(false) }, [ws.selectedUid, editorMode])
@@ -563,7 +579,7 @@ export function ImageFixPage() {
         <>
           <span className="st-count"><b>{ws.outputPlan.ready.length}</b> / {ws.stats.total} 可导出</span>
           <div className="st-bar"><i className="ok" style={{ width: `${percent}%` }} /><i className="warn" style={{ width: `${reviewPercent}%` }} /></div>
-          <span className="st-review" title="待确认页仍可导出，只是建议先人工检查">
+          <span className={`st-review${ws.stats.review === 0 ? " is-zero" : ""}`} title="待确认页仍可导出，只是建议先人工检查">
             <b>{ws.stats.review}</b> 待确认
             {ws.stats.review > 0
               ? ws.stats.reviewExportable === ws.stats.review
@@ -927,6 +943,18 @@ export function ImageFixPage() {
           ) : null}
           {orientationSuggested.length > 0 ? <span>方向建议 {orientationSuggested.length}</span> : null}
           {orientationError ? <span className="ab-tidy-warn" role="status">{orientationError}</span> : null}
+          {selected && !selected.blank?.blank ? (
+            <div className="ab-editor-mode is-inline" role="group" aria-label="编辑模式">
+              <button type="button" className={editorMode === "correct" ? "is-on" : ""} onClick={() => setEditorMode("correct")}>校正</button>
+              <button
+                type="button"
+                className={editorMode === "erase" ? "is-on" : ""}
+                onClick={() => setEditorMode("erase")}
+                disabled={!selected.rectified}
+                title={selected.rectified ? "在成品上涂掉手写" : "先校正出成品再擦除"}
+              >擦除手写</button>
+            </div>
+          ) : null}
           {ws.pages.length >= 2 ? (
             <>
               <label className="ab-tidy-mode">
@@ -1034,16 +1062,6 @@ export function ImageFixPage() {
               </div>
             ) : (
             <>
-              <div className="ab-editor-mode" role="group" aria-label="编辑模式">
-                <button type="button" className={editorMode === "correct" ? "is-on" : ""} onClick={() => setEditorMode("correct")}>校正</button>
-                <button
-                  type="button"
-                  className={editorMode === "erase" ? "is-on" : ""}
-                  onClick={() => setEditorMode("erase")}
-                  disabled={!selected.rectified}
-                  title={selected.rectified ? "在成品上涂掉手写" : "先校正出成品再擦除"}
-                >擦除手写</button>
-              </div>
               {editorMode === "erase" && selected.rectified ? (
                 <EraseEditor
                   page={selected}
@@ -1068,6 +1086,7 @@ export function ImageFixPage() {
                   onChange={(quad) => ws.setLiveQuad(selected.uid, quad)}
                   onCommit={(quad) => ws.commitQuad(selected.uid, quad)}
                   onRectify={() => { if (selected.quad) { ws.commitQuad(selected.uid, selected.quad); setResultNonce((n) => n + 1) } }}
+                  onConfirmed={() => { ws.confirmPage(selected.uid) }}
                   onApplyCurves={(curves, folds) => {
                     ws.runCurves(selected.uid, curves, folds)
                     setResultNonce((n) => n + 1)
@@ -1080,7 +1099,8 @@ export function ImageFixPage() {
                   autoSnapNonce={autoSnapNonce}
                   resetBorderNonce={resetBorderNonce}
                   compare={compareHeld && !!selected.rectified}
-                  undoSuspended={!!ws.pendingRemoval || drawerOpen}
+                  undoSuspended={ws.canUndoRemove || drawerOpen}
+                  onEditApplied={ws.discardRemovalHistory}
                 />
               )}
             </>
@@ -1099,48 +1119,58 @@ export function ImageFixPage() {
 
       <Inspector
         action={<>
-          {selected?.rectified ? (
-            allReady ? (
-              <Button
-                variant="primary"
-                size="lg"
-                full
-                icon={<Icon name="i-print" />}
-                trailing={<Icon name="i-arrow" className="ic arrow" />}
-                onClick={() => navigate("/toolbox/print")}
-              >
-                全批就绪 · 进入打印
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                size="lg"
-                full
-                icon={<Icon name="i-check" />}
-                trailing={<Icon name="i-arrow" className="ic arrow" />}
-                onClick={confirmAndNext}
-              >
-                {remainingReview > 0 ? `确认并下一张 · 剩 ${remainingReview} 页` : "确认并完成"}
-              </Button>
-            )
+          {allReady ? (
+            <Button
+              variant="primary"
+              size="lg"
+              full
+              icon={<Icon name="i-print" />}
+              trailing={<Icon name="i-arrow" className="ic arrow" />}
+              onClick={() => navigate("/toolbox/print")}
+            >
+              进入打印
+            </Button>
+          ) : selected?.rectified && selected.needsReview ? (
+            <Button
+              variant="primary"
+              size="lg"
+              full
+              icon={<Icon name="i-check" />}
+              trailing={<Icon name="i-arrow" className="ic arrow" />}
+              onClick={confirmAndNext}
+            >
+              {remainingReview > 0 ? `确认本页 · 下一张` : "确认本页"}
+            </Button>
+          ) : (!selected || selected.rectified) && remainingReview > 0 ? (
+            <Button variant="secondary" size="sm" full onClick={goNextReview}>
+              下一张待确认 · 剩 {remainingReview} 页
+            </Button>
           ) : null}
-          <Link
-            className={`ab-btn ab-btn--secondary ab-btn--sm is-full${offline ? " is-disabled" : ""}`}
-            to={offline ? "#" : "/toolbox/print"}
-            title={offline ? "本地处理服务未连接，暂时不能打印/导出" : "进入打印/导出页"}
-            aria-disabled={offline || undefined}
-            onClick={(e) => { if (offline) e.preventDefault() }}
-          >
-            <Icon name="i-print" />
-            <span className="ab-btn-label">打印 / 导出…</span>
-          </Link>
+          {!allReady ? (
+            <Link
+              className={`ab-btn ab-btn--secondary ab-btn--sm is-full${offline ? " is-disabled" : ""}`}
+              to={offline ? "#" : "/toolbox/print"}
+              title={offline ? "本地处理服务未连接，暂时不能打印/导出" : "进入打印/导出页"}
+              aria-disabled={offline || undefined}
+              onClick={(e) => { if (offline) e.preventDefault() }}
+            >
+              <Icon name="i-print" />
+              <span className="ab-btn-label">打印 / 导出…</span>
+            </Link>
+          ) : null}
           <p className="action-note">
             {nonDocument && !selected?.rectified
               ? "这张像照片不像文档：建议保留原图；仍要校正可在「校正」里手动执行"
               : ws.stats.failed > 0
                 ? `${ws.stats.failed} 页校正失败，打印/导出前需先补齐`
                 : ws.stats.review > 0
-                  ? `${ws.stats.review} 页待确认`
+                  ? selected && !selected.rectified
+                    ? "当前页还没有成品，先在画布点「确认校正」"
+                    : selected?.needsReview
+                      ? remainingReview > 0
+                        ? `确认本页后切到下一张，还有 ${remainingReview} 页待确认`
+                        : "这是最后一页待确认"
+                      : `还有 ${ws.stats.review} 页待确认，可从左侧逐页核对`
                   : ws.outputPlan.skipped.length > 0
                     ? `${ws.outputPlan.skipped.length} 页将跳过，打印/导出前会确认`
                     : "可以进入打印 / 导出"}
@@ -1152,6 +1182,13 @@ export function ImageFixPage() {
             <span>{selected ? `第 ${String(selectedIndex + 1).padStart(2, "0")} 页` : "未选择页面"}</span>
             {selectedStatus ? <span className={`pill ${selectedStatus.tone === "warn" ? "coral" : "soft"}`}>{selectedStatus.label}</span> : null}
           </div>
+          {editorMode === "correct" && selected ? (
+            <p className="ab-insp-key-hint">
+              <span className="ab-key-label">边框编辑</span>
+              <span className="ab-key-pair">撤销 <kbd>⌘Z / Ctrl+Z</kbd></span>
+              <span className="ab-key-pair">重做 <kbd>⇧⌘Z / Ctrl+Y</kbd></span>
+            </p>
+          ) : null}
         </header>
 
         {selected?.orientation?.suggestion === 180 ? (
@@ -1616,6 +1653,13 @@ export function ImageFixPage() {
           <span className="ab-undo-toast-text">
             已移除第 {String(ws.pendingRemoval.index + 1).padStart(2, "0")} 页 · {ws.pendingRemoval.filename}
           </span>
+          <button type="button" onClick={ws.undoRemove}>
+            撤销操作 <kbd>⌘Z / Ctrl+Z</kbd>
+          </button>
+        </div>
+      ) : ws.canUndoRemove ? (
+        <div className="ab-undo-toast" role="status" aria-live="polite">
+          <span className="ab-undo-toast-text">已移除页可撤销，下次编辑前有效</span>
           <button type="button" onClick={ws.undoRemove}>
             撤销操作 <kbd>⌘Z / Ctrl+Z</kbd>
           </button>

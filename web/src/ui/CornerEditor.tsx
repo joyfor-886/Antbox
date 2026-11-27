@@ -21,6 +21,7 @@ import {
   type SnapRanges,
 } from "@/lib/imagefix/contract"
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
+import { commitEditHistory, createEditHistory, redoEditHistory, resetEditHistory, sameJson, undoEditHistory, type EditHistory } from "@/lib/edit-history"
 import { humanizeKernelFailure } from "@/lib/imagefix/use-imagefix-workspace"
 
 const CORNERS = ["tl", "tr", "br", "bl"] as const
@@ -42,8 +43,8 @@ type EdgePin = {
 }
 type EdgePins = Record<CurveEdge, EdgePin[]>
 
-/** 边框编辑的一步：四角 + 四条边的锚点 + 折痕线。 */
-type BorderSnapshot = { quad: Quad; pins: EdgePins; folds: FoldLine[] }
+/** 边框编辑的一步：四角 + 四条边的锚点 + 折痕线；`result` 只用于「确认校正」这一步。 */
+type BorderSnapshot = { quad: Quad; pins: EdgePins; folds: FoldLine[]; result?: boolean }
 
 const EDGE_FROM_TO: Record<CurveEdge, [number, number]> = {
   top: [0, 1], right: [1, 2], bottom: [2, 3], left: [3, 0],
@@ -311,6 +312,8 @@ export function CornerEditor({
   resetBorderNonce = 0,
   compare = false,
   undoSuspended = false,
+  onEditApplied,
+  onConfirmed,
 }: {
   page: ScanPage
   onChange: (quad: Quad) => void
@@ -334,6 +337,10 @@ export function CornerEditor({
   compare?: boolean
   /** 页面级撤销（如刚移除一页）优先时，边框历史先让位，避免一次按键撤两处。 */
   undoSuspended?: boolean
+  /** 新编辑开始时通知页面层：更早的移除页撤销栈先作废，保证撤销按时间倒序。 */
+  onEditApplied?: () => void
+  /** 「确认校正」的成品真正落地后通知页面层：这一页的审核也一并完成。 */
+  onConfirmed?: () => void
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const [active, setActive] = useState<number | null>(null)
@@ -391,8 +398,15 @@ export function CornerEditor({
   }, [page.rectified])
   const resultPreview = resultRef?.previewUrl ?? null
   const resultUrl = artifactDownloadUrl(resultRef ?? undefined) ?? resultPreview
-  const [mode, setMode] = useState<"edit" | "result">("edit")
+  const [mode, setModeState] = useState<"edit" | "result">("edit")
+  /** 同步真源：applyBorderSnapshot 后 effect 可能早于 mode state 读旧值。 */
+  const modeRef = useRef<"edit" | "result">("edit")
+  const setMode = useCallback((next: "edit" | "result") => {
+    modeRef.current = next
+    setModeState(next)
+  }, [])
   const pendingResult = useRef(false)
+  const confirmPending = useRef(false)
   const lastNonce = useRef(resultNonce)
 
   useEffect(() => {
@@ -493,9 +507,7 @@ export function CornerEditor({
   cornersRef.current = editQuad
   const runSnapRef = useRef<(() => Promise<void>) | null>(null)
   /** 边框历史：拖动中连发几十帧，按 300ms 合并成一步；只记几何，不记只读的吸附请求。 */
-  const borderHistoryRef = useRef<{ past: BorderSnapshot[]; future: BorderSnapshot[]; current: BorderSnapshot | null }>({
-    past: [], future: [], current: null,
-  })
+  const borderHistoryRef = useRef<EditHistory<BorderSnapshot>>(createEditHistory<BorderSnapshot>(null, 30))
   const borderBurstRef = useRef<BorderSnapshot | null>(null)
   const borderBurstTimerRef = useRef<number | null>(null)
   const borderReplayRef = useRef(false)
@@ -686,6 +698,7 @@ export function CornerEditor({
   }, [resetBorderNonce])
 
   const confirmBorder = useCallback(() => {
+    confirmPending.current = true
     if ((hasAnyPins || borderTouched || folds.length > 0) && onApplyCurves && editQuad) {
       onApplyCurves(curvesOf(editQuad, pins), folds.length ? folds : undefined)
       return
@@ -939,6 +952,7 @@ export function CornerEditor({
   // 换页时：已有成品就先看结果，没有就回到原图；并清掉上一页遗留的状态。
   useEffect(() => {
     setMode(page.rectified ? "result" : "edit")
+    confirmPending.current = false
     pendingResult.current = false
     setView({ zoom: 1, x: 0, y: 0 })
     curveRun.current += 1
@@ -962,7 +976,7 @@ export function CornerEditor({
     setFoldMode(false)
     setFoldDraft(null)
     foldDrag.current = null
-    borderHistoryRef.current = { past: [], future: [], current: null }
+    resetEditHistory(borderHistoryRef.current, null)
     borderBurstRef.current = null
     borderReplayRef.current = false
     if (borderBurstTimerRef.current) {
@@ -980,11 +994,7 @@ export function CornerEditor({
     const base = borderBurstRef.current
     borderBurstRef.current = null
     if (!base) return
-    const hist = borderHistoryRef.current
-    if (JSON.stringify(base) === JSON.stringify(hist.current)) return
-    hist.past.push(base)
-    if (hist.past.length > 30) hist.past.shift()
-    hist.future = []
+    commitEditHistory(borderHistoryRef.current, base)
   }
 
   const applyBorderSnapshot = (snap: BorderSnapshot) => {
@@ -1007,6 +1017,8 @@ export function CornerEditor({
     onChange(q)
     const hist = borderHistoryRef.current
     hist.current = snap
+    if (snap.result && resultUrl) setMode("result")
+    else if (!snap.result) setMode("edit")
     borderBurstRef.current = null
     if (borderBurstTimerRef.current) {
       window.clearTimeout(borderBurstTimerRef.current)
@@ -1016,32 +1028,40 @@ export function CornerEditor({
 
   const undoBorder = () => {
     if (!editQuad || !dims || rectifying) return
-    const startQuad = editQuad
     flushBorderHistory()
-    const hist = borderHistoryRef.current
-    const prev = hist.past.pop()
+    const wasResult = !!borderHistoryRef.current.current?.result
+    const prev = undoEditHistory(borderHistoryRef.current)
     if (!prev) {
       setCurveNote("没有可撤销的边框修改")
       return
     }
-    hist.future.push(hist.current ?? { quad: startQuad, pins, folds })
     applyBorderSnapshot(prev)
-    setCurveNote("已撤销上一步边框修改")
+    setCurveNote(wasResult ? "已撤销校正成品，回到边框编辑" : "已撤销上一步边框修改")
   }
 
   const redoBorder = () => {
     if (!editQuad || !dims || rectifying) return
-    const startQuad = editQuad
     flushBorderHistory()
-    const hist = borderHistoryRef.current
-    const next = hist.future.pop()
+    const next = redoEditHistory(borderHistoryRef.current)
     if (!next) {
       setCurveNote("没有可重做的边框修改")
       return
     }
-    hist.past.push(hist.current ?? { quad: startQuad, pins, folds })
     applyBorderSnapshot(next)
-    setCurveNote("已重做边框修改")
+    setCurveNote(next.result ? "已恢复校正成品" : "已重做边框修改")
+  }
+
+  /** 「确认校正」成功后把成品视图本身记成一步：撤销先回编辑，再撤几何。 */
+  const markResultStep = () => {
+    flushBorderHistory()
+    const hist = borderHistoryRef.current
+    const base = hist.current
+    if (!base || base.result) return
+    hist.past.push({ ...base, result: false })
+    if (hist.past.length > hist.limit) hist.past.shift()
+    hist.future = []
+    hist.current = { ...base, result: true }
+    onEditApplied?.()
   }
 
   useEffect(() => {
@@ -1050,29 +1070,38 @@ export function CornerEditor({
     const hist = borderHistoryRef.current
     const wasReplay = borderReplayRef.current
     borderReplayRef.current = false
-    const snap: BorderSnapshot = { quad: currentQuad, pins, folds }
-    const prev = hist.current
+    let prev = hist.current
+    // 从成品切回原图后直接拖角：把基线归到编辑态，别把「成品」当成一步拖动。
+    if (!wasReplay && prev?.result && modeRef.current === "edit") {
+      prev = { ...prev, result: false }
+      hist.current = prev
+    }
+    const snap: BorderSnapshot = {
+      quad: currentQuad,
+      pins,
+      folds,
+      result: wasReplay || modeRef.current === "result" ? (hist.current?.result ?? false) : false,
+    }
     hist.current = snap
     if (wasReplay || !prev) return
-    if (JSON.stringify(prev) === JSON.stringify(snap)) return
-    if (!borderBurstRef.current) borderBurstRef.current = prev
+    if (sameJson(prev, snap)) return
+    if (!borderBurstRef.current) {
+      borderBurstRef.current = prev
+      onEditApplied?.()
+    }
     if (borderBurstTimerRef.current) window.clearTimeout(borderBurstTimerRef.current)
     borderBurstTimerRef.current = window.setTimeout(() => {
       borderBurstTimerRef.current = null
       const base = borderBurstRef.current
       borderBurstRef.current = null
       if (!base) return
-      const h = borderHistoryRef.current
-      if (JSON.stringify(base) === JSON.stringify(h.current)) return
-      h.past.push(base)
-      if (h.past.length > 30) h.past.shift()
-      h.future = []
+      commitEditHistory(borderHistoryRef.current, base)
     }, 300)
-  }, [editQuad, pins, folds])
+  }, [editQuad, pins, folds, onEditApplied])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (mode !== "edit" || undoSuspended) return
+      if (undoSuspended) return
       const target = e.target as HTMLElement | null
       if (target && (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']"))) return
       const mod = e.metaKey || e.ctrlKey
@@ -1106,13 +1135,19 @@ export function CornerEditor({
     if (!pendingResult.current) return
     if (page.status === "failed") {
       pendingResult.current = false
+      confirmPending.current = false
       return
     }
     if (!resultUrl || page.status === "rectifying") return
     pendingResult.current = false
+    markResultStep()
     setMode("result")
     setView({ zoom: 1, x: 0, y: 0 })
-  }, [page.status, resultUrl])
+    if (confirmPending.current) {
+      confirmPending.current = false
+      onConfirmed?.()
+    }
+  }, [onConfirmed, page.status, resultUrl])
 
   const fitView = useCallback(() => setView({ zoom: 1, x: 0, y: 0 }), [])
 
@@ -1464,11 +1499,18 @@ export function CornerEditor({
           <span className={`ab-result-badge${page.needsReview ? " is-warn" : ""}`} role="status">
             <Icon name={rectifying ? "i-scan" : "i-check"} />
             <span>
-              {rectifying
-                ? "正在按新四角校正…"
-                : page.rectified?.raw
-                  ? `原图 · ${page.needsReview ? "待确认" : "可导出"}`
-                  : `已校正${page.rectified?.enhanced ? " · 已增强" : ""} · ${page.needsReview ? "待确认" : "可导出"}`}
+              {rectifying ? (
+                "正在按新四角校正…"
+              ) : page.rectified?.raw ? (
+                `原图 · ${page.needsReview ? "待确认" : "可导出"}`
+              ) : (
+                <>
+                  已校正
+                  {page.rectified?.enhanced ? <span className="ab-result-enhance"> · 已增强</span> : null}
+                  {" · "}
+                  {page.needsReview ? "待确认" : "可导出"}
+                </>
+              )}
             </span>
             {canvasDims ? <em>输出 {canvasDims.width} × {canvasDims.height}</em> : null}
           </span>
@@ -1488,7 +1530,7 @@ export function CornerEditor({
           <button type="button" className="is-quiet" onClick={fitView} disabled={view.zoom === 1}>适应</button>
           {onRectify ? (
             showingResult ? (
-              <Button variant="secondary" size="sm" onClick={showOriginal}>调整边框</Button>
+              <Button variant="secondary" size="sm" onClick={showOriginal} title="回到边框编辑，调整四角与折痕">调整</Button>
             ) : (
               <Button variant="primary" size="sm" onClick={confirmBorder} disabled={rectifying || rectifyDisabled || snapping || detecting}>
                 {rectifying ? "校正中…" : "确认校正"}

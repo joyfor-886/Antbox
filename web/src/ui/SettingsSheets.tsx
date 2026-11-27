@@ -5,6 +5,11 @@ import { Button } from "./Button"
 import type { Theme } from "./theme"
 
 const APP_VERSION = "0.0.1-alpha"
+const formatStamp = () => new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  hour12: false,
+}).format(new Date())
 const THEMES: { id: Theme; label: string }[] = [
   { id: "default", label: "青瓷" },
   { id: "black-gold", label: "磨砂黑金" },
@@ -128,9 +133,16 @@ export function FeedbackSheet({ open, onClose }: { open: boolean; onClose: () =>
       <div className="ab-info-row is-stack">
         <div><b>可以先检查</b><span>图片是否在本机、当前页面是否已经准备好、高清模型是否安装。</span></div>
       </div>
+      <div className="ab-info-row is-stack">
+        <div><b>撤销 / 重做</b><span>批量套打：字段编辑可撤销，模板名、纸张与底图不回退。图片矫正：边框与拉直、确认校正成品、单页移除都可撤销（移除页保留到下一次编辑前）。去手写：笔迹可撤销。输入框内仍用系统文本撤销。</span></div>
+        <div className="ab-info-keys">
+          <span><kbd>⌘Z</kbd> / <kbd>Ctrl+Z</kbd> 撤销</span>
+          <span><kbd>⇧⌘Z</kbd> / <kbd>Ctrl+Shift+Z</kbd> / <kbd>Ctrl+Y</kbd> 重做</span>
+        </div>
+      </div>
       <div className="ab-info-diagnostics">
         <b>诊断信息</b>
-        <code>版本 {APP_VERSION}<br />页面 {window.location.pathname}<br />时间 {new Date().toLocaleString()}</code>
+        <code>版本 {APP_VERSION}<br />页面 {window.location.pathname}<br />时间 {formatStamp()}</code>
       </div>
       <Button variant="primary" full icon={<Icon name="i-files" />} onClick={() => void copyDiagnostics()}>
         {copied ? "已复制诊断信息" : "复制诊断信息"}

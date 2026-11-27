@@ -34,6 +34,7 @@ import { renderTemplateCanvas, renderTemplatePng } from "@/lib/batch/render"
 import { CAP_EXPORT_SHEETS, artifactDownloadUrl, type ExportSheetsResponse } from "@/lib/imagefix/contract"
 import { kernelClient } from "@/lib/kernel-client"
 import { takeStagedFiles } from "@/lib/pending-import"
+import { commitEditHistory, createEditHistory, redoEditHistory, resetEditHistory, sameJson, undoEditHistory, type EditHistory } from "@/lib/edit-history"
 import { deleteStoredTemplate, getStoredTemplate, listStoredTemplates, saveStoredTemplate, type StoredTemplateRecord } from "@/lib/batch/template-store"
 import { Shell, Statusbar } from "@/ui/Shell"
 import { Button } from "@/ui/Button"
@@ -265,9 +266,7 @@ export function BatchPage() {
   const rebuildRef = useRef<(table: DataTable, photoList: PhotoFile[], map: Record<string, string>, patterns: string, photoCol: string, photoColumns: Record<string, string>) => void>(() => {})
   const undoTimerRef = useRef<number | null>(null)
   /** 字段编辑历史：拖动/缩放会连发几十帧，按 260ms 合并成一步。 */
-  const fieldHistoryRef = useRef<{ past: BatchTemplateField[][]; future: BatchTemplateField[][]; current: BatchTemplateField[] }>({
-    past: [], future: [], current: template.fields,
-  })
+  const fieldHistoryRef = useRef<EditHistory<BatchTemplateField[]>>(createEditHistory(template.fields, 30))
   const fieldBurstRef = useRef<BatchTemplateField[] | null>(null)
   const fieldBurstTimerRef = useRef<number | null>(null)
   const fieldReplayRef = useRef(false)
@@ -299,11 +298,7 @@ export function BatchPage() {
     const base = fieldBurstRef.current
     fieldBurstRef.current = null
     if (!base) return
-    const hist = fieldHistoryRef.current
-    if (JSON.stringify(base) === JSON.stringify(hist.current)) return
-    hist.past.push(base)
-    if (hist.past.length > 30) hist.past.shift()
-    hist.future = []
+    commitEditHistory(fieldHistoryRef.current, base)
   }
 
   const resetFieldHistory = (fields: BatchTemplateField[]) => {
@@ -312,19 +307,17 @@ export function BatchPage() {
       fieldBurstTimerRef.current = null
     }
     fieldBurstRef.current = null
-    fieldHistoryRef.current = { past: [], future: [], current: fields }
+    resetEditHistory(fieldHistoryRef.current, fields)
     fieldReplayRef.current = true
   }
 
   const undoFields = () => {
     flushFieldHistory()
-    const hist = fieldHistoryRef.current
-    const prev = hist.past.pop()
+    const prev = undoEditHistory(fieldHistoryRef.current)
     if (!prev) {
       setStatus("没有可撤销的编辑")
       return
     }
-    hist.future.push(hist.current)
     fieldReplayRef.current = true
     setTemplate((t) => ({ ...t, fields: prev }))
     setUndoDelete(null)
@@ -334,13 +327,11 @@ export function BatchPage() {
 
   const redoFields = () => {
     flushFieldHistory()
-    const hist = fieldHistoryRef.current
-    const next = hist.future.pop()
+    const next = redoEditHistory(fieldHistoryRef.current)
     if (!next) {
       setStatus("没有可重做的编辑")
       return
     }
-    hist.past.push(hist.current)
     fieldReplayRef.current = true
     setTemplate((t) => ({ ...t, fields: next }))
     setSelectedIds([])
@@ -354,7 +345,7 @@ export function BatchPage() {
     const prev = hist.current
     hist.current = template.fields
     if (wasReplay) return
-    if (JSON.stringify(prev) === JSON.stringify(template.fields)) return
+    if (prev !== null && sameJson(prev, template.fields)) return
     if (!fieldBurstRef.current) fieldBurstRef.current = prev
     if (fieldBurstTimerRef.current) window.clearTimeout(fieldBurstTimerRef.current)
     fieldBurstTimerRef.current = window.setTimeout(() => {
@@ -362,11 +353,7 @@ export function BatchPage() {
       const base = fieldBurstRef.current
       fieldBurstRef.current = null
       if (!base) return
-      const h = fieldHistoryRef.current
-      if (JSON.stringify(base) === JSON.stringify(h.current)) return
-      h.past.push(base)
-      if (h.past.length > 30) h.past.shift()
-      h.future = []
+      commitEditHistory(fieldHistoryRef.current, base)
     }, 260)
   }, [template.fields])
 
@@ -2270,6 +2257,7 @@ export function BatchPage() {
                     <Icon name="i-close" />清除
                   </button>
                 ) : null}
+                <span className="ab-key-hint is-wide">撤销 <kbd>⌘Z / Ctrl+Z</kbd> · 重做 <kbd>⇧⌘Z / Ctrl+Y</kbd></span>
               </>
             ) : (
               <span className="ab-batch-hint">
@@ -2824,6 +2812,7 @@ export function BatchPage() {
                 <Button variant="primary" size="sm" icon={<Icon name="i-store" />} onClick={() => void saveTemplate()}>保存模板</Button>
                 <Button variant="secondary" size="sm" icon={<Icon name="i-plus" />} onClick={newTemplate}>新建模板</Button>
               </div>
+              <p className="ab-batch-note">撤销只覆盖字段编辑。<br />模板名、纸张与底图不会回退。</p>
               {library.length ? (
                 <label className="ab-batch-field-row">
                   <span>载入已存模板</span>

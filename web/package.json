@@ -8,7 +8,7 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc -b",
-    "test": "esbuild src/lib/imagefix/imagefix-workspace.test.ts --bundle --platform=node --format=esm --outfile=dist/imagefix-workspace.test.mjs && node --test dist/imagefix-workspace.test.mjs && esbuild src/lib/inbox-watch.test.ts --bundle --platform=node --format=esm --outfile=dist/inbox-watch.test.mjs && node --test dist/inbox-watch.test.mjs",
+    "test": "esbuild src/lib/imagefix/imagefix-workspace.test.ts --bundle --platform=node --format=esm --outfile=dist/imagefix-workspace.test.mjs && node --test dist/imagefix-workspace.test.mjs && esbuild src/lib/edit-history.test.ts --bundle --platform=node --format=esm --outfile=dist/edit-history.test.mjs && node --test dist/edit-history.test.mjs && esbuild src/lib/inbox-watch.test.ts --bundle --platform=node --format=esm --outfile=dist/inbox-watch.test.mjs && node --test dist/inbox-watch.test.mjs",
     "check:copy": "node scripts/check-ui-copy.mjs",
     "verify": "npm run test && npm run check:copy && npm run build"
   },
