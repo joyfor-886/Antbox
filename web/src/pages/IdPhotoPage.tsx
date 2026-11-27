@@ -1811,7 +1811,13 @@ export function IdPhotoPage() {
             <span>{wb.selected ? `第 ${String(wb.items.findIndex((x) => x.uid === wb.selectedUid) + 1).padStart(2, "0")} 张` : "未选择照片"}</span>
             {selected ? <span className={`pill ${selected.origin === "unverified" ? "coral" : "soft"}`}>{originBadgeText(selected.origin)}</span> : null}
             {selected ? (
-              <button type="button" className={`ab-fav-btn${picker.isFavorite(selected.spec.id) ? " is-on" : ""}`} aria-pressed={picker.isFavorite(selected.spec.id)} onClick={() => picker.toggleFavorite(selected.spec.id)}>
+              <button
+                type="button"
+                className={`ab-fav-btn${picker.isFavorite(selected.spec.id) ? " is-on" : ""}`}
+                aria-pressed={picker.isFavorite(selected.spec.id)}
+                title={picker.isFavorite(selected.spec.id) ? "取消收藏当前规格" : "收藏当前规格"}
+                onClick={() => picker.toggleFavorite(selected.spec.id)}
+              >
                 <Star filled={picker.isFavorite(selected.spec.id)} /> {picker.isFavorite(selected.spec.id) ? "已收藏" : "收藏"}
               </button>
             ) : null}

@@ -329,6 +329,43 @@
   color: var(--teal-deep);
   font-weight: 600;
 }
+.ab-scope .ab-key-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.ab-scope .ab-key-hint.is-wide { margin-left: 4px; }
+.ab-scope .ab-insp-key-hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.ab-scope .ab-insp-key-hint kbd {
+  padding: 0 3px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-control);
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+}
+.ab-scope .ab-key-hint kbd,
+.ab-scope .ab-info-keys kbd {
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
 .ab-scope .ab-crop-handle.is-bend::before {
   top: 50%;
   left: 50%;
@@ -1760,6 +1797,9 @@
 @media (max-width: 1320px) {
   .ab-scope .ab-id-float { width: 232px; }
 }
+@media (max-width: 1320px) {
+  .ab-scope .ab-key-hint.is-wide { display: none; }
+}
 @media (max-width: 1180px) {
   .ab-scope .app.is-idphoto .ab-id-preview { padding: var(--ui-space-2); }
   .ab-scope .ab-id-float { width: 216px; padding: var(--ui-space-2); }
@@ -2860,6 +2900,21 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-info-row.is-stack { display: block; }
 .ab-scope .ab-info-row b { display: block; color: var(--ink-2); font-size: 13px; font-weight: 600; }
 .ab-scope .ab-info-row span { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.ab-scope .ab-info-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+.ab-scope .ab-info-keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .ab-scope .ab-info-row > button {
   flex: none;
   min-height: 32px;
@@ -5109,3 +5164,251 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-idle-auto input { width: 14px; height: 14px; accent-color: var(--teal); }
 
 .ab-scope .ab-enhance-apply { margin-top: 8px; }
+
+/* ==========================================================================
+   UI 审查 P0：字阶、控件与成品态收口
+   - 正文 14px，功能文字下限 12px；标题不跟着放大
+   - 小按钮/分段控件统一到 30–32px，不再出现 22–26px 的可点区域
+   - 成品态徽标不截断，状态条 0 待确认转中性色
+   ========================================================================== */
+.ab-scope {
+  font-size: 14px;
+}
+
+.ab-scope .brand-text span,
+.ab-scope .nav-label,
+.ab-scope .side-label,
+.ab-scope .side-count,
+.ab-scope .help-link,
+.ab-scope .ws-text em,
+.ab-scope .recent-text em,
+.ab-scope .recent-time,
+.ab-scope .recent-empty,
+.ab-scope .shelf-label,
+.ab-scope .shelf-count,
+.ab-scope .file-meta,
+.ab-scope .file-status,
+.ab-scope .pill,
+.ab-scope .statusbar,
+.ab-scope .insp-kicker,
+.ab-scope .action-note,
+.ab-scope .ab-scan-meta,
+.ab-scope .ab-fold-sum,
+.ab-scope .ab-batch-count,
+.ab-scope .ab-batch-note,
+.ab-scope .ab-batch-footnote,
+.ab-scope .ab-batch-field-row > span,
+.ab-scope .ab-batch-folder-tab,
+.ab-scope .ab-batch-tpl-trigger,
+.ab-scope .ab-batch-zoom,
+.ab-scope .ab-batch-data-sum,
+.ab-scope .ab-batch-checks label,
+.ab-scope .ab-id-band-label,
+.ab-scope .ab-id-guide-val,
+.ab-scope .ab-id-head-chip,
+.ab-scope .ab-id-sheet figcaption,
+.ab-scope .ab-blank-note p,
+.ab-scope .ab-tidy-map summary,
+.ab-scope .ab-tidy-map-row,
+.ab-scope .ab-tidy-stats,
+.ab-scope .ab-key-hint,
+.ab-scope .ab-insp-key-hint {
+  font-size: 12px;
+}
+
+.ab-scope .ws-text b,
+.ab-scope .file-info b,
+.ab-scope .ab-fold-title,
+.ab-scope .flat-row,
+.ab-scope .insp-head p {
+  font-size: 13px;
+}
+
+.ab-scope .insp-head p { font-size: 13px; line-height: 1.55; }
+.ab-scope .ab-fold-title { font-size: 14px; }
+
+/* 按钮与高频控件：点击区域和字号一起抬，图标按钮保持紧凑但不小于 28。 */
+.ab-scope .ab-btn { min-height: 36px; font-size: 13px; }
+.ab-scope .ab-btn--sm { min-height: 32px; font-size: 13px; padding: 0 10px; }
+.ab-scope .ab-btn--lg { min-height: 44px; font-size: 14px; }
+.ab-scope .ab-btn .ic { width: 15px; height: 15px; }
+.ab-scope .ab-icon-btn { width: 36px; height: 36px; }
+.ab-scope .ab-icon-btn--sm { width: 30px; height: 30px; }
+
+.ab-scope .ab-tidy-stats { font-size: 12px; gap: 6px; }
+.ab-scope .ab-tidy-stats button,
+.ab-scope .ab-fold-tools button {
+  min-height: 28px;
+  height: 28px;
+  font-size: 12px;
+  padding: 0 9px;
+}
+.ab-scope .ab-tidy-mode select { height: 28px; font-size: 12px; }
+.ab-scope .ab-tidy-auto,
+.ab-scope .ab-idle-auto { font-size: 12px; }
+.ab-scope .ab-tidy-auto input,
+.ab-scope .ab-idle-auto input { width: 15px; height: 15px; }
+
+.ab-scope .ab-edit-zoom button {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.ab-scope .ab-edit-zoom b { font-size: 12px; }
+.ab-scope .ab-edit-zoom .ab-view-seg button { min-width: 38px; height: 28px; font-size: 12px; }
+.ab-scope .ab-edit-zoom .ab-btn--primary,
+.ab-scope .ab-edit-zoom .ab-btn--secondary,
+.ab-scope .ab-edit-zoom .ab-btn--sm { min-height: 32px; }
+.ab-scope .ab-key-hint { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; white-space: normal; }
+.ab-scope .ab-key-hint kbd,
+.ab-scope .ab-info-keys kbd,
+.ab-scope .ab-insp-key-hint kbd { font-size: 11px; }
+.ab-scope .ab-insp-key-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.ab-scope .ab-insp-key-hint .ab-key-label { color: var(--muted); }
+.ab-scope .ab-insp-key-hint .ab-key-pair { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+/* 成品徽标：允许完整显示；窄档隐藏分辨率，避免挤压后被省略号吃掉。 */
+.ab-scope .ab-edit-bottom { flex-wrap: wrap; gap: 6px; }
+.ab-scope .ab-result-badge {
+  flex: 0 0 auto;
+  max-width: none;
+  height: 30px;
+  font-size: 12px;
+  overflow: visible;
+}
+.ab-scope .ab-result-badge span { overflow: visible; text-overflow: clip; }
+.ab-scope .ab-result-badge .ic { width: 14px; height: 14px; }
+/* 输出分辨率不挤进底栏；画布左下已有源图尺寸，导出页会显示成品尺寸。 */
+.ab-scope .ab-result-badge em { display: none; font-size: 11px; }
+@media (max-width: 980px) {
+  .ab-scope .ab-edit-zoom .is-quiet { display: none; }
+  .ab-scope .ab-edit-zoom { gap: 2px; }
+  .ab-scope .ab-edit-zoom button { min-width: 26px; padding: 0 5px; }
+  /* 900 档收起“已增强”这一层细节，完整保留“已校正 · 可导出”。 */
+  .ab-scope .ab-result-enhance { display: none; }
+}
+
+/* 状态条：0 待确认不再用警示橙红，避免和「已就绪」打架。 */
+.ab-scope .st-review.is-zero,
+.ab-scope .st-review.is-zero b { color: var(--muted); }
+
+/* 检查器滚动可见：只在溢出时出现细滚动条，内容区不再“无声被裁”。 */
+.ab-scope .insp-scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  overscroll-behavior: contain;
+}
+.ab-scope .insp-scroll::-webkit-scrollbar { width: 8px; }
+.ab-scope .insp-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--teal) 52%, transparent);
+}
+.ab-scope .insp-scroll::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+/* 紧凑档检查器收窄，把宽度还给画布；900 档再让一步。 */
+@media (max-width: 1180px) {
+  .ab-scope .app.is-compact:not(.is-print) {
+    grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 272px;
+  }
+  .ab-scope .app.is-idphoto.is-compact {
+    grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 272px;
+  }
+}
+@media (max-width: 980px) {
+  .ab-scope .app.is-compact:not(.is-print),
+  .ab-scope .app.is-idphoto.is-compact {
+    grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 260px;
+  }
+}
+
+/* 低高度档：收掉画布下方重复的分辨率说明和多余留白，优先保证纸张高度。 */
+@media (max-height: 780px) {
+  .ab-scope .preview-pane.ab-scan-preview { padding: 10px 12px; }
+  .ab-scope .ab-scan-meta { display: none; }
+  .ab-scope .ab-tidy-stats { margin-bottom: 4px; padding: 4px 6px; gap: 4px; }
+  .ab-scope .ab-scan-editor > div:first-child { gap: 6px; }
+}
+
+/* 批量套打：表格/字段/说明的小字统一到 12px，输入控件抬到 32px。 */
+.ab-scope .ab-batch-field-row > span,
+.ab-scope .ab-batch-note,
+.ab-scope .ab-batch-footnote,
+.ab-scope .ab-batch-count,
+.ab-scope .ab-batch-data-sum,
+.ab-scope .ab-batch-zoom,
+.ab-scope .ab-batch-folder-tab,
+.ab-scope .ab-batch-tpl-trigger { font-size: 12px; }
+.ab-scope .ab-batch-input,
+.ab-scope .ab-batch-field-row input,
+.ab-scope .ab-batch-field-row select { min-height: 32px; font-size: 12px; }
+.ab-scope .ab-batch-tabs button { height: 32px; font-size: 13px; }
+.ab-scope .ab-batch-tpl-badge { font-size: 11px; }
+
+/* 证件照：画布标注与成品说明抬到 12px；底部动作按钮不再用 8.5px。 */
+.ab-scope .ab-id-band-label,
+.ab-scope .ab-id-guide-val,
+.ab-scope .ab-id-head-chip { font-size: 12px; }
+.ab-scope .ab-id-sheet figcaption { font-size: 12px; }
+.ab-scope .ab-id-layout-actions button { font-size: 12px; }
+.ab-scope .ab-id-dock-actions button { height: 32px; font-size: 12px; }
+
+/* 复查补丁：剩余功能性小字、证件照窄档头部。 */
+.ab-scope .ab-enhance-grid--glyph .ab-enhance-tile > span { font-size: 12px; }
+.ab-scope .ab-id-head-chip em { font-size: 12px; }
+.ab-scope .ab-home-launch-text em,
+.ab-scope .ab-home-statusline span,
+.ab-scope .ab-home-inbox-tools button,
+.ab-scope .ab-home-inbox-note { font-size: 12px; }
+.ab-scope .ab-batch-zoom b { font-size: 12px; }
+.ab-scope .app.is-idphoto .insp-kicker > span:first-child { flex: none; white-space: nowrap; }
+
+@media (max-width: 1180px) {
+  .ab-scope .app.is-idphoto .ab-fav-btn {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    overflow: hidden;
+    font-size: 0;
+  }
+  .ab-scope .app.is-idphoto .ab-fav-btn .ic { width: 14px; height: 14px; }
+}
+
+
+/* 编辑模式并到整理条里，给画布让出整行高度。 */
+.ab-scope .ab-tidy-stats .ab-editor-mode {
+  flex: none;
+  margin-left: auto;
+  padding: 0;
+}
+.ab-scope .ab-tidy-stats .ab-editor-mode button {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+/* 画布让位：压缩非画布的固定留白，把高度真正还给纸张。 */
+.ab-scope .preview-pane.ab-scan-preview { padding: 12px 12px 14px; }
+.ab-scope .ab-tidy-stats { padding: 4px 6px; margin-bottom: 4px; }
+.ab-scope .ab-edit-stage { padding: 6px 12px 38px; }
+
+@media (max-width: 1180px) {
+  .ab-scope .ab-batch-inspector .insp-action::before {
+    content: "↑ 上下滚动查看全部参数";
+    display: block;
+    margin: -2px 0 5px;
+    font-size: 11px;
+    line-height: 1.3;
+    text-align: center;
+    color: var(--muted);
+  }
+}

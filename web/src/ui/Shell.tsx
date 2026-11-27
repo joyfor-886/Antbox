@@ -248,22 +248,22 @@ export function Shell({
       rootRef,
       disabled: variant === "print",
       keys: ["nav", "files", "inspector"],
-      min: { nav: 68, files: 200, inspector: 280 },
+      min: { nav: 68, files: 200, inspector: 264 },
       max: { nav: 320, files: 360, inspector: 420 },
       fallback: () => {
         const idphoto = variant === "idphoto"
-        if (window.innerWidth <= 1120) return idphoto ? { nav: 200, files: 250, inspector: 300 } : { nav: 200, files: 200, inspector: 280 }
-        if (window.innerWidth <= 1320) return idphoto ? { nav: 230, files: 270, inspector: 310 } : { nav: 230, files: 230, inspector: 300 }
-        return idphoto ? { nav: 240, files: 290, inspector: 340 } : { nav: 240, files: 240, inspector: 324 }
+        if (window.innerWidth <= 1120) return idphoto ? { nav: 200, files: 250, inspector: 292 } : { nav: 200, files: 200, inspector: 264 }
+        if (window.innerWidth <= 1320) return idphoto ? { nav: 226, files: 264, inspector: 304 } : { nav: 216, files: 204, inspector: 284 }
+        return idphoto ? { nav: 240, files: 280, inspector: 332 } : { nav: 236, files: 208, inspector: 296 }
       },
       cssVars: { nav: "--nav", files: "--files", inspector: "--inspector" },
-      storageKey: "ant-toolbox-panes-v1",
+      storageKey: "ant-toolbox-panes-v2",
       selector: ".splitter[data-split]",
       keyOf: (el) => el.dataset.split as "nav" | "files" | "inspector",
       reverse: "inspector",
       shrinkOrder: ["inspector", "files", "nav"],
       laneChrome: 50,
-      previewMin: 420,
+      previewMin: 400,
       nav: { icon: 68, openMin: 200, snap: 150 },
     },
     [variant],
@@ -294,7 +294,7 @@ export function Shell({
         <i className="orb lilac" />
       </div>
 
-      <div className={`app${variant === "print" ? " is-print" : ""}${variant === "idphoto" ? " is-idphoto" : ""}`} ref={appRef}>
+      <div className={`app${variant === "print" ? " is-print" : ""}${variant === "idphoto" ? " is-idphoto" : ""}${variant === "batch" ? " is-batch" : ""}`} ref={appRef}>
         <Sidebar
           active={variant === "home" ? "home" : variant === "idphoto" ? "idphoto" : variant === "batch" ? "batch" : "imagefix"}
           onSettings={() => setSettingsOpen(true)}

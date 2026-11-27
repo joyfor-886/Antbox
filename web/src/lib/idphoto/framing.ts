@@ -125,23 +125,30 @@ function judgeRatios(
   band: FramingBand,
 ): { passes: boolean; issues: FramingIssue[] } {
   const issues: FramingIssue[] = []
-  if (headRatio < band.head[0]) {
+  // 界面只显示整数百分比；判定也按显示值比较，避免“63%”落在 63% 下限却报“头偏小”。
+  const headShown = Math.round(headRatio * 100)
+  const headLoShown = Math.round(band.head[0] * 100)
+  const headHiShown = Math.round(band.head[1] * 100)
+  const topShown = Math.round(topRatio * 100)
+  const topLoShown = Math.round(band.top[0] * 100)
+  const topHiShown = Math.round(band.top[1] * 100)
+  if (headShown < headLoShown) {
     issues.push({
       code: "head_small",
       text: `头偏小：头高占画面 ${percent(headRatio)}，参考 ${percent(band.head[0])}–${percent(band.head[1])}`,
     })
-  } else if (headRatio > band.head[1]) {
+  } else if (headShown > headHiShown) {
     issues.push({
       code: "head_large",
       text: `头偏大：头高占画面 ${percent(headRatio)}，参考 ${percent(band.head[0])}–${percent(band.head[1])}`,
     })
   }
-  if (topRatio < band.top[0]) {
+  if (topShown < topLoShown) {
     issues.push({
       code: "top_tight",
       text: `头顶留白偏少：留白 ${percent(topRatio)}，参考 ${percent(band.top[0])}–${percent(band.top[1])}`,
     })
-  } else if (topRatio > band.top[1]) {
+  } else if (topShown > topHiShown) {
     issues.push({
       code: "top_loose",
       text: `头顶留白偏多：留白 ${percent(topRatio)}，参考 ${percent(band.top[0])}–${percent(band.top[1])}`,
