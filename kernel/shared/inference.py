@@ -354,13 +354,18 @@ def open_model(weight, *, module: str | None = None, prefer: str | None = None,
 
     if not cache:
         return _build_session()
+    # 双检锁：缓存命中不再排在别人 224MB 的建会话后面（原实现整段持锁一起等）。
+    # 代价是同一权重并发首次加载可能瞬时双建（内存峰值 ×2），换来的是命中路径零等待；
+    # 后完成者用 setdefault 落回同一个缓存项，行为与先到者一致。
     with _SESSIONS_LOCK:
-        if key in _SESSIONS:
-            return _SESSIONS[key]
-        sess = _build_session()
-        if sess.ready:
-            _SESSIONS[key] = sess
+        hit = _SESSIONS.get(key)
+    if hit is not None:
+        return hit
+    sess = _build_session()
+    if not sess.ready:
         return sess
+    with _SESSIONS_LOCK:
+        return _SESSIONS.setdefault(key, sess)
 
 
 def open_algorithm(fn: Callable, *, name: str = "pure",

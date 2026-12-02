@@ -159,31 +159,36 @@ class Staging:
                         details={"objects": live["objects"], "live_bytes": live["bytes"],
                                  "max_objects": self.max_objects,
                                  "max_total_bytes": self.max_total_bytes})
-            path.write_bytes(data)
-            created = time.time()
-            meta = {
-                "id": sid, "sha256": digest, "bytes": len(data), "mime": mime,
-                "filename": filename, "kind": kind, "module": module,
-                "path": str(path),
-                "created_at": created, "expires_at": created + self.ttl,
-                "max_expires_at": created + MAX_LIFETIME_SECONDS,
-                "hits": 0 if not existed else
-                        int((self._read_meta(digest) or {}).get("hits", 0)) + 1,
-            }
-            if describe is not None:
-                info = describe(path) or {}
-                meta.update(info)
-                w, h = info.get("width"), info.get("height")
-                if (isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0
-                        and w * h > MAX_IMAGE_PIXELS):
-                    if not existed:
-                        path.unlink(missing_ok=True)
-                    raise KernelError(
-                        "PAYLOAD_TOO_LARGE",
-                        f"图像 {w}×{h}（{w * h / 1e6:.0f} 百万像素）超过上限 "
-                        f"{MAX_IMAGE_PIXELS // 1_000_000} 百万像素：请先缩小再导入",
-                        retryable=True,
-                        details={"width": w, "height": h, "limit": MAX_IMAGE_PIXELS})
+        # 写盘与图像头解码放锁外：原实现整段持锁，把并发上传串行化到解码速度上
+        # （MAX_CONCURRENT_TASKS=2 形同虚设）。容量判据仍是近似值：并发同传可能
+        # 短暂超出配额——清扫与 TTL 会收敛，正确性不受影响。
+        path.write_bytes(data)
+        created = time.time()
+        meta = {
+            "id": sid, "sha256": digest, "bytes": len(data), "mime": mime,
+            "filename": filename, "kind": kind, "module": module,
+            "path": str(path),
+            "created_at": created, "expires_at": created + self.ttl,
+            "max_expires_at": created + MAX_LIFETIME_SECONDS,
+            "hits": 0,
+        }
+        if describe is not None:
+            info = describe(path) or {}
+            meta.update(info)
+            w, h = info.get("width"), info.get("height")
+            if (isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0
+                    and w * h > MAX_IMAGE_PIXELS):
+                if not existed:
+                    path.unlink(missing_ok=True)
+                raise KernelError(
+                    "PAYLOAD_TOO_LARGE",
+                    f"图像 {w}×{h}（{w * h / 1e6:.0f} 百万像素）超过上限 "
+                    f"{MAX_IMAGE_PIXELS // 1_000_000} 百万像素：请先缩小再导入",
+                    retryable=True,
+                    details={"width": w, "height": h, "limit": MAX_IMAGE_PIXELS})
+        with self._lock:
+            # hits 在锁内重读：两次写盘之间可能有同 digest 的并发上传
+            meta["hits"] = 0 if not existed else int((self._read_meta(digest) or {}).get("hits", 0)) + 1
             self._write_meta(digest, meta)
         return Stored(id=sid, path=path, meta=meta)
 
