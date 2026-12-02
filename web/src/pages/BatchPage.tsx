@@ -229,6 +229,9 @@ export function BatchPage() {
   const [allowRotate, setAllowRotate] = useState(true)
   const [sheetIndex, setSheetIndex] = useState(0)
   const [exportingSheets, setExportingSheets] = useState(false)
+  /** 拼版导出的阶段文案：按钮旁以 aria-live 播报（弱机数分钟的等待要有反馈与出口）。 */
+  const [exportStage, setExportStage] = useState("")
+  const exportAbortRef = useRef(false)
   const [sheetZoom, setSheetZoom] = useState(1)
   const [sheetPanning, setSheetPanning] = useState(false)
   const [sheetPreview, setSheetPreview] = useState<{ url: string; sheetIndex: number; paperW: number; paperH: number } | null>(null)
@@ -1774,10 +1777,14 @@ export function BatchPage() {
   const exportSheetPdf = async () => {
     if (exportingSheets || !plan || plan.error || plan.sheets === 0) return
     setExportingSheets(true)
+    exportAbortRef.current = false
     try {
       const handles: string[] = []
       for (let s = 0; s < plan.sheets; s += 1) {
-        setStatus(`正在拼版 ${s + 1}/${plan.sheets}…`)
+        if (exportAbortRef.current) { setStatus("已停止本次导出（未产出 PDF）"); return }
+        const stageText = `正在拼版 ${s + 1}/${plan.sheets} 版…`
+        setStatus(stageText)
+        setExportStage(stageText)
         const start = s * plan.perSheet
         const items = await Promise.all(plan.slots.map(async (_slot, i) => {
           const rec = records[start + i]
@@ -1787,11 +1794,14 @@ export function BatchPage() {
         }))
         const canvas = composeSheetCanvas(plan, items, cropMarks)
         const blob = await canvasToPngBlob(canvas)
+        if (exportAbortRef.current) { setStatus("已停止本次导出（未产出 PDF）"); return }
         const up = await kernelClient.uploadImage(new File([blob], `sheet-${s + 1}.png`, { type: "image/png" }), { module: "batch" })
         if (!up.ok) throw new Error(displayFailure(up.error))
         handles.push(up.data.id)
       }
+      if (exportAbortRef.current) { setStatus("已停止本次导出（未产出 PDF）"); return }
       setStatus("正在写 PDF…")
+      setExportStage("正在写 PDF…")
       const filename = `${(template.name || "批量套打").replace(/[\\/:*?"<>|]/g, "_")}-${paper.label}-${plan.sheets}版.pdf`
       const res = await kernelClient.invoke<ExportSheetsResponse>(CAP_EXPORT_SHEETS, {
         images: handles,
@@ -1812,6 +1822,8 @@ export function BatchPage() {
       setStatus(err instanceof Error ? err.message : "拼版导出失败")
     } finally {
       setExportingSheets(false)
+      setExportStage("")
+      exportAbortRef.current = false
     }
   }
 
@@ -3124,19 +3136,28 @@ export function BatchPage() {
         </div>
         <div className="insp-action ab-batch-action">
           {viewMode === "sheet" ? (
-            <>
-              <Button
-                variant="primary"
-                size="lg"
-                full
-                icon={<Icon name="i-print" />}
-                disabled={exportingSheets || !plan || !!plan.error || plan.sheets === 0}
-                onClick={() => void exportSheetPdf()}
-              >
-                {exportingSheets ? "正在拼版…" : `导出拼版 PDF（${plan?.sheets ?? 0} 版）`}
-              </Button>
-              <p className="action-note">{paper.label} · {plan?.perSheet ?? 0} 张/版 · 300dpi</p>
-            </>
+            exportingSheets ? (
+              <>
+                <Button variant="secondary" size="lg" full onClick={() => { exportAbortRef.current = true; setStatus("正在停止…") }}>
+                  停止导出
+                </Button>
+                <p className="action-note" role="status" aria-live="polite">{exportStage || "正在准备…"}</p>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  full
+                  icon={<Icon name="i-print" />}
+                  disabled={!plan || !!plan.error || plan.sheets === 0}
+                  onClick={() => void exportSheetPdf()}
+                >
+                  {`导出拼版 PDF（${plan?.sheets ?? 0} 版）`}
+                </Button>
+                <p className="action-note">{paper.label} · {plan?.perSheet ?? 0} 张/版 · 300dpi</p>
+              </>
+            )
           ) : (
             <>
               <Button variant="primary" size="lg" full icon={<Icon name="i-image" />} disabled={exporting} onClick={() => void exportPng()}>
