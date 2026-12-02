@@ -62,10 +62,15 @@
 |---|---|
 | react / react-dom | MIT |
 | react-router-dom | MIT |
-| xlsx | Apache-2.0 |
+| xlsx 0.20.2 | Apache-2.0 |
 | fflate | MIT |
 | vite | MIT |
 | typescript | Apache-2.0 |
+
+> xlsx 从 SheetJS 官方 CDN 锁定（`https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz`，
+> sha256 `14e0f4cf262c222f61a426864d192b71733a2af4a2b5c2c42d1e45317f246f7c`）：
+> npm registry 停在 0.18.5，含 CVE-2023-30533（原型污染，0.19.3 修复）与
+> CVE-2024-22363（ReDoS，0.20.2 修复），修复版只发布在官方 CDN。
 
 ### Desktop（`desktop/package.json`）
 
