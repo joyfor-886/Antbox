@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import threading
@@ -68,6 +69,23 @@ def ensure_loopback(host: str) -> str:
     except ValueError:
         raise KernelError("BAD_REQUEST", f"{host!r} 不是回环地址", retryable=False) from None
     return h
+
+
+# 上传/模型安装专用并发闸：_TASK_SEM 只闸能力调用，整包读入 + multipart 再切一份
+# （峰值约 2×body）会随并发线性放大内存；门店弱机上两个 512MB 安装就能顶穿。
+_INGEST_SEM = threading.BoundedSemaphore(2)
+
+# /api/status 的 TTL 缓存：首页 4s 轮询每次都重跑 AST 常量核对 + 两遍权重表。
+# 只在 HTTP 层缓存（handlers.status_report 保持无状态，测试与 CLI 不受影响）；
+# 装机态变化（模型装/卸）走 invalidate_status_cache() 立即失效。
+_STATUS_CACHE: dict = {}
+_STATUS_TTL_SECONDS = 5.0
+_STATUS_LOCK = threading.Lock()
+
+
+def invalidate_status_cache() -> None:
+    with _STATUS_LOCK:
+        _STATUS_CACHE.clear()
 
 
 class KernelHandler(BaseHTTPRequestHandler):
@@ -125,7 +143,7 @@ class KernelHandler(BaseHTTPRequestHandler):
             return
         stored = self.staging.resolve(handle_id)
         try:
-            body = stored.path.read_bytes()
+            size = stored.path.stat().st_size
         except OSError as ex:
             raise KernelError("HANDLE_NOT_FOUND",
                               f"句柄在，文件却读不到（被清理了？）：{ex}",
@@ -139,14 +157,16 @@ class KernelHandler(BaseHTTPRequestHandler):
         for k, v in cors.cors_headers(origin).items():
             self.send_header(k, v)
         self.send_header("Content-Type", stored.meta.get("mime") or "application/octet-stream")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(safe)}")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Anttoolbox-Kernel", KERNEL_VERSION)
         self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            # 分块泵出去：128MiB 产物不能整份读进内存翻倍，也会拖慢首字节。
+            with stored.path.open("rb") as fh:
+                shutil.copyfileobj(fh, self.wfile, 256 * 1024)
         self.close_connection = True
 
     # ── 入 ─────────────────────────────────────────────────────────────────
@@ -173,8 +193,20 @@ class KernelHandler(BaseHTTPRequestHandler):
         self._maybe_sweep()
         path = urlsplit(self.path).path
         if path == "/api/status":
-            self._write(200, handlers.status_report(
-                prefer=self.prefer, serving=self._serving_info(), staging=self.staging))
+            serving = self._serving_info()
+            key = (self.prefer, tuple(sorted(serving.items())))
+            now = time.monotonic()
+            with _STATUS_LOCK:
+                hit = _STATUS_CACHE.get(key)
+            if hit is not None and now - hit[0] < _STATUS_TTL_SECONDS:
+                self._write(200, hit[1])
+                return
+            report = handlers.status_report(
+                prefer=self.prefer, serving=serving, staging=self.staging)
+            with _STATUS_LOCK:
+                _STATUS_CACHE.clear()
+                _STATUS_CACHE[key] = (now, report)
+            self._write(200, report)
             return
         if path in ("/", "/api", "/api/routes"):
             self._write(200, {"ok": True, "kernel": {"version": KERNEL_VERSION},
@@ -226,8 +258,8 @@ class KernelHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         try:
             if path == "/api/images":
-                self._write(200, errors.ok(handlers.upload(self.staging, self._body(),
-                                                           self.headers.get("Content-Type", ""))))
+                self._write(200, self._ingest(lambda: errors.ok(handlers.upload(
+                    self.staging, self._body(), self.headers.get("Content-Type", "")))))
                 return
             if path == "/api/v1/tasks":
                 payload = self._json_body()
@@ -235,12 +267,14 @@ class KernelHandler(BaseHTTPRequestHandler):
                                                              prefer=self.prefer)))
                 return
             if path == "/api/models/install":
-                body = self._body(limit=model_registry.MAX_MODEL_BYTES, what="模型文件")
-                self._write(200, errors.ok(handlers.install_model(
-                    body, self.headers.get("Content-Type", ""))))
+                self._write(200, self._ingest(lambda: errors.ok(handlers.install_model(
+                    self._body(limit=model_registry.MAX_MODEL_BYTES, what="模型文件"),
+                    self.headers.get("Content-Type", "")))))
+                invalidate_status_cache()
                 return
             if path == "/api/models/remove":
                 self._write(200, errors.ok(handlers.remove_model(self._json_body())))
+                invalidate_status_cache()
                 return
             if path == "/api/status":
                 raise KernelError("METHOD_NOT_ALLOWED", "/api/status 只接受 GET", retryable=False)
@@ -251,6 +285,18 @@ class KernelHandler(BaseHTTPRequestHandler):
             self._fail_internal(ex)
 
     # ── 内部 ───────────────────────────────────────────────────────────────
+    def _ingest(self, fn):
+        """上传/模型安装专用闸：整包读入 + 暂存/落盘全程占坑，峰值内存不随并发叠加。
+        排队超时给 SERVER_BUSY（可重试），而不是拖死线程。"""
+        if not _INGEST_SEM.acquire(timeout=30):
+            raise KernelError("SERVER_BUSY",
+                              "本地处理服务正忙：同时上传/安装的任务太多，请稍后重试",
+                              retryable=True)
+        try:
+            return fn()
+        finally:
+            _INGEST_SEM.release()
+
     def _host_is_loopback(self) -> bool:
         """Host 头必须是回环主机名/地址 + 可选端口。浏览器发的 Host 是按目标 URL
         填的，DNS rebinding 到 127.0.0.1 时 Host 仍是攻击者域名，这里就拦得住。"""
