@@ -810,6 +810,18 @@
 }
 .app.is-nav-collapsed .ws-ico .ic,
 .ab-scope .is-compact.is-nav-collapsed .ws-ico .ic { width: 18px; height: 18px; }
+/* 收起态（图标栏）：页数徽标叠在图标右上角，0 时置灰仍可见 */
+.app.is-nav-collapsed .ws-tag .ws-badge,
+.ab-scope .is-compact.is-nav-collapsed .ws-tag .ws-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  margin: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 8px;
+}
 .app.is-nav-collapsed .tool-list,
 .ab-scope .is-compact.is-nav-collapsed .tool-list {
   width: 100%;
@@ -5039,8 +5051,8 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 }
 .ab-scope .ab-home-inbox-tools button.is-primary {
   border-color: transparent;
-  background: linear-gradient(135deg, #0f8b86 0%, #0a656b 100%);
-  color: #fff;
+  background: var(--accent-gradient);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .ab-scope .ab-home-inbox-tools button:disabled { opacity: 0.5; }
@@ -5095,8 +5107,8 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 }
 .ab-scope .ab-home-inbox-foot button {
   border-color: transparent;
-  background: linear-gradient(135deg, #0f8b86 0%, #0a656b 100%);
-  color: #fff;
+  background: var(--accent-gradient);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .ab-scope .ab-home-inbox-actions button:disabled,

@@ -44,6 +44,11 @@
   --kai: "Kaiti SC", "STKaiti", "KaiTi", cursive;
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* CTA 统一由主题 accent 驱动：亮端 #0d7d78 保证白字 ≥4.5:1 */
+  --accent-gradient: linear-gradient(135deg, #0d7d78 0%, #0a656b 100%);
+  --accent-text: #fff;
+  --accent-shadow: 0 10px 22px rgba(10, 101, 107, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .ab-scope * { box-sizing: border-box; }
@@ -255,9 +260,9 @@
   font-variant-numeric: tabular-nums;
 }
 .ab-scope .ws-tag.is-on {
-  background: linear-gradient(135deg, #0e7c78 0%, #0a5c62 100%);
+  background: var(--accent-gradient);
   border-color: rgba(255, 255, 255, 0.18);
-  box-shadow: 0 12px 26px rgba(10, 92, 98, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: var(--accent-shadow);
 }
 .ab-scope .ws-tag.is-on .ws-text b { color: #fff; }
 .ab-scope .ws-tag.is-on .ws-text em { color: rgba(255, 255, 255, 0.72); }
@@ -266,7 +271,26 @@
   border-color: rgba(255, 255, 255, 0.2);
   color: #fff;
 }
-.ab-scope .ws-tag.is-on:hover { background: linear-gradient(135deg, #0e8480 0%, #0a666c 100%); }
+.ab-scope .ws-tag.is-on:hover { filter: brightness(1.05); }
+/* 打印入口的页数徽标：0 时置灰但不隐藏（入口常驻，完成判据在纸上） */
+.ab-scope .ws-tag .ws-badge {
+  margin-left: auto;
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--teal);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ab-scope .ws-tag .ws-badge.is-zero { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--faint); }
+.ab-scope .ws-tag.is-on .ws-badge { background: rgba(255, 255, 255, 0.18); color: #fff; }
+.ab-scope .ws-tag.is-on .ws-badge.is-zero { background: rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.78); }
 
 .ab-scope .side-head {
   display: flex;
@@ -1140,8 +1164,8 @@
   gap: 6px;
   padding: 0 15px;
   border-radius: 14px;
-  background: linear-gradient(135deg, #0f8b86 0%, #0a656b 100%);
-  color: #fff;
+  background: var(--accent-gradient);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -1628,12 +1652,12 @@
   justify-content: center;
   gap: 6px;
   border-radius: 13px;
-  background: linear-gradient(135deg, #0f8b86 0%, #0a656b 100%);
-  color: #fff;
+  background: var(--accent-gradient);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  box-shadow: 0 10px 22px rgba(10, 101, 107, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: var(--accent-shadow);
   transition: filter 0.15s var(--ease), transform 0.12s var(--ease);
 }
 .ab-scope .btn-confirm:hover { filter: brightness(1.06); }
@@ -2701,6 +2725,7 @@
 
   --accent-gradient: linear-gradient(135deg, #e3c47d 0%, #a97a33 100%);
   --accent-text: #1c1711;
+  --accent-shadow: 0 10px 22px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 246, 226, 0.06);
   --accent-shadow: 0 12px 26px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 246, 226, 0.38);
   --avatar-gradient: linear-gradient(135deg, #e3c47d, #9c7439);
   --avatar-ink: #1c1711;

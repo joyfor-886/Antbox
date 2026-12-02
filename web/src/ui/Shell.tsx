@@ -8,6 +8,7 @@ import { useTheme } from "./theme"
 import { ModelLibrary } from "./ModelLibrary"
 import { FeedbackSheet, SettingsSheet } from "./SettingsSheets"
 import { useRecentBatches } from "@/lib/recent-batches"
+import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
 
 function CompactHistory() {
   const { records, relativeTime, restore, remove } = useRecentBatches()
@@ -159,10 +160,11 @@ export function Statusbar({ left, center, right }: { left: ReactNode; center: Re
 }
 
 export function Sidebar({ active = "imagefix", onSettings, onFeedback }: {
-  active?: "home" | "imagefix" | "idphoto" | "batch"
+  active?: "home" | "imagefix" | "idphoto" | "batch" | "print"
   onSettings?: () => void
   onFeedback?: () => void
 }) {
+  const readyPrintable = useImageFixWorkspaceContext().outputPlan.ready.length
   return (
     <aside className="sidebar" aria-label="工作区导航">
       <div className="side-brand">
@@ -190,6 +192,11 @@ export function Sidebar({ active = "imagefix", onSettings, onFeedback }: {
         <Link className={`ws-tag${active === "batch" ? " is-on" : ""}`} to="/toolbox/batch" aria-label="批量套打" title="批量套打 · 模板 / 名单 / 拼版" aria-current={active === "batch" ? "page" : undefined}>
           <span className="ws-ico"><Icon name="i-batch" /></span>
           <span className="ws-text"><b>批量套打</b><em>模板 · 名单 · 拼版</em></span>
+        </Link>
+        <Link className={`ws-tag${active === "print" ? " is-on" : ""}`} to="/toolbox/print" aria-label={`打印 / 导出，可输出 ${readyPrintable} 页`} title="打印 / 导出 · 送印与 PDF（完成判据在纸上）" aria-current={active === "print" ? "page" : undefined}>
+          <span className="ws-ico"><Icon name="i-print" /></span>
+          <span className="ws-text"><b>打印 / 导出</b><em>送印 · PDF</em></span>
+          <span className={`ws-badge${readyPrintable === 0 ? " is-zero" : ""}`}>{readyPrintable}</span>
         </Link>
       </div>
 
@@ -299,7 +306,7 @@ export function Shell({
 
       <div className={`app${variant === "print" ? " is-print" : ""}${compact ? " is-compact" : ""}${variant === "imagefix" ? " is-imagefix" : ""}${variant === "idphoto" ? " is-idphoto" : ""}${variant === "batch" ? " is-batch" : ""}${canvasFocus && variant === "imagefix" ? " is-canvas-focus" : ""}`} ref={appRef}>
         <Sidebar
-          active={variant === "home" ? "home" : variant === "idphoto" ? "idphoto" : variant === "batch" ? "batch" : "imagefix"}
+          active={variant === "home" ? "home" : variant === "idphoto" ? "idphoto" : variant === "batch" ? "batch" : variant === "print" ? "print" : "imagefix"}
           onSettings={() => setSettingsOpen(true)}
           onFeedback={() => setFeedbackOpen(true)}
         />
