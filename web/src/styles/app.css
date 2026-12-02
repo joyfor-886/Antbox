@@ -20,7 +20,7 @@
   --teal-bright: #10a6a0;
   --teal-soft: rgba(15, 122, 117, 0.1);
   --coral: #d97757;
-  --coral-text: #a04b32;   /* 4.5:1+ on 近白玻璃底（原 #b65a3f 仅 4.3） */
+  --coral-text: #b65a3f;
   --coral-bg: rgba(255, 236, 228, 0.72);
   --green: #2f9e7a;
 
@@ -265,7 +265,7 @@
   box-shadow: var(--accent-shadow);
 }
 .ab-scope .ws-tag.is-on .ws-text b { color: #fff; }
-.ab-scope .ws-tag.is-on .ws-text em { color: rgba(255, 255, 255, 0.95); }
+.ab-scope .ws-tag.is-on .ws-text em { color: rgba(255, 255, 255, 0.72); }
 .ab-scope .ws-tag.is-on .ws-ico {
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.2);
@@ -759,6 +759,37 @@
   background: var(--coral);
   border: 1.5px solid #fff;
 }
+.ab-scope .user-chip {
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 5px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  transition: background-color 0.15s var(--ease);
+}
+.ab-scope .user-chip:hover { background: rgba(255, 255, 255, 0.6); }
+.ab-scope .avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0f8b86, #5cc8b2);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+.ab-scope .user-meta { min-width: 0; }
+.ab-scope .user-meta b { display: block; font-size: var(--ui-text-2xs); line-height: 1.2; font-weight: 600; color: var(--ink); }
+.ab-scope .user-meta em { display: block; font-style: normal; font-size: 9.5px; color: var(--faint); }
+.ab-scope .user-chip .chev { width: 12px; height: 12px; color: var(--faint); transform: rotate(90deg); }
+
 .ab-scope .icon-btn {
   width: 28px;
   height: 28px;
@@ -1160,6 +1191,9 @@
   .ab-scope .file-shelf { width: 186px; }
   .ab-scope .paper { height: min(480px, calc(100dvh - 300px)); }
   .ab-scope .searchbar { display: none; }
+  .ab-scope .user-meta { display: none; }
+  .ab-scope .user-chip { padding: 0 6px; height: 40px; }
+  .ab-scope .user-chip .chev { display: none; }
   .ab-scope .ab-mid { display: none; }
   .ab-scope .ws-tag { height: 46px; }
   .ab-scope .file-row { min-height: 46px; }
@@ -1187,14 +1221,6 @@
     animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
   }
-  /* 减弱动效 ≠ 取消反馈：交互控件保留 120ms 的颜色/透明度过渡，
-     这样按压、悬停、选中的确认仍然存在；位移类动画已被上面的 0.01ms 归零。 */
-  .ab-scope button,
-  .ab-scope .ws-tag,
-  .ab-scope .file-row,
-  .ab-scope .seg button,
-  .ab-scope .view-btn,
-  .ab-scope .icon-btn { transition-duration: 120ms !important; }
 }
 
 .ab-scope .paper {
@@ -1685,11 +1711,6 @@
 .ab-scope .st-bar .ok { background: var(--green); }
 .ab-scope .st-bar .warn { background: var(--coral); }
 .ab-scope .st-review { color: var(--coral-text); }
-/* 状态条语义分色：已选=次墨、已准备=青绿、未选/空=雾灰（不再全用珊瑚） */
-.ab-scope .st-selected { color: var(--ink-2); }
-.ab-scope .st-ready { color: var(--teal); }
-.ab-scope .st-ready b { color: var(--teal-deep); }
-.ab-scope .st-idle { color: var(--muted); }
 .ab-scope .st-review b { font-weight: 600; }
 .ab-scope .st-center { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ab-scope .st-center .ic { width: 11px; height: 11px; color: var(--teal); }
@@ -1747,6 +1768,9 @@
 @media (max-width: 1120px) {
   .ab-scope { --nav: 200px; --files: 200px; --inspector: 280px; }
   .ab-scope .searchbar { display: none; }
+  .ab-scope .user-meta { display: none; }
+  .ab-scope .user-chip { padding: 0 6px; height: 40px; }
+  .ab-scope .user-chip .chev { display: none; }
   .ab-scope .file-row { min-height: 44px; }
   .ab-scope .tool-row button { height: 52px; }
   .ab-scope .st-right span:nth-last-child(2), .ab-scope .st-right .sep:nth-last-child(3) { display: none; }
@@ -2060,6 +2084,15 @@
 .ab-scope .is-compact .hello { display: none; }
 .ab-scope .is-compact .title-line h1 { font-size: 15px; }
 .ab-scope .is-compact .searchbar { display: flex; width: 200px; height: 36px; }
+.ab-scope .is-compact .user-meta, .ab-scope .is-compact .user-chip .chev { display: none; }
+.ab-scope .is-compact .user-chip {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+}
+.ab-scope .is-compact .avatar { width: 30px; height: 30px; }
 .ab-scope .is-compact .round-btn { width: 32px; height: 32px; }
 .ab-scope .is-compact .tb-actions { gap: 6px; }
 
@@ -2895,12 +2928,16 @@
   background: var(--surface-control);
   border-color: var(--line-2);
 }
-.ab-scope[data-theme] .round-btn {
+.ab-scope[data-theme] .round-btn, .ab-scope[data-theme] .user-chip {
   background: var(--surface-control);
   border-color: var(--glass-border);
   box-shadow: inset 0 1px 0 var(--surface-highlight);
 }
-.ab-scope[data-theme] .round-btn:hover { background: var(--surface-control-hover); }
+.ab-scope[data-theme] .round-btn:hover, .ab-scope[data-theme] .user-chip:hover { background: var(--surface-control-hover); }
+.ab-scope[data-theme] .avatar {
+  background: var(--avatar-gradient);
+  color: var(--avatar-ink);
+}
 .ab-scope[data-theme] .noti-dot { border-color: var(--noti-ring); }
 .ab-scope[data-theme] .file-pane, .ab-scope[data-theme] .inspector {
   background: var(--surface-card);
@@ -3703,7 +3740,7 @@
   transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
 }
 .ab-scope .btn-secondary:hover { background: var(--surface-control-hover, rgba(255, 255, 255, 0.6)); color: var(--ink); }
-.ab-scope .print-hint { margin: 2px 0 6px; padding: 0 2px; font-size: 11px; line-height: 1.5; color: var(--muted); }
+.ab-scope .print-hint { margin: 2px 0 6px; padding: 0 2px; font-size: 8.5px; line-height: 1.5; color: var(--muted); }
 /* toast */
 .ab-scope .toast {
   position: fixed;

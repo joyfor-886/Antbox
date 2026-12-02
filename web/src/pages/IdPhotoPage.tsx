@@ -1219,15 +1219,7 @@ export function IdPhotoPage() {
         <Statusbar
           left={batchBusy
             ? <><span className="st-count"><b>{batchDone}</b> / {batchTotal} 准备中</span><span className="st-review">整批测算</span></>
-            : <><span className="st-count"><b>{wb.items.length}</b> 张照片</span>{selectedUids.length > 1
-              ? <span className="st-selected">已选 {selectedUids.length} 张</span>
-              : pendingFixCount > 0
-                ? <span className="st-review">{pendingFixCount} 张超出参考带</span>
-                : resultList.length
-                  ? <span className="st-ready"><b>{resultList.length}</b> 张已准备</span>
-                  : selected
-                    ? <span className="st-selected">已选规格</span>
-                    : <span className="st-idle">未选规格</span>}</>}
+            : <><span className="st-count"><b>{wb.items.length}</b> 张照片</span>{selectedUids.length > 1 ? <span className="st-review">已选 {selectedUids.length} 张</span> : <span className="st-review">{pendingFixCount > 0 ? `${pendingFixCount} 张超出参考带` : resultList.length ? `${resultList.length} 张已准备` : selected ? "已选规格" : "未选规格"}</span>}</>}
           center={<><Icon name="i-lock" /><span>本机处理</span><i className="sep" /><span>不上传</span></>}
           right={<><span>{picker.results.length} 条规格</span><i className="sep" /><span>{selected ? originBadgeText(selected.origin) : "待选"}</span></>}
         />
