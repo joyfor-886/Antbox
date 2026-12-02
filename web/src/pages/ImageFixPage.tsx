@@ -748,6 +748,7 @@ export function ImageFixPage() {
     <Shell
       eyebrow="本批文件 · 图片矫正"
       title={selected ? `第 ${selectedIndex + 1} 页 · ${selected.filename}` : "图片矫正"}
+      idle={ws.pages.length === 0}
       canvasFocus={canvasFocus}
       badge={
         selected ? (
@@ -800,7 +801,27 @@ export function ImageFixPage() {
         </div>
       ) : null}
 
-      {/* 空态即工作态的零数据版：四区骨架常驻，导入前后不换布局 */}
+      {ws.pages.length === 0 ? (
+        <section className="ab-idle-landing">
+          <div className="ab-idle-card">
+            <span className="ab-idle-icon"><Icon name="i-imagefix" /></span>
+            <h2>拖入图片或文件夹</h2>
+            <p>默认导入后自动找边；不需要矫正时，关掉「自动矫正」直接用原图。</p>
+            <div className="ab-idle-actions">
+              <button className="btn-confirm" type="button" onClick={pick} disabled={offline}>
+                <Icon name="i-plus" /><span>选择照片</span>
+              </button>
+              <button className="ab-idle-folder" type="button" onClick={pickFolder} disabled={offline}>
+                <Icon name="i-files" /><span>选择文件夹</span>
+              </button>
+            </div>
+            <label className="ab-idle-auto" title="关掉后导入即直接使用原图；仍可在页面上手动开始矫正">
+              <input type="checkbox" checked={ws.autoCorrect} onChange={(e) => ws.setAutoCorrect(e.target.checked)} />
+              <span>导入后自动矫正</span>
+            </label>
+          </div>
+        </section>
+      ) : (
       <>
       <FilePane
         label="本批文件"
@@ -1226,12 +1247,9 @@ export function ImageFixPage() {
           ) : (
             <div className="stage-empty">
               <Icon name="i-corners" />
-              <b>拖入图片，或从左边导入</b>
-              <span>导入后会先自动找边，拖四个角确认后再校正；不想要矫正时可在上方关掉「自动找边」。</span>
-              <div className="stage-empty-actions">
-                <button type="button" className="btn-secondary" onClick={pick} disabled={offline}>选择照片</button>
-                <button type="button" className="btn-secondary" onClick={pickFolder} disabled={offline}>选择文件夹</button>
-              </div>
+              <b>左边选一张照片</b>
+              <span>导入后会先自动找边，拖四个角确认后再校正。</span>
+              <button type="button" className="btn-secondary" onClick={pick} disabled={offline}>导入照片</button>
             </div>
           )}
         </div>
@@ -1757,6 +1775,7 @@ export function ImageFixPage() {
         )}
       </Inspector>
       </>
+      )}
       {ws.pendingRemoval ? (
         <div className="ab-undo-toast" role="status" aria-live="polite">
           <span className="ab-undo-toast-text">
