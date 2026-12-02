@@ -3702,7 +3702,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 }
 .ab-scope .ab-batch-bg-empty b { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .ab-scope .ab-batch-bg-empty span { font-size: 11px; color: var(--muted); }
-.ab-scope .ab-batch-bg-empty em { font-style: normal; font-size: 10px; color: var(--muted); opacity: 0.8; }
+.ab-scope .ab-batch-bg-empty em { font-style: normal; font-size: 11px; color: var(--muted); opacity: 0.8; }
 .ab-scope .ab-batch-bg-empty .ic { width: 22px; height: 22px; }
 .ab-scope .ab-batch-field {
   position: absolute;
@@ -3794,7 +3794,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-batch-text > span { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ab-scope .ab-batch-photo { width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #edf1ee; }
 .ab-scope .ab-batch-photo img { width: 100%; height: 100%; display: block; pointer-events: none; }
-.ab-scope .ab-batch-photo-empty { color: #7b8c86; font-size: 10px; pointer-events: none; }
+.ab-scope .ab-batch-photo-empty { color: #7b8c86; font-size: 11px; pointer-events: none; }
 .ab-scope .ab-batch-marquee {
   position: absolute;
   z-index: 4;
@@ -3876,7 +3876,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   border-radius: 999px;
   background: var(--surface-control);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3911,7 +3911,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   color: var(--ink-2);
 }
 .ab-scope .ab-batch-tpl-main b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 600; }
-.ab-scope .ab-batch-tpl-main span { font-size: 10.5px; color: var(--muted); }
+.ab-scope .ab-batch-tpl-main span { font-size: 11px; color: var(--muted); }
 .ab-scope .ab-batch-tpl-del {
   flex: none;
   width: 28px;
@@ -3989,9 +3989,9 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   border: 1px solid var(--line-2);
   background: var(--surface-control);
 }
-.ab-scope .ab-batch-map-head { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--muted); }
+.ab-scope .ab-batch-map-head { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
 .ab-scope .ab-batch-map-head .ic { width: 12px; height: 12px; }
-.ab-scope .ab-batch-map-head b { font-size: 10.5px; font-weight: 600; color: var(--ink-2); }
+.ab-scope .ab-batch-map-head b { font-size: 11px; font-weight: 600; color: var(--ink-2); }
 .ab-scope .ab-batch-map-head > span { margin-left: auto; color: var(--faint); font-size: 9.5px; }
 .ab-scope .ab-batch-map-row > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ab-scope .ab-batch-map-row > span > .ic { width: 12px; height: 12px; flex: none; color: var(--muted); }
@@ -4008,7 +4008,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-batch-advanced-toggle .ic { width: 14px; height: 14px; transition: transform 0.16s var(--ease); }
 .ab-scope .ab-batch-advanced-toggle .ic.is-open { transform: rotate(90deg); }
 .ab-scope .ab-batch-advanced { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
-.ab-scope .ab-batch-inline-hint { margin-left: 4px; font-style: normal; font-size: 10px; color: var(--faint); }
+.ab-scope .ab-batch-inline-hint { margin-left: 4px; font-style: normal; font-size: 11px; color: var(--faint); }
 .ab-scope .ab-batch-count.is-warn { color: var(--coral-text); background: var(--coral-bg); }
 .ab-scope .ab-batch-avatar {
   width: 24px;
@@ -4120,7 +4120,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-batch-record:hover { background: var(--surface-control-hover); }
 .ab-scope .ab-batch-record.is-on { border-color: var(--teal); background: var(--selected-bg, var(--teal-soft)); }
 .ab-scope .ab-batch-record b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500; }
-.ab-scope .ab-batch-record em { flex: none; font-style: normal; font-size: 10px; color: var(--muted); }
+.ab-scope .ab-batch-record em { flex: none; font-style: normal; font-size: 11px; color: var(--muted); }
 .ab-scope .ab-batch-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .ab-scope .ab-batch-dot.is-ready { background: var(--green); }
 .ab-scope .ab-batch-dot.is-missing { background: var(--coral); }
@@ -4174,9 +4174,9 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   color: var(--ink-2);
 }
 .ab-scope .ab-batch-exc-head b { font-size: 11.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ab-scope .ab-batch-exc-head em { flex: none; font-style: normal; font-size: 10.5px; color: var(--coral-text); }
+.ab-scope .ab-batch-exc-head em { flex: none; font-style: normal; font-size: 11px; color: var(--coral-text); }
 .ab-scope .ab-batch-exc-field { display: flex; flex-direction: column; gap: 4px; padding-top: 2px; }
-.ab-scope .ab-batch-exc-label { font-size: 10px; color: var(--muted); }
+.ab-scope .ab-batch-exc-label { font-size: 11px; color: var(--muted); }
 .ab-scope .ab-batch-exc-file {
   display: flex;
   align-items: center;
@@ -4402,7 +4402,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-batch-guide-line.is-margin { background: #d0603c; box-shadow: 0 0 4px rgba(208, 96, 60, .5); }
 .ab-scope .ab-batch-guide-badge {
   position: absolute; padding: 2px 6px; border-radius: 5px;
-  font-size: 10px; line-height: 1.4; font-weight: 600; white-space: nowrap;
+  font-size: 11px; line-height: 1.4; font-weight: 600; white-space: nowrap;
   font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums;
   background: rgba(18, 22, 21, .92); color: #f2f5f4;
   border: 1px solid rgba(255, 255, 255, .16);
@@ -4447,8 +4447,8 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 }
 .ab-scope .ab-batch-suggest-item > header { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ab-scope .ab-batch-suggest-item > header b { font-size: 12px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ab-scope .ab-batch-suggest-item > header em { font-style: normal; font-size: 10px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
-.ab-scope .ab-batch-suggest-item .ab-batch-suggest-meta { font-size: 10px; color: var(--muted); }
+.ab-scope .ab-batch-suggest-item > header em { font-style: normal; font-size: 11px; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.ab-scope .ab-batch-suggest-item .ab-batch-suggest-meta { font-size: 11px; color: var(--muted); }
 .ab-scope .ab-batch-suggest-item .ab-batch-suggest-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .ab-scope .ab-batch-suggest-item select {
   height: 24px; min-width: 0; flex: 1; padding: 0 6px; border-radius: 6px;
@@ -4557,7 +4557,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   border-radius: 999px;
   background: color-mix(in srgb, var(--teal) 14%, transparent);
   color: var(--teal-deep);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 15px;
   font-variant-numeric: tabular-nums;
@@ -4603,7 +4603,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--muted);
 }
 .ab-scope .ab-batch-table-preview {
@@ -4639,7 +4639,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   position: sticky;
   top: 0;
   z-index: 1;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--muted);
   background: color-mix(in srgb, var(--surface-control) 92%, var(--teal-soft));
