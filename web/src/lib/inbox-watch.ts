@@ -1,4 +1,4 @@
-import { unzipSync } from "fflate"
+import { unzip } from "fflate"
 
 export type InboxKind = "image" | "pdf" | "zip" | "office" | "other"
 
@@ -33,6 +33,10 @@ const HANDLE_KEY = "inbox"
 const IMPORTED_KEY = "ant:toolbox:inbox-imported:v1"
 const IMPORTED_LIMIT = 400
 const ZIP_MAX_BYTES = 64 * 1024 * 1024
+// 解压闸：64MB 高压缩 zip 可解出几十 GB 直接 OOM。按中央目录报的未压缩体积
+// 在 filter 里累计（fflate 在解压前调用 filter），超限整包拒收。
+const ZIP_MAX_EXPANDED_BYTES = 512 * 1024 * 1024
+const ZIP_MAX_ENTRIES = 300
 
 const IMAGE_EXT = new Set(["jpg", "jpeg", "png", "webp", "heic", "heif", "bmp", "tif", "tiff", "gif"])
 const OFFICE_EXT = new Set(["doc", "docx", "xls", "xlsx", "ppt", "pptx"])
@@ -189,9 +193,29 @@ function mimeFor(name: string): string {
 /** 本地解压 zip，只取图片/PDF；超限或内容为空时返回空数组。 */
 export async function expandInboxZip(file: File): Promise<File[]> {
   if (file.size > ZIP_MAX_BYTES) return []
+  const bytes = new Uint8Array(await file.arrayBuffer())
   let entries: Record<string, Uint8Array>
   try {
-    entries = unzipSync(new Uint8Array(await file.arrayBuffer()))
+    entries = await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
+      let total = 0
+      let count = 0
+      let over = false
+      unzip(bytes, {
+        filter: (info) => {
+          count += 1
+          total += info.originalSize
+          if (count > ZIP_MAX_ENTRIES || total > ZIP_MAX_EXPANDED_BYTES) {
+            over = true
+            return false
+          }
+          return true
+        },
+      }, (err, data) => {
+        if (err) reject(err)
+        else if (over) reject(new Error("zip 解压后超过上限"))
+        else resolve(data)
+      })
+    })
   } catch {
     return []
   }
@@ -205,7 +229,7 @@ export async function expandInboxZip(file: File): Promise<File[]> {
     const copy = new Uint8Array(data.byteLength)
     copy.set(data)
     out.push(new File([copy], name, { type: mimeFor(name) }))
-    if (out.length >= 300) break
+    if (out.length >= ZIP_MAX_ENTRIES) break
   }
   return out
 }
