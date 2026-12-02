@@ -150,7 +150,7 @@
 | imagefix | `toolbox.imagefix.dewarp_curves@1.0` | ready | 手动曲边拉直（Coons） |
 | imagefix | `toolbox.imagefix.split_spread@1.0` | ready | 书籍双页自动找中缝拆页，两半各自展平 |
 | imagefix | `toolbox.imagefix.erase_handwriting@1.0` | ready | 半自动手写擦除（笔刷 / 恢复 / 指印模式 / NS 填补） |
-| imagefix | `toolbox.imagefix.export_pdf@1.0` | ready | 版面归一 + A4 / Letter PDF |
+| imagefix | `toolbox.imagefix.export_pdf@1.0` | ready | 版面归一 + 标准纸（A3–A6/B5/B6/16K/Letter/Legal）或自定义尺寸 PDF；边距 0–30mm、文件缩放 25–200% |
 | imagefix | `toolbox.imagefix.export_sheets@1.0` | ready | 自定义纸张整版 PDF（拼版后入） |
 | imagefix | `toolbox.imagefix.scan@1` | not_implemented | 整页流水线编排 |
 | idphoto | `toolbox.idphoto.detect_face@1` | ready | YuNet 人脸框 + 5 关键点 |

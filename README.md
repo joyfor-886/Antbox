@@ -54,7 +54,7 @@ web/src/
 pack/            PyInstaller 与 assemble.py
 desktop/         Electron 本地演示壳
 samples/         可溯源样张与批量套打夹具
-docs/            UIUX.md、THIRD_PARTY_NOTICES.md
+docs/            UIUX.md、THIRD_PARTY_NOTICES.md、MODEL-LIBRARY.md
 ```
 
 ## 文档
@@ -62,6 +62,7 @@ docs/            UIUX.md、THIRD_PARTY_NOTICES.md
 - [ANTBOX.md](ANTBOX.md)：产品边界、HTTP 契约、能力清单、数据 / 打包 / 裁定。
 - [docs/UIUX.md](docs/UIUX.md)：UI/UX 底线与复用清单。
 - [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)：权重、依赖、样张许可与禁止清单。
+- [docs/MODEL-LIBRARY.md](docs/MODEL-LIBRARY.md)：逐环节推荐模型、本机可下载性、打包必需/备选/不出货定位。
 
 ## 硬约束
 
