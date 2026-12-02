@@ -18,6 +18,8 @@
 """
 
 import argparse
+import hashlib
+import json
 import os
 import shutil
 import sys
@@ -37,8 +39,9 @@ MANIFEST = {
          "why": "抠图默认档，26MB。缺了证件照换底不可用"},
         {"name": "face_detection_yunet_2023mar.onnx", "required": True,
          "why": "取景与眼区判定的人脸框/5 关键点，0.2MB。缺了取景体检降级为未识别"},
-        {"name": "birefnet-general-lite.onnx", "required": False,
-         "why": "可选：单张精修档 224MB，缺失不影响默认流程（走 rembg，认 U2NET_HOME）"},
+        {"name": "birefnet-general-lite.onnx", "required": False, "needs": "rembg",
+         "why": "可选：单张精修档 224MB，只在 rembg 档打包（ANTTOOLBOX_PACK_REMBG=1）时随包；"
+                "默认包不含 rembg，shipping 这枚权重只会白吃体积"},
     ],
     # imagefix 的权重都在 paths.EXPECTED_WEIGHTS["imagefix"] 有登记（geometry/quadmodel 自己
     # 调 register_expected_weights），清单与 status 端点说同一句话。
@@ -91,6 +94,9 @@ def assert_no_gpl_heif(dist):
                          "请用当前 pack/anttoolbox-kernel.spec 重新构建，别拿旧产物拼包。")
 
 MODULES = list(MANIFEST)
+
+# 与 spec 的 PACK_REMBG 同一开关：默认包不带 rembg 依赖链，birefnet 权重也不该白吃 224MB。
+PACK_REMBG = os.environ.get("ANTTOOLBOX_PACK_REMBG", "").strip() in ("1", "true", "yes")
 
 SELFTEST_BAT = """@echo off
 rem 自检：跑一份 /api/status 报告（不起服务），写进「自检结果.txt」并自动打开。
@@ -145,6 +151,11 @@ def copy_weights(dist, src_dirs, dry, report):
     for module, rows in MANIFEST.items():
         dst_dir = models / module
         for row in rows:
+            if row.get("needs") == "rembg" and not PACK_REMBG:
+                report["skipped"].append(
+                    (module, row["name"],
+                     "rembg 档未打包（ANTTOOLBOX_PACK_REMBG 未开），权重不随包"))
+                continue
             dst = dst_dir / row["name"]
             src = find_source(row["name"], module, src_dirs)
             if src is None:
@@ -245,6 +256,62 @@ def write_module_notes(models, dry):
             note.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def sweep_banned_anywhere(dist, dry, report):
+    """BANNED 是「出现在任何位置都不许出货」：清单目录之外（_internal、根目录、
+    手工塞进 dist 的副本）也一并扫掉并记账。"""
+    for path in sorted(dist.rglob("*")):
+        if not path.is_file() or path.name.lower() not in BANNED:
+            continue
+        rel = str(path.relative_to(dist))
+        if any(rel == r for r, _w in report["banned"]):
+            continue
+        report["banned"].append((rel, BANNED[path.name.lower()]))
+        if not dry:
+            path.unlink()
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_weights(dist, report):
+    """出包前的权重复核（P2-12）：清单里的权重必须有 provenance 旁证、sha256 对得上。
+    许可未核实只警示不拦 —— 法务闭环是 BANNED/MANIFEST 决策层的事，这里只保证
+    「包里是什么，旁证就说什么」。"""
+    models = dist / "models"
+    for module, rows in MANIFEST.items():
+        for row in rows:
+            if row.get("needs") == "rembg" and not PACK_REMBG:
+                continue
+            weight = models / module / row["name"]
+            if not weight.is_file():
+                continue                                   # 缺失由必需件检查负责
+            side = weight.with_name(f"{weight.name}.provenance.json")
+            if not side.is_file():
+                raise SystemExit(
+                    f"{module}/{row['name']} 缺少 provenance 旁证（{side.name}）："
+                    "把来源/许可/哈希补齐后重跑 assemble")
+            try:
+                meta = json.loads(side.read_text("utf-8"))
+            except (OSError, ValueError) as ex:
+                raise SystemExit(f"{side.name} 读不了：{ex}")
+            expected = str(meta.get("onnxSha256") or "").lower()
+            if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+                raise SystemExit(f"{side.name} 缺 onnxSha256（或不是 64 位十六进制）")
+            digest = _sha256(weight)
+            if digest != expected:
+                raise SystemExit(
+                    f"{module}/{row['name']} 的 sha256 与旁证不一致："
+                    f"{digest[:12]}… != {expected[:12]}…（包里的文件和台账不是同一份）")
+            license_ = str(meta.get("license") or "").strip()
+            if not license_ or license_.upper() == "UNVERIFIED":
+                report["license_unverified"].append((module, row["name"]))
+
+
 def pack_zip(dist, release, dry):
     release.mkdir(parents=True, exist_ok=True)
     zpath = release / f"{NAME}.zip"
@@ -287,10 +354,13 @@ def main(argv=None):
     src_dirs = source_dirs(args.weights_dir, use_defaults=not args.no_default_dirs)
     print("权重出处候选链：\n" + ("\n".join(f"  {d}" for d in src_dirs) or "  （空）"))
 
-    report = {"copied": [], "kept": [], "missing": [], "stale": [], "banned": [], "meta": []}
+    report = {"copied": [], "kept": [], "missing": [], "stale": [], "banned": [],
+              "skipped": [], "license_unverified": [], "meta": []}
     models = copy_weights(dist, src_dirs, args.dry_run, report)
     copy_model_meta(dist, src_dirs, args.dry_run, report)
     sweep_stale(models, args.dry_run, report)
+    sweep_banned_anywhere(dist, args.dry_run, report)
+    verify_weights(dist, report)
     write_module_notes(models, args.dry_run)
 
     for module, name, src, _old, size in report["copied"]:
@@ -301,6 +371,10 @@ def main(argv=None):
         print(f"删除下架权重 {rel} —— {why}")
     for rel, size in report["stale"]:
         print(f"删除清单外权重 {rel}  {size / 2**20:.0f} MB")
+    for module, name, why in report["skipped"]:
+        print(f"跳过权重 {module}/{name} —— {why}")
+    for module, name in report["license_unverified"]:
+        print(f"[许可未核实] {module}/{name} —— 旁证的 license 缺失或 UNVERIFIED（不拦出包，出货前需闭环）")
 
     required_missing = [(m, w) for m, w in report["missing"] if w["required"]]
     for m, w in report["missing"]:
