@@ -31,7 +31,52 @@ PDF_EXTS = {".pdf"}
 # §F1：超长边 > 12000px 的页标成「跳过」并给原因，不阻塞整批。
 MAX_LONG_SIDE = 12000
 
-PAGE_MM = {"a4": (210.0, 297.0), "letter": (215.9, 279.4)}
+# 标准纸（mm，竖版）。门店要按文件选纸：同一批里 A4/A5 混着打的场景很常见。
+# `16k` 取中国大 16 开 184×260（另有 185×260 等变体，真要那个尺寸用自定义）。
+PAGE_MM = {
+    "a3": (297.0, 420.0),
+    "a4": (210.0, 297.0),
+    "a5": (148.0, 210.0),
+    "a6": (105.0, 148.0),
+    "b5": (176.0, 250.0),
+    "b6": (125.0, 176.0),
+    "letter": (215.9, 279.4),
+    "legal": (215.9, 355.6),
+    "16k": (184.0, 260.0),
+}
+
+# 自定义纸的护栏：下限防呆，上限保护 compose 的画布内存（1000mm@300dpi ≈ 11811px 长边）。
+CUSTOM_MM_MIN, CUSTOM_MM_MAX = 50.0, 1000.0
+
+
+def resolve_page_mm(page) -> tuple[float, float]:
+    """纸张 → (宽mm, 高mm)。接受预设 id、`(w,h)` 序列或 `{"w_mm","h_mm"}` 对象。
+
+    ⚠️ 只负责**尺寸**，方向（横/纵）是调用方另传的 `landscape` —— 把两者混进一个
+    标识符里，就会出现「a4_landscape」这种谁都不认识的纸。
+    """
+    if isinstance(page, str):
+        key = page.strip().lower()
+        if key not in PAGE_MM:
+            raise ValueError(f"未知纸张：{page!r}（可选 {sorted(PAGE_MM)}，"
+                             f"或传 [宽mm, 高mm] 自定义）")
+        return PAGE_MM[key]
+    if isinstance(page, dict):
+        pair = (page.get("w_mm"), page.get("h_mm"))
+    elif isinstance(page, (list, tuple)) and len(page) == 2:
+        pair = page
+    else:
+        raise ValueError(f"纸张要么是预设 id，要么是 [宽mm, 高mm]，收到 {page!r}")
+    try:
+        w_mm, h_mm = float(pair[0]), float(pair[1])
+    except (TypeError, ValueError):
+        raise ValueError(f"自定义纸张宽高必须是数字，收到 {page!r}") from None
+    if not (CUSTOM_MM_MIN <= w_mm <= CUSTOM_MM_MAX and CUSTOM_MM_MIN <= h_mm <= CUSTOM_MM_MAX):
+        raise ValueError(f"自定义纸张要在 {CUSTOM_MM_MIN:.0f}–{CUSTOM_MM_MAX:.0f}mm，"
+                         f"收到 {w_mm}×{h_mm}")
+    return w_mm, h_mm
+
+
 MM_PER_IN = 25.4
 TARGET_DPI = 300                   # §F7：输出 300dpi
 OK_DPI = 250                       # 及以上：直接可印
@@ -54,7 +99,7 @@ class PrintEstimate:
 
     long_side: int
     short_side: int
-    page: str
+    page: object          # 预设 id 或 (宽mm, 高mm)
     target_dpi: int
     printable_dpi: float           # 旧文档口径：长边↔页面短边英寸(8.27in)；仅回显，不参与判级
     conservative_dpi: float        # §4.5 D-1 界面主数字：长边↔A4 长边英寸(11.69in)
@@ -68,7 +113,7 @@ class PrintEstimate:
 
 
 def printable_dpi(long_side: int, short_side: int | None = None, *,
-                  page: str = "a4", target_dpi: int = TARGET_DPI) -> PrintEstimate:
+                  page: object = "a4", target_dpi: int = TARGET_DPI) -> PrintEstimate:
     """按长边像素估算打印清晰度（§4.5 D-1）。
 
     两个口径都算出来、都保留，不许删：
@@ -82,18 +127,18 @@ def printable_dpi(long_side: int, short_side: int | None = None, *,
     `message` / `needs_long_side` 一律按 `conservative_dpi` 算：`needs_long_side`
     是达到 target_dpi 所需的**长边**像素 = 3508（不是 2480），字段名按冻结契约不变。
     """
-    if page not in PAGE_MM:
-        raise ValueError(f"未知纸张：{page}（可选 {sorted(PAGE_MM)}）")
-    w_mm, h_mm = PAGE_MM[page]
+    w_mm, h_mm = resolve_page_mm(page)
     short_in, long_in = w_mm / MM_PER_IN, h_mm / MM_PER_IN
     s = max(1, int(long_side))
     p_dpi = s / short_in
     c_dpi = s / long_in
-    # §4.5 D-1：达到 300dpi 需要 A4 **长边** 3508px；2480 是短边，不是长边。
+    # 文案要跟着纸走：A5 上印就别回「A4 打印清晰度足够」
+    label = page.strip().upper() if isinstance(page, str) else f"{w_mm:.0f}×{h_mm:.0f}mm"
+    # §4.5 D-1：达到 300dpi 需要该纸**长边**的像素（A4 是 3508；2480 是短边，不是长边）。
     needs = int(round(target_dpi * long_in))
     # §4.5 D-1：界面主数字、判级、文案一律用 conservative_dpi（几何口径）。
     if c_dpi >= OK_DPI:
-        level, msg = "good", f"约 {c_dpi:.0f} dpi，A4 打印清晰度足够"
+        level, msg = "good", f"约 {c_dpi:.0f} dpi，{label} 打印清晰度足够"
     elif c_dpi >= LOW_DPI:
         level, msg = "marginal", (f"约 {c_dpi:.0f} dpi，能出片但偏软；"
                                   f"要到 {target_dpi} dpi 需长边 ≥{needs}px")

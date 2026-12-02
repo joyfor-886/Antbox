@@ -55,12 +55,12 @@ def availability() -> dict:
             "detail": f"未找到 {WEIGHT_NAMES[0]}（可通过 {ENV_MODEL} 指定路径）",
         }
     plan = inference.detect_providers()
-    if not plan.ort_available:
+    if plan.tier == "none":
         return {
             "available": False,
             "model": str(p),
             "reason": "ORT_UNAVAILABLE",
-            "detail": plan.note or "onnxruntime 未安装",
+            "detail": (plan.reasons[0] if plan.reasons else None) or "onnxruntime 未安装",
         }
     return {"available": True, "model": str(p), "reason": None, "detail": None}
 
@@ -89,7 +89,10 @@ def _softmax(logits: np.ndarray, axis: int = 0) -> np.ndarray:
 
 
 def _infer_tile(sess, input_name: str, tile_rgb: np.ndarray, tile_h: int, tile_w: int) -> tuple[np.ndarray, np.ndarray | None]:
-    """对单块 tile_rgb 推理，返回 (handwriting_prob, printed_prob_or_none)。"""
+    """对单块 tile_rgb 推理，返回 (handwriting_prob, printed_prob_or_none)。
+
+    `sess` 是 `inference.open_model` 的封装（`run(feeds)` 只收一个字典），不是裸 onnxruntime 会话。
+    """
     h0, w0 = tile_rgb.shape[:2]
     if h0 != tile_h or w0 != tile_w:
         pad = np.full((tile_h, tile_w, 3), 255, dtype=np.uint8)
@@ -99,7 +102,7 @@ def _infer_tile(sess, input_name: str, tile_rgb: np.ndarray, tile_h: int, tile_w
         inp_img = tile_rgb
 
     x = (inp_img.astype(np.float32) / 255.0).transpose(2, 0, 1)[None]
-    raw = np.asarray(sess.run(None, {input_name: x})[0], dtype=np.float32)
+    raw = np.asarray(sess.run({input_name: x})[0], dtype=np.float32)
     if raw.ndim == 4:
         raw = raw[0]
     elif raw.ndim == 2:
@@ -138,12 +141,13 @@ def predict_masks(
         return {"applied": False, "reason": "WEIGHT_MISSING", "model": None}
 
     opened = inference.open_model(p, module=MODULE)
-    if not opened.ok or opened.session is None:
-        return {"applied": False, "reason": opened.reason or "LOAD_FAILED", "model": str(p)}
+    if not opened.ready:
+        plan = opened.provider
+        return {"applied": False,
+                "reason": "ORT_UNAVAILABLE" if plan is not None and plan.tier == "none" else "LOAD_FAILED",
+                "model": str(p), "detail": opened.info.detail}
 
-    sess = opened.session
-    inp_meta = sess.get_inputs()[0]
-    in_shape = inp_meta.shape
+    input_name, in_shape, _dtype = opened.info.inputs[0]
     tile_h = int(in_shape[2]) if len(in_shape) == 4 and isinstance(in_shape[2], int) and in_shape[2] >= 64 else DEFAULT_TILE
     tile_w = int(in_shape[3]) if len(in_shape) == 4 and isinstance(in_shape[3], int) and in_shape[3] >= 64 else DEFAULT_TILE
     stride_y = max(64, int(tile_h * 0.75))
@@ -162,7 +166,7 @@ def predict_masks(
         y1 = min(H, y0 + tile_h)
         for x0 in _tile_starts(W, tile_w, stride_x):
             x1 = min(W, x0 + tile_w)
-            hw_tile, pr_tile = _infer_tile(sess, inp_meta.name, arr[y0:y1, x0:x1], tile_h, tile_w)
+            hw_tile, pr_tile = _infer_tile(opened, input_name, arr[y0:y1, x0:x1], tile_h, tile_w)
             win = _hann2d(y1 - y0, x1 - x0)
             hw_acc[y0:y1, x0:x1] += hw_tile * win
             w_acc[y0:y1, x0:x1] += win

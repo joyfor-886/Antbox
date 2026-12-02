@@ -47,7 +47,9 @@ REASON_EDGE_NOT_FOUND = "EDGE_NOT_FOUND"
 REASON_LOW_CONFIDENCE = "LOW_CONFIDENCE"
 REASON_GEOMETRY_CHECK = "GEOMETRY_CHECK"      # 见模块 docstring：契约之外多给的第三个值
 
-PAPERS = ("a4", "letter")                     # 与 shared.imageio.PAGE_MM 同表
+# 导出可选的纸张预设，与共享纸表同源（2026-12-01 起含 a3…16k/letter/legal）。
+# 注意别和 geometry/curves 的 `PAPERS = ("auto","a4")` 混了：那两个说的是裁切后的画幅比例。
+EXPORT_PAPERS = tuple(sorted(imageio.PAGE_MM))
 FITS = ("contain", "stretch")
 
 
@@ -1115,11 +1117,14 @@ def _handles(input: dict) -> list:
 
 
 def _layout(input: dict) -> dict:
-    """`{"paper","margin_mm","fit","filename"}`。默认 a4 / 10mm / contain。
+    """`{"paper","margin_mm","fit","filename"}`。默认 a4 / 3mm / contain。
 
-    ⚠️ 冻结契约的示例值 `margin_mm: 12` **超出 §F7 规定的可调区间 0–10mm**
-    （`shared/pdf.py:MARGIN_MAX_MM`，那里明写「越界就报错：静默钳值会让人以为边距生效了」）。
-    内核按合同如实拒绝而不是替页面悄悄夹到 10，越界的请求该由调用方改。
+    `paper` 可以是预设 id（`a3/a4/a5/a6/b5/b6/16k/letter/legal` 之一），
+    也可以是 `[宽mm, 高mm]` 或 `{"w_mm","h_mm"}` 的自定义尺寸（50–1000mm）。
+
+    ⚠️ 冻结契约的示例值 `margin_mm: 12` 原先**超出 §F7 规定的可调区间 0–10mm**；
+    §F7 已于 2026-12-01 放宽到 0–30mm（A5/16K 装订留白要得下），越界仍如实拒绝
+    而不是替页面悄悄夹值。
     """
     raw = input.get("layout")
     if raw is None:
@@ -1127,10 +1132,20 @@ def _layout(input: dict) -> dict:
     if not isinstance(raw, dict):
         raise KernelError("BAD_REQUEST", "layout 必须是对象 "
                           "{paper, margin_mm, fit, filename}", retryable=False)
-    paper = str(raw.get("paper") or "a4").strip().lower()
-    if paper not in PAPERS:
+    paper_raw = raw.get("paper") or "a4"
+    try:
+        if isinstance(paper_raw, str):
+            paper = paper_raw.strip().lower()
+            if paper not in imageio.PAGE_MM:
+                raise ValueError(f"未知纸张 {paper_raw!r}")
+        else:
+            paper = imageio.resolve_page_mm(paper_raw)
+    except ValueError as ex:
         raise KernelError("BAD_REQUEST",
-                          f"paper 只能是 {PAPERS}，收到 {raw.get('paper')!r}", retryable=False)
+                          f"paper 只能是 {list(EXPORT_PAPERS)} 之一，或 [宽mm, 高mm] "
+                          f"自定义尺寸（50–1000mm）；收到 {paper_raw!r}（{ex}）",
+                          retryable=False,
+                          details={"allowed": list(EXPORT_PAPERS)}) from None
     fit = str(raw.get("fit") or "contain").strip().lower()
     if fit not in FITS:
         raise KernelError("BAD_REQUEST",
@@ -1155,7 +1170,19 @@ def _layout(input: dict) -> dict:
                 "要更大边距请先改 §F7 的区间并同步界面",
                 retryable=False,
                 details={"allowed": [pdf.MARGIN_MIN_MM, pdf.MARGIN_MAX_MM]})
-    return {"paper": paper, "margin_mm": margin, "fit": fit,
+    scale_raw = raw.get("scale", 1.0)
+    try:
+        scale = float(scale_raw)
+    except (TypeError, ValueError):
+        raise KernelError("BAD_REQUEST", f"scale 要一个数字，收到 {scale_raw!r}",
+                          retryable=False) from None
+    if not (pdf.SCALE_MIN <= scale <= pdf.SCALE_MAX):
+        raise KernelError(
+            "BAD_REQUEST",
+            f"scale 要在 {pdf.SCALE_MIN}–{pdf.SCALE_MAX} 之间（1 = 适应可印区，"
+            f">1 是放大并裁边），收到 {scale}",
+            retryable=False, details={"allowed": [pdf.SCALE_MIN, pdf.SCALE_MAX]})
+    return {"paper": paper, "margin_mm": margin, "fit": fit, "scale": scale,
             "filename": _safe_filename(raw.get("filename"))}
 
 
@@ -1190,6 +1217,7 @@ def export_pdf(ctx, input: dict) -> dict:
     stored_list = [ctx.resolve_stored(h) for h in handles]
     layout = _layout(input)
     paper, margin_mm, fit = layout["paper"], layout["margin_mm"], layout["fit"]
+    scale = layout["scale"]
     filename = layout["filename"] or pdf.out_name("试卷", index=1)
 
     # dpi 按**源内容**算：stretch 只是把像素插值铺满，分辨率不会因为拉伸而变高。
@@ -1228,7 +1256,8 @@ def export_pdf(ctx, input: dict) -> dict:
     out_file = _tmp_path(".pdf")
     try:
         made = pdf.export(_iter_pages(), out_file, page=paper, dpi=imageio.TARGET_DPI,
-                          margin_mm=margin_mm, orientation="keep", title=filename)
+                          margin_mm=margin_mm, orientation="keep", title=filename,
+                          scale=scale)
         handle = ctx.put_artifact(out_file, filename=filename, mime="application/pdf",
                                   module=MODULE)
     except Exception:
@@ -1245,7 +1274,7 @@ def export_pdf(ctx, input: dict) -> dict:
         "conservative_dpi": worst["conservative_dpi"],
         "printable_dpi": worst["printable_dpi"],
         "layout": {"paper": paper, "margin_mm": margin_mm, "fit": fit,
-                   "dpi": imageio.TARGET_DPI},
+                   "scale": scale, "dpi": imageio.TARGET_DPI},
         "limited_by_page": worst["page"],
         "pages_detail": per_page,
         "placements": made["placements"],
@@ -1340,12 +1369,13 @@ def export_sheets(ctx, input: dict) -> dict:
 
 # ── 注册 ───────────────────────────────────────────────────────────────────
 def register(reg: Registry) -> None:
-    from kernel.engine.imagefix import geometry, quadmodel
+    from kernel.engine.imagefix import geometry, quadmodel, shadow_model
 
     # 权重清单登记给底座（§4.3「缺哪个、放哪儿」）；engine 自己的注释就说了
     # 「副作用留给主线在装配 capability 时显式调用」，接线这一刻正是那个时刻。
     geometry.register_expected_weights()
     quadmodel.register_expected_weights()
+    shadow_model.register_expected_weights()
 
     reg.add(name="toolbox.imagefix.detect", version="1.0", module=MODULE,
             title="找边 + 四角检出（含几何自检）", handler=detect, weights=(),
@@ -1378,12 +1408,14 @@ def register(reg: Registry) -> None:
             note="已接线 geometry.rectify：自动角与手动角共用同一个几何自检（C-4 裁定 3），"
                  "判疑照出成品但带 NEEDS_REVIEW，由 C-1 拦送印；dpi 按成品长边估算，不谎报 300")
     reg.add(name="toolbox.imagefix.export_pdf", version="1.0", module=MODULE,
-            title="版面归一 + A4/Letter PDF 导出", handler=export_pdf, weights=(),
+            title="版面归一 + 标准/自定义纸张 PDF 导出", handler=export_pdf, weights=(),
             input={"images": "[句柄, …]（顺序即页序）",
-                   "layout": "{paper: a4|letter, margin_mm: 0–10, "
+                   "layout": "{paper: " + "|".join(EXPORT_PAPERS) +
+                             " 或 [宽mm, 高mm] 自定义（50–1000）, margin_mm: 0–30, "
                              "fit: contain|stretch, filename: 可选}"},
             note="已接线 shared/pdf.export（/Contents 裸流 bug 已修）；D-1：主数字报 "
-                 "conservative_dpi，printable_dpi 一并回显，按最差那页算")
+                 "conservative_dpi，printable_dpi 一并回显，按最差那页算；"
+                 "边距 2026-12-01 由 0–10 放宽到 0–30（A5/16K 装订留白）")
     reg.add(name="toolbox.imagefix.export_sheets", version="1.0", module=MODULE,
             title="自定义纸张整版 PDF（拼版后入）", handler=export_sheets, weights=(),
             input={"images": "[整版图句柄, …]（按 page_mm@300dpi 预先拼好）",
@@ -1446,11 +1478,16 @@ def register(reg: Registry) -> None:
             title="彩色/黑白判定 + 分路增强", handler=classify_enhance, weights=(),
             input={"image": "句柄",
                    "mode": "auto|color|gray|bw|white|shadow|contrast（默认 auto）",
-                   "params": "可选 {shadow,contrast,white,bw}，各 0–100；缺省按档取历史默认"},
+                   "params": "可选 {shadow,contrast,white,bw}，各 0–100；缺省按档取历史默认",
+                   "deshadow_ai": "off（默认）|auto|force|bool；auto/true 走 DocShadow-ONNX 低频增益场，"
+                                  "权重不在时 auto 回退经典档、force 报 WEIGHT_MISSING"},
             note="已接线 kernel/engine/imagefix/color.py：背景估计去阴影 + 黑/白点拉伸；"
                  "auto 只在彩色/灰度分路，bw 必须显式选择（C-3）；white=灰世界白平衡、"
                  "shadow=强去阴影、contrast=高对比，三档都是显式预设；params 滑杆中点 50 "
-                 "与无参数历史观感逐位等价；无模型（§6.8）")
+                 "与无参数历史观感逐位等价；deshadow_ai=auto/force 时前置 "
+                 "kernel/engine/imagefix/shadow_model.py（DocShadow-ONNX，BYOM：权重需自备或在"
+                 "「设置 → 本地模型」安装），命中时 metrics.background_method=docshadow_onnx、"
+                 "metrics.deshadow_ai.applied=true，缺席时回退 guided_filter 并在 metrics 里给原因")
 
     # state=ready：C-2 五件配套已齐（涂抹/恢复笔刷 + 单页撤销 + 擦除前后分别导出 + 原图不覆盖）。
     # 早先是 partial（当时 web 侧只有四角手柄、缺配套），2026-11-07 补齐后升 ready。

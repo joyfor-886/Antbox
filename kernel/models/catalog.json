@@ -191,13 +191,19 @@
       "scale": 1,
       "license": "Research / Check Upstream",
       "commercialUse": "unknown",
-      "licenseNote": "CXH-Research/DocShadow-SD7K（ICCV），商用前请核查上游仓库与 SD7K 数据集许可；可通过 ANTTOOLBOX_DOCSHADOW_MODEL 或 models/imagefix/docshadow.onnx 加载。",
-      "sourceUrl": "https://github.com/CXH-Research/DocShadow-SD7K",
+      "licenseNote": "算法与权重出处是 CXH-Research/DocShadow-SD7K（ICCV 研究代码，未见商用授权原文）；可直接下载的 ONNX 由 fabio-sim/DocShadow-ONNX-TensorRT 导出（该仓库 MIT，但不等于权重可商用）。商用前请核查上游与 SD7K 数据集条款。可通过 ANTTOOLBOX_DOCSHADOW_MODEL 指定路径、在「设置 → 本地模型」安装，或放到 models/imagefix/docshadow.onnx。",
+      "sourceUrl": "https://github.com/fabio-sim/DocShadow-ONNX-TensorRT/releases/tag/v1.0.0",
       "mirrorUrl": "",
-      "files": [],
-      "installable": false,
+      "files": [
+        {
+          "name": "docshadow.onnx",
+          "bytes": 120041674,
+          "sha256": "8c09b9320a0fb3c53806cdf9cb8410b3706c77caed81f4ec1cb0bf2cbd14b049"
+        }
+      ],
+      "installable": true,
       "recommended": false,
-      "warning": "当前只登记元数据与推理契约，未绑定固定 SHA256；需自备导出的 ONNX 权重。",
+      "warning": "对应 release v1.0.0 的 `docshadow_sd7k.onnx`（120,041,674 字节）：同一 release 还挂着 jung / kligler 两枚按上游三个 checkpoint 命名的变体，体积相同。想用另两枚或自导件，请放到 models/imagefix/docshadow.onnx 或走「自定义模型」，别改这一条的指纹。国内直连 release 资源会卡在握手，可用 gh-proxy 前缀取全量（见 docs/MODEL-LIBRARY.md §4）。",
       "notes": "采用低频光照增益场上采样重建，抹除硬阴影同时保留原图 4K 文字锐度。"
     }
   ]

@@ -497,17 +497,36 @@ def test_export_pdf_stretch_fills_the_box_but_does_not_invent_resolution(ctx):
     assert out["printable_dpi"] == est.printable_dpi
 
 
-def test_export_pdf_margin_outside_f7_range_is_refused_not_clamped(ctx):
-    """§F7 的区间是 0–10mm。**冻结契约的示例值 12 在这儿会撞车** ——
-    内核如实拒绝并说明区间，绝不静默夹到 10（那样界面会以为 12mm 生效了）。"""
+def test_export_pdf_margin_range_is_0_to_30_and_outside_is_refused_not_clamped(ctx):
+    """§F7 自 2026-12-01 放宽到 0–30mm：A5/16K 的装订留白要得下。
+
+    12mm（当年冻结契约的示例值）现在必须**真的生效**；越界仍然如实拒绝、
+    绝不静默夹到 30（那样界面会以为 40mm 生效了）。
+    """
     h = _rectified_handle(ctx)
-    err = expect_error(ctx, EXPORT, {"images": [h], "layout": {"margin_mm": 12}})
+    ok = call(ctx, EXPORT, {"images": [h], "layout": {"margin_mm": 12}})
+    assert ok["layout"]["margin_mm"] == 12 and ok["pages"] == 1
+
+    err = expect_error(ctx, EXPORT, {"images": [h], "layout": {"margin_mm": 40}})
     assert err.code == "BAD_REQUEST"
-    assert "§F7" in err.message and "0.0–10.0" in err.message
-    assert err.details["allowed"] == [0.0, 10.0]
+    assert "§F7" in err.message and "0.0–30.0" in err.message
+    assert err.details["allowed"] == [0.0, 30.0]
 
 
-@pytest.mark.parametrize("layout,msg", [({"paper": "legal"}, "paper"),
+def test_export_pdf_accepts_custom_paper_size(ctx):
+    h = _rectified_handle(ctx)
+    out = call(ctx, EXPORT, {"images": [h],
+                             "layout": {"paper": [148, 210], "margin_mm": 5, "fit": "contain"}})
+    pl = out["placements"][0][0]
+    assert pl["canvas"] == [1748, 2480], "A5@300dpi 应是 1748×2480"
+    assert pl["inside"] is True
+    assert list(out["layout"]["paper"]) == [148.0, 210.0]
+
+    err = expect_error(ctx, EXPORT, {"images": [h], "layout": {"paper": [10, 210]}})
+    assert err.code == "BAD_REQUEST" and "50" in err.message
+
+
+@pytest.mark.parametrize("layout,msg", [({"paper": "a7"}, "paper"),
                                         ({"fit": "squish"}, "fit"),
                                         ({"margin_mm": "宽"}, "margin_mm")])
 def test_export_pdf_bad_layout_fields_are_bad_request(ctx, layout, msg):
@@ -1163,3 +1182,17 @@ def test_detect_then_rectify_then_pdf_over_http(live):
     assert pdf["ok"] is True, pdf
     assert pdf["data"]["pages"] == 1 and pdf["data"]["bytes"] > 1000
     assert st.resolve(pdf["data"]["result"]["id"]).path.is_file()
+
+
+def test_export_pdf_honors_scale_and_rejects_out_of_range(ctx):
+    """文件在纸上的大小：0.25–2.0；scale<1 的放置矩形必须真的更小，越界如实拒绝。"""
+    h = _rectified_handle(ctx)
+    full = call(ctx, EXPORT, {"images": [h], "layout": {"scale": 1}})
+    small = call(ctx, EXPORT, {"images": [h], "layout": {"scale": 0.5}})
+    assert small["layout"]["scale"] == 0.5
+    fw = full["placements"][0][0]["rect"][2]
+    sw = small["placements"][0][0]["rect"][2]
+    assert abs(sw / fw - 0.5) < 0.02, f"scale 没进版面：{sw}/{fw}"
+
+    err = expect_error(ctx, EXPORT, {"images": [h], "layout": {"scale": 3}})
+    assert err.code == "BAD_REQUEST" and "scale" in err.message

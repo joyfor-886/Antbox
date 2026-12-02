@@ -82,6 +82,8 @@ def weight_candidates(name: str, module: str | None = None) -> list[Path]:
 
     三处查找是 idphoto `matting.weight_path` 的既有行为（同一份权重可能平铺在
     models/、挂在 models/idphoto/、或躺在 ~/.u2net），别简化成一处。
+    「设置 → 本地模型」的安装件不在这条链里：它按模型 id 分目录，
+    由各自的引擎模块（如 `shadow_model`）走 `model_registry.resolve` 取。
     """
     stem = Path(name).name.lower()
     out = [models_dir(module) / stem]
@@ -103,6 +105,16 @@ def weight_path(name: str, module: str | None = None) -> Path | None:
     return None
 
 
+def _installed_weight_path(name: str) -> Path | None:
+    """安装件兜底：`models/user/<id>/<name>`。`weights_status` 只用它对齐「装好 vs 未就绪」两个口径。"""
+    try:
+        from kernel.shared import model_registry
+
+        return model_registry.installed_path_for(name)
+    except Exception:
+        return None
+
+
 def weights_status(module: str | None = None,
                    expected: dict[str, list[tuple[str, str]]] | None = None) -> list[dict]:
     """权重就绪情况。**永远不抛异常**，缺文件只是 ready=False 的一条记录。"""
@@ -111,7 +123,7 @@ def weights_status(module: str | None = None,
     rows: list[dict] = []
     for m in mods:
         for fname, why in table.get(m, []):
-            found = weight_path(fname, m)
+            found = weight_path(fname, m) or _installed_weight_path(fname)
             rows.append({
                 "module": m,
                 "weight": fname,

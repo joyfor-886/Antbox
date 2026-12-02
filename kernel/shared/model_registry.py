@@ -184,6 +184,27 @@ def scan_installed() -> list[dict]:
     return out
 
 
+def installed_path_for(filename: str) -> Path | None:
+    """按文件名在**已安装模型**里找路径；找不到返回 None，不抛异常。
+
+    给装机自检（`paths.weights_status`）兜这一层：按 id 分目录的安装件不在
+    `weight_candidates` 的扁平链里，不查它就会同时出现「界面上已经装好」和
+    「状态端点说这个权重不在」两个相反结论。
+    """
+    stem = str(filename or "").strip().lower()
+    if not stem:
+        return None
+    root = user_root(create=False)
+    for record in scan_installed():
+        for entry in record.get("files") or []:
+            if str(entry.get("name") or "").lower() != stem:
+                continue
+            candidate = root / str(record.get("id") or "") / stem
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def report(catalog_file: Path | None = None) -> dict:
     catalog, error = _load_catalog(catalog_file)
     installed = {m["id"]: m for m in scan_installed()}

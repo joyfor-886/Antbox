@@ -65,20 +65,20 @@ def test_aspect_ratio_is_preserved_not_stretched():
 
 
 def test_margin_bounds_reject_out_of_range():
-    """§F7 可调 0–10mm：越界要报错，静默钳值会让人以为边距生效了。"""
-    for bad in (-1, 10.5, 30):
+    """§F7 自 2026-12-01 放宽到 0–30mm：越界要报错，静默钳值会让人以为边距生效了。"""
+    for bad in (-1, 30.5, 40):
         with pytest.raises(ValueError):
             pdf.compose_page(_content(800, 800), margin_mm=bad)
     pdf.compose_page(_content(800, 800), margin_mm=0)
-    pdf.compose_page(_content(800, 800), margin_mm=10)
+    pdf.compose_page(_content(800, 800), margin_mm=30)
 
 
 def test_margin_extremes_still_produce_a_usable_page():
-    """0mm 与 10mm 是 §F7 的两个端点：端点上仍要出得来图，且边距值如实反映在矩形里。"""
+    """0mm 与 30mm 是 §F7 的两个端点：端点上仍要出得来图，且边距值如实反映在矩形里。"""
     _, tight = pdf.compose_page(_content(500, 500), dpi=72, margin_mm=0)
     assert tight.margin == 0 and tight.inside()
-    _, wide = pdf.compose_page(_content(500, 500), dpi=72, margin_mm=10)
-    assert wide.margin == round(10 / pdf.MM_PER_IN * 72) and wide.inside()
+    _, wide = pdf.compose_page(_content(500, 500), dpi=72, margin_mm=30)
+    assert wide.margin == round(30 / pdf.MM_PER_IN * 72) and wide.inside()
 
 
 def test_orientation_keep_does_not_rotate():
@@ -275,3 +275,51 @@ def test_to_pdf_custom_page_mm_writes_media_box(tmp_path):
 def test_to_pdf_custom_page_mm_rejects_out_of_range(tmp_path):
     with pytest.raises(ValueError):
         pdf.to_pdf([_content(100, 100)], tmp_path / "bad.pdf", page_mm=(5.0, 100.0))
+
+
+# ---------- 标准纸扩展 / 自定义尺寸 / 文件缩放 ----------
+
+def test_preset_sizes_are_mm_accurate():
+    assert pdf.page_px("a5", 300) == (1748, 2480)
+    assert pdf.page_px("a3", 300) == (3508, 4961)
+    assert pdf.page_px((148.0, 210.0), 300) == (1748, 2480), "自定义尺寸要和同尺寸预设一致"
+
+
+def test_custom_page_size_is_validated():
+    with pytest.raises(ValueError, match="50"):
+        pdf.compose_page(_content(800, 800), page=(10, 210))
+    with pytest.raises(ValueError, match="未知纸张"):
+        pdf.compose_page(_content(800, 800), page="a7")
+    canvas, pl = pdf.compose_page(_content(800, 800), page={"w_mm": 148, "h_mm": 210}, dpi=300)
+    assert pl.canvas == (1748, 2480)
+
+
+def test_scale_shrinks_inside_the_printable_box():
+    """scale<1 = 文件缩小留白：放置矩形按比例变小、仍居中、仍守边距。"""
+    _, full = pdf.compose_page(_content(1200, 1600), page="a4", dpi=300, margin_mm=0)
+    _, half = pdf.compose_page(_content(1200, 1600), page="a4", dpi=300, margin_mm=0, scale=0.5)
+    fx, fy, fw, fh = full.rect
+    hx, hy, hw, hh = half.rect
+    assert abs(hw / fw - 0.5) < 0.01 and abs(hh / fh - 0.5) < 0.01
+    assert abs((hx + hw / 2) - (fx + fw / 2)) <= 1 and abs((hy + hh / 2) - (fy + fh / 2)) <= 1
+    assert half.inside() is True
+
+
+def test_scale_above_one_enlarges_and_reports_the_crop():
+    """scale>1 = 放大裁边：必须真的变大，且 inside() 如实报 False（界面据此提示会裁到内容）。
+
+    用一张 100% 恰好铺满可印区的图（2400×3400 @300dpi ≈ A4 内沿）放大 1.2 倍，
+    它一定越界；小图放大后可能仍装得下，那不算裁切 —— 判据看的是与可印区的关系，不是倍数。
+    """
+    _, big = pdf.compose_page(_content(2400, 3400), page="a4", dpi=300, margin_mm=0, scale=1.2)
+    _, one = pdf.compose_page(_content(2400, 3400), page="a4", dpi=300, margin_mm=0)
+    assert abs(big.rect[2] / one.rect[2] - 1.2) < 0.01
+    assert big.inside() is False, "放大到超出可印区却不报裁切，就是在静默切内容"
+
+
+def test_scale_bounds_are_enforced():
+    for bad in (0.1, 3.0):
+        with pytest.raises(ValueError):
+            pdf.compose_page(_content(400, 600), scale=bad)
+    pdf.compose_page(_content(400, 600), scale=pdf.SCALE_MIN)
+    pdf.compose_page(_content(400, 600), scale=pdf.SCALE_MAX)

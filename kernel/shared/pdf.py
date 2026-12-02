@@ -19,31 +19,43 @@ from kernel.shared import imageio
 
 MM_PER_IN = 25.4
 PT_PER_MM = 72.0 / MM_PER_IN               # 1mm = 2.8346pt：PDF 页面尺寸以 pt 计
-PAGE_MM = dict(imageio.PAGE_MM)            # a4 / letter，与 imageio 共用同一张表
+PAGE_MM = dict(imageio.PAGE_MM)            # 与 imageio 共用同一张标准纸表（a3…16k/letter/legal）
 DEFAULT_DPI = imageio.TARGET_DPI           # 300dpi（§F7）
 DEFAULT_MARGIN_MM = 3.0
-MARGIN_MIN_MM, MARGIN_MAX_MM = 0.0, 10.0   # §F7：可调 0–10mm
+# 2026-12-01 由 0–10 放宽到 0–30：A5/16K 这类小纸装订留白经常要 15–20mm，
+# 10mm 的上限会把「按文件选纸」这件事堵死。仍然越界即报错，不静默夹值。
+MARGIN_MIN_MM, MARGIN_MAX_MM = 0.0, 30.0
 NUP_CHOICES = (1, 2)
+# 文件在纸上的大小：1.0 = 适应可印区。>1 是显式放大 + 裁边（placements 会如实报 inside=False）。
+SCALE_MIN, SCALE_MAX = 0.25, 2.0
 
 
-def page_px(page: str = "a4", dpi: int = DEFAULT_DPI, *, landscape: bool = False) -> tuple[int, int]:
-    """页面的像素尺寸；A4@300dpi 竖版 = 2480×3508。"""
-    if page not in PAGE_MM:
-        raise ValueError(f"未知纸张：{page}（可选 {sorted(PAGE_MM)}）")
-    w_mm, h_mm = PAGE_MM[page]
+def check_scale(scale: float = 1.0) -> float:
+    s = float(scale)
+    if not (SCALE_MIN <= s <= SCALE_MAX):
+        raise ValueError(f"缩放要在 {SCALE_MIN}–{SCALE_MAX} 之间，收到 {scale}")
+    return s
+
+
+def page_px(page: object = "a4", dpi: int = DEFAULT_DPI, *, landscape: bool = False) -> tuple[int, int]:
+    """页面的像素尺寸；A4@300dpi 竖版 = 2480×3508。
+
+    `page` 接受预设 id 或 `(宽mm, 高mm)` 自定义尺寸（解析与护栏在 `imageio.resolve_page_mm`）。
+    """
+    w_mm, h_mm = imageio.resolve_page_mm(page)
     w = int(round(w_mm / MM_PER_IN * dpi))
     h = int(round(h_mm / MM_PER_IN * dpi))
     return (h, w) if landscape else (w, h)
 
 
-def page_pt(page: str = "a4", *, landscape: bool = False) -> tuple[float, float]:
-    w_mm, h_mm = PAGE_MM[page]
+def page_pt(page: object = "a4", *, landscape: bool = False) -> tuple[float, float]:
+    w_mm, h_mm = imageio.resolve_page_mm(page)
     w, h = round(w_mm * PT_PER_MM, 2), round(h_mm * PT_PER_MM, 2)
     return (h, w) if landscape else (w, h)
 
 
 def check_margin(margin_mm: float) -> float:
-    """安全边距限定 0–10mm（§F7）。越界就报错：静默钳值会让人以为边距生效了。"""
+    """安全边距限定 0–30mm（§F7 2026-12-01 放宽）。越界就报错：静默钳值会让人以为边距生效了。"""
     m = float(margin_mm)
     if not (MARGIN_MIN_MM <= m <= MARGIN_MAX_MM):
         raise ValueError(f"安全边距要在 {MARGIN_MIN_MM}–{MARGIN_MAX_MM}mm 之间，收到 {margin_mm}")
@@ -88,12 +100,39 @@ def _as_rgb(arr) -> np.ndarray:
     return a[:, :, :3] if a.shape[2] == 4 else a
 
 
-def compose_page(rgb, *, page: str = "a4", dpi: int = DEFAULT_DPI,
-                 margin_mm: float = DEFAULT_MARGIN_MM,
-                 orientation: str = "keep") -> tuple[np.ndarray, Placement]:
-    """把一页内容按**原始长宽比**贴到白底页面：不拉伸填满、只缩不放、四周留安全边距。
+def _fit_scaled(arr: np.ndarray, box_w: int, box_h: int, scale: float) -> tuple[np.ndarray, int, int]:
+    """按 box 的 100% 适应尺寸再乘 scale 缩放；只缩不放是 s=1 的默认行为。"""
+    h, w = arr.shape[:2]
+    base = min(1.0, box_w / w, box_h / h)
+    out_w = max(1, int(round(w * base * scale)))
+    out_h = max(1, int(round(h * base * scale)))
+    if out_w == w and out_h == h:
+        return arr, out_w, out_h
+    import cv2
+    img = cv2.resize(arr, (out_w, out_h),
+                     interpolation=cv2.INTER_AREA if out_w < w else cv2.INTER_CUBIC)
+    return img, out_w, out_h
 
-    这里**一律不旋转、不放大**。方向纠正（§F5）与分辨率提升都是 engine 的事，
+
+def _paste_clipped(canvas: np.ndarray, img: np.ndarray, x: int, y: int) -> None:
+    """把 img 贴到 (x, y)；越出画布的部分裁掉（scale>1 的放大就是这样裁边的）。"""
+    ch, cw = canvas.shape[:2]
+    ih, iw = img.shape[:2]
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(cw, x + iw), min(ch, y + ih)
+    if x1 > x0 and y1 > y0:
+        canvas[y0:y1, x0:x1] = img[y0 - y:y0 - y + (y1 - y0), x0 - x:x0 - x + (x1 - x0)]
+
+
+def compose_page(rgb, *, page: object = "a4", dpi: int = DEFAULT_DPI,
+                 margin_mm: float = DEFAULT_MARGIN_MM,
+                 orientation: str = "keep", scale: float = 1.0) -> tuple[np.ndarray, Placement]:
+    """把一页内容按**原始长宽比**贴到白底页面：不拉伸填满、四周留安全边距。
+
+    默认只缩不放（§F7）；显式 `scale` 是「文件在纸上大小」：1.0 = 适应可印区，
+    <1 缩小留白，>1 放大并裁边 —— 裁掉多少由 `Placement.inside()`/`cropped` 如实报。
+
+    这里**一律不旋转**。方向纠正（§F5）与分辨率提升都是 engine 的事，
     底座擅自转方向会让「预览所见即所打」变成「预览和被打的东西不是同一张」。
 
     `orientation`：
@@ -102,6 +141,7 @@ def compose_page(rgb, *, page: str = "a4", dpi: int = DEFAULT_DPI,
       portrait / landscape  强制按该方向排版。
     """
     m = check_margin(margin_mm)
+    s = check_scale(scale)
     arr = _as_rgb(rgb)
     src_h, src_w = arr.shape[:2]
     if min(src_h, src_w) < 1:
@@ -125,24 +165,27 @@ def compose_page(rgb, *, page: str = "a4", dpi: int = DEFAULT_DPI,
     if mp * 2 >= min(pw, ph):
         raise ValueError(f"边距 {m}mm 在 {page}@{dpi}dpi 下把版面吃光了，请减小边距或换纸")
 
-    fitted, (fx, fy, fw, fh) = imageio.fit_within(arr, pw - 2 * mp, ph - 2 * mp)
+    box_w, box_h = pw - 2 * mp, ph - 2 * mp
+    img, out_w, out_h = _fit_scaled(arr, box_w, box_h, s)
     canvas = np.full((ph, pw, 3), 255, dtype=np.uint8)
-    x, y = mp + fx, mp + fy
-    canvas[y:y + fh, x:x + fw] = fitted[fy:fy + fh, fx:fx + fw]
-    return canvas, Placement((x, y, fw, fh), (pw, ph), mp, (src_w, src_h), landscape,
-                             scaled=(fw < src_w or fh < src_h))
+    _paste_clipped(canvas, img, mp + (box_w - out_w) // 2, mp + (box_h - out_h) // 2)
+    return canvas, Placement((mp + (box_w - out_w) // 2, mp + (box_h - out_h) // 2, out_w, out_h),
+                             (pw, ph), mp, (src_w, src_h), landscape,
+                             scaled=(out_w < src_w or out_h < src_h))
 
 
-def _iter_sheets(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_DPI,
+def _iter_sheets(pages, *, nup: int = 1, page: object = "a4", dpi: int = DEFAULT_DPI,
                  margin_mm: float = DEFAULT_MARGIN_MM, gap_mm: float = 0.0,
-                 orientation: str = "keep"):
+                 orientation: str = "keep", scale: float = 1.0):
     """逐张物理页产出 `(canvas_ndarray, placements)`，供列表拼版和流式 PDF 导出共用。"""
     if nup not in NUP_CHOICES:
         raise ValueError(f"拼版只支持 {NUP_CHOICES}，收到 {nup}")
     m = check_margin(margin_mm)
+    s = check_scale(scale)
     if nup == 1:
         for im in pages:
-            c, pl = compose_page(im, page=page, dpi=dpi, margin_mm=m, orientation=orientation)
+            c, pl = compose_page(im, page=page, dpi=dpi, margin_mm=m,
+                                 orientation=orientation, scale=s)
             yield c, [pl]
         return
 
@@ -162,18 +205,19 @@ def _iter_sheets(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_DP
                 continue
             top = mp + slot * (slot_h + gap)
             arr = _as_rgb(img)
-            fitted, (fx, fy, fw, fh) = imageio.fit_within(arr, pw - 2 * mp, slot_h)
-            x, y = mp + fx, top + fy
-            sheet[y:y + fh, x:x + fw] = fitted[fy:fy + fh, fx:fx + fw]
+            fitted, fw, fh = _fit_scaled(arr, pw - 2 * mp, slot_h, s)
+            x, y = mp + (pw - 2 * mp - fw) // 2, top + (slot_h - fh) // 2
+            _paste_clipped(sheet, fitted, x, y)
             places.append(Placement((x, y, fw, fh), (pw, ph), mp,
                                     (arr.shape[1], arr.shape[0]), landscape,
                                     scaled=(fw < arr.shape[1] or fh < arr.shape[0])))
         yield sheet, places
 
 
-def compose_sheet(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_DPI,
+def compose_sheet(pages, *, nup: int = 1, page: object = "a4", dpi: int = DEFAULT_DPI,
                   margin_mm: float = DEFAULT_MARGIN_MM, gap_mm: float = 0.0,
-                  orientation: str = "keep") -> list[tuple[np.ndarray, list[Placement]]]:
+                  orientation: str = "keep",
+                  scale: float = 1.0) -> list[tuple[np.ndarray, list[Placement]]]:
     """拼版 1合1 / 2合1，返回每张**物理页**的画布与其上各逻辑页的矩形。
 
     2合1 由内核自己排，**不用 CUPS 的 `number-up`**：各家驱动的缩法不一样，
@@ -182,7 +226,7 @@ def compose_sheet(pages, *, nup: int = 1, page: str = "a4", dpi: int = DEFAULT_D
     """
     sheets = list(_iter_sheets(pages, nup=nup, page=page, dpi=dpi,
                                margin_mm=margin_mm, gap_mm=gap_mm,
-                               orientation=orientation))
+                               orientation=orientation, scale=scale))
     if not sheets:
         raise ValueError("没有任何页可合成")
     return sheets
@@ -239,7 +283,7 @@ def page_image(item, *, dpi: int = DEFAULT_DPI, quality: int = imageio.JPEG_QUAL
     return _page_image(item, dpi=dpi, quality=quality, lossless=lossless)
 
 
-def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
+def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: object = "a4",
            quality: int = imageio.JPEG_QUALITY, title: str | None = None,
            page_mm: tuple[float, float] | None = None,
            lossless: bool = False) -> Path:
@@ -317,9 +361,10 @@ def to_pdf(pages, out, *, dpi: int = DEFAULT_DPI, page: str = "a4",
     return out
 
 
-def export(pages, out, *, page: str = "a4", dpi: int = DEFAULT_DPI,
+def export(pages, out, *, page: object = "a4", dpi: int = DEFAULT_DPI,
            margin_mm: float = DEFAULT_MARGIN_MM, nup: int = 1,
-           orientation: str = "keep", title: str | None = None) -> dict:
+           orientation: str = "keep", title: str | None = None,
+           scale: float = 1.0) -> dict:
     """一条命令走完「归一 → 多页 → PDF」，返回每页的放置矩形（供质检与记录）。
 
     逐张合成后立即编码成 JPEG 字节再释放画布数组，避免多页批导出时同时把几十张
@@ -328,7 +373,7 @@ def export(pages, out, *, page: str = "a4", dpi: int = DEFAULT_DPI,
     encoded: list[tuple[bytes, int, int, str]] = []
     placements: list[list[Placement]] = []
     for canvas, pls in _iter_sheets(pages, nup=nup, page=page, dpi=dpi,
-                                    margin_mm=margin_mm, orientation=orientation):
+                                    margin_mm=margin_mm, orientation=orientation, scale=scale):
         encoded.append(_page_image(canvas, dpi=dpi, quality=imageio.JPEG_QUALITY))
         del canvas
         placements.append(pls)

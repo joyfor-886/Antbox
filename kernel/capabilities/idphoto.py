@@ -96,10 +96,13 @@ def _trap_system_exit(fn, *a, **kw):
 
 def _alpha_for(ref, model: str, post: bool = False) -> np.ndarray:
     """句柄 → alpha 0..1。权重先校验（缺了就 WEIGHT_MISSING），异常统一映射。"""
+    from kernel.engine.idphoto import matte_refine
     from kernel.engine.idphoto import matting as matting_mod
 
     _require_weight(model)
     try:
+        if model == "modnet" and not post:
+            return matte_refine.infer_modnet_aspect(ref.rgb)
         runner = matting_mod.get_runner(model)
         return np.asarray(runner(ref.rgb, post), dtype=np.float32)
     except KernelError:
@@ -108,6 +111,32 @@ def _alpha_for(ref, model: str, post: bool = False) -> np.ndarray:
         raise KernelError.from_exception(ex) from ex
     except Exception as ex:                        # noqa: BLE001 - 权重损坏/会话加载失败
         raise KernelError.from_exception(ex) from ex
+
+
+def _extract_foreground(ref, *, model: str, post: bool, shrink: int):
+    """抠像 → 边缘引导精修 → 多尺度无色溢前景重建。
+
+    统一服务 `prepare` / `swap_bg` / `compose` 三条换底路径：
+    默认 `shrink=1` 的去白边职责由 `matte_refine.refine_matte` 无损承担；仅 `shrink>=2` 时
+    额外调用冻结引擎的 `shrink_alpha`，同时保留对 `shrink_alpha` / `estimate_bg` 的单测桩兼容。
+    """
+    from kernel.engine.idphoto import matte_refine
+    from kernel.engine.idphoto import swap_bg as sb
+
+    alpha = _alpha_for(ref, model, post=post)
+    old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)
+    alpha = sb.shrink_alpha(alpha, max(0, shrink - 1))
+    fg, alpha = matte_refine.refine_matte(ref.rgb, alpha, shrink=shrink)
+    ys, xs = np.where(alpha > 0.5)
+    if len(xs) < 50:
+        raise KernelError(
+            "NEEDS_REVIEW",
+            "换底给不出可信人像：抠图结果里人像像素不足，"
+            "请换一张正脸照或转人工确认",
+            retryable=False,
+        )
+    bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+    return fg, alpha, tuple(int(v) for v in old_bg), bbox
 
 
 # ── 1. 人脸度量 ────────────────────────────────────────────────────────────
@@ -333,20 +362,10 @@ def prepare(ctx, input: dict) -> dict:
                 details={"reason": "person_not_found", **ref.describe()})
 
     _require_weight(model)
-    alpha = _alpha_for(ref, model, post=post)
-    old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)
-    alpha = sb.shrink_alpha(alpha, shrink)
-    alpha = sb.refine_alpha(ref.rgb, alpha, bg=old_bg)   # 零权重边缘净化
-    ys, xs = np.where(alpha > 0.5)
-    if len(xs) < 50:
-        raise KernelError("NEEDS_REVIEW",
-                          "换底给不出可信人像：抠图结果里人像像素不足，"
-                          "请换一张正脸照或转人工确认", retryable=False)
-    bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+    fg, alpha, old_bg, bbox = _extract_foreground(ref, model=model, post=post, shrink=shrink)
 
     head = head_geom.measure(ref.rgb, alpha)
     source = framing_math.source_framing(head, ref.rgb.shape[1], ref.rgb.shape[0])
-    fg = sb.unmix(ref.rgb, alpha, old_bg).astype(np.uint8)
     rgba = np.dstack([fg, (np.clip(alpha, 0, 1) * 255).astype(np.uint8)])
     dst = _tmp_path(".png")
     try:
@@ -409,8 +428,7 @@ def prepare(ctx, input: dict) -> dict:
 
 # ── 5. 换底 ────────────────────────────────────────────────────────────────
 def swap_bg(ctx, input: dict) -> dict:
-    """抠像 → 反解前景 → 取景 → 换底（纯色/渐变/透明）。参数表与 engine CLI 同名同默认值。"""
-    from kernel.engine.idphoto import matting as matting_mod
+    """抠像 → 边缘精修 → 取景 → 换底（纯色/渐变/透明）。参数表与 engine CLI 同名同默认值。"""
     from kernel.engine.idphoto import swap_bg as sb
 
     ref = ctx.image_from(input)
@@ -437,17 +455,21 @@ def swap_bg(ctx, input: dict) -> dict:
     _require_weight(model)
 
     from PIL import Image
-    im = Image.fromarray(ref.rgb)
-    try:
-        out_img, info = sb.process_image(im, matting_mod.get_runner(model), opts)
-    except KernelError:
-        raise
-    except inference.WeightMissing as ex:          # 加载期掉链子（rembg 档的目录里没有文件）
-        raise KernelError.from_exception(ex) from ex
-    except RuntimeError as ex:                     # engine 的「没检测到人像」
-        raise KernelError("NEEDS_REVIEW",
-                          f"{ex} —— 换底给不出可信人像，转人工确认或换一张，"
-                          "内核不会硬裁一个取景框出来", retryable=False) from ex
+    fg, alpha, old_bg, bbox = _extract_foreground(ref, model=model, post=opts.post, shrink=opts.shrink)
+    if opts.size:
+        fg, alpha = sb.frame_arrays(fg, alpha, bbox, opts.size, opts.fill, opts.headroom)
+    if opts.transparent:
+        out_img = Image.fromarray(
+            np.dstack([fg, (np.clip(alpha, 0, 1) * 255).astype(np.uint8)]), "RGBA")
+    else:
+        bg = sb.make_bg(alpha.shape[0], alpha.shape[1], opts.bg, opts.bg2, opts.grad)
+        out_img = Image.fromarray(sb.over(fg, alpha, bg), "RGB")
+
+    info = {
+        "old_bg": old_bg,
+        "person_h": int(bbox[3] - bbox[1]),
+        "bbox": bbox,
+    }
 
     ext = ".png" if opts.transparent else ".jpg"
     dst = _tmp_path(ext)
@@ -509,20 +531,9 @@ def compose(ctx, input: dict) -> dict:
     head_ratio = _num(input.get("head_ratio"), None, name="头部占比", lo=0.2, hi=0.7)
     top_margin = _num(input.get("top_margin"), None, name="头顶留白", lo=-0.02, hi=0.35)
 
-    alpha = _alpha_for(ref, model, post=opts.post)
-    old_bg = sb.estimate_bg(ref.rgb, alpha <= 0.08)
-    alpha = sb.shrink_alpha(alpha, opts.shrink)
-    alpha = sb.refine_alpha(ref.rgb, alpha, bg=old_bg)   # 零权重边缘净化
-    ys, xs = np.where(alpha > 0.5)
-    if len(xs) < 50:
-        raise KernelError("NEEDS_REVIEW",
-                          "换底给不出可信人像：抠图结果里人像像素不足，"
-                          "请换一张正脸照或转人工确认", retryable=False)
-    bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
+    fg, alpha, old_bg, bbox = _extract_foreground(ref, model=model, post=opts.post, shrink=opts.shrink)
     head = head_geom.measure(ref.rgb, alpha)
     source = framing_math.source_framing(head, ref.rgb.shape[1], ref.rgb.shape[0])
-
-    fg = sb.unmix(ref.rgb, alpha, old_bg).astype(np.uint8)
     if source is not None:
         mode = "target" if (head_ratio is not None or top_margin is not None) else "natural"
         rect = framing_math.frame_rect(source, target, head_ratio, top_margin)

@@ -77,9 +77,14 @@ def test_d1_full_a4_page_is_reported_as_300_dpi():
     assert e.needs_long_side == 3508
 
 
-def test_unknown_page_raises_clearly():
-    with pytest.raises(ValueError):
-        imageio.printable_dpi(1000, page="b5")
+def test_unknown_page_raises_clearly_and_b5_is_a_real_preset():
+    """2026-12-01 起纸表含 a3…16k：b5 从「未知」变成真预设，未知的仍要明确报错。"""
+    with pytest.raises(ValueError, match="未知纸张"):
+        imageio.printable_dpi(1000, page="b7")
+    est = imageio.printable_dpi(4000, page="b5")
+    assert est.page == "b5"
+    assert est.needs_long_side == 2953        # B5 长边 250mm=9.84in × 300dpi
+    assert "B5" in est.message                # 文案跟着纸走，不再一律喊 A4
 
 
 # ---------- 读图 / EXIF ----------
