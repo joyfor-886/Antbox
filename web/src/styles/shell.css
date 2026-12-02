@@ -94,6 +94,62 @@
   object-fit: contain;
   display: block;
 }
+
+/* ── 打印预览台：真实纸张比例 + 常驻骨架参考线（只在预览层，不进打印文档）；
+   拖动时的磁吸参考线复用批量套打那套线/标注，压在骨架之上 ── */
+.ab-scope .ab-paper {
+  position: relative;
+  width: min(420px, 100%);
+  background: var(--paper);
+  /* 白纸压在近白台面上必须还能看出「这是一张纸」：描边 + 双层投影是这条底线的下限 */
+  border: 1px solid rgba(20, 50, 45, 0.16);
+  box-shadow: 0 20px 44px rgba(16, 44, 40, 0.22), 0 3px 8px rgba(16, 44, 40, 0.12);
+  overflow: hidden;
+  flex: none;
+}
+.ab-scope .ab-paper-content {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.ab-scope .ab-paper-content img { display: block; max-width: 100%; max-height: 100%; }
+.ab-scope .ab-guide,
+.ab-scope .ab-guide-box,
+.ab-scope .ab-guide-center,
+.ab-scope .ab-guide-dot { position: absolute; pointer-events: none; z-index: 2; }
+/* 骨架线必须压在照片上还能看清：teal 虚线 + 一圈白晕（暗底亮底都成立） */
+.ab-scope .ab-guide.is-v {
+  top: 0; bottom: 0;
+  border-left: 1px dashed rgba(15, 122, 117, 0.62);
+  filter: drop-shadow(0.5px 0 0 rgba(255, 255, 255, 0.85)) drop-shadow(-0.5px 0 0 rgba(255, 255, 255, 0.6));
+}
+.ab-scope .ab-guide.is-h {
+  left: 0; right: 0;
+  border-top: 1px dashed rgba(15, 122, 117, 0.62);
+  filter: drop-shadow(0 0.5px 0 rgba(255, 255, 255, 0.85)) drop-shadow(0 -0.5px 0 rgba(255, 255, 255, 0.6));
+}
+.ab-scope .ab-guide.is-weak { border-color: rgba(15, 122, 117, 0.4); border-style: dotted; }
+.ab-scope .ab-guide-box {
+  border: 1px dashed rgba(182, 90, 63, 0.75);
+  filter: drop-shadow(0 0 0.5px rgba(255, 255, 255, 0.9));
+}
+/* 纸心：一个 9px 的十字（点）—— 用边框画，不抢视线 */
+.ab-scope .ab-guide-center {
+  left: 50%; top: 50%; width: 9px; height: 9px; margin: -5px 0 0 -5px;
+  border-left: 1px solid rgba(182, 90, 63, 0.75); border-top: 1px solid rgba(182, 90, 63, 0.75);
+}
+.ab-scope .ab-guide-dot {
+  width: 5px; height: 5px; margin: -3px 0 0 -3px; border-radius: 50%;
+  background: rgba(15, 122, 117, 0.35);
+}
+.ab-scope .ab-paper-crop {
+  position: absolute; right: 6px; bottom: 6px;
+  padding: 2px 6px; border-radius: 6px;
+  background: rgba(182, 90, 63, 0.12); color: var(--coral-text);
+  font-size: 10px; line-height: 1.4;
+}
 .ab-scope .print-page-placeholder {
   display: flex;
   min-height: 300px;
@@ -123,18 +179,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 8px 16px 0;
+  margin: 0;
   color: var(--faint);
   font-size: 9px;
 }
 .ab-scope .print-result span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ab-scope .print-result a { flex: none; color: var(--teal); font-weight: 500; }
-.ab-scope .print-error { margin: 6px 16px 0; color: var(--coral-text); font-size: 9px; }
+.ab-scope .print-error { margin: 0; color: var(--coral-text); font-size: 9px; }
 .ab-scope .print-actions .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
-.ab-scope .print-empty + .print-actions { margin-top: auto; }
-.ab-scope .print-main { grid-template-rows: minmax(0, 1fr); }
 .ab-scope .print-sheet.ab-page-preview { width: min(360px, 100%); }
-.ab-scope .print-warning { margin-bottom: 4px; }
 /* Print settings: keep the segmented choice and stepper readable */
 .ab-scope .print-main .seg.mini button { color: var(--muted); }
 .ab-scope .print-main .seg.mini button.is-on {
@@ -150,7 +203,6 @@
 .ab-scope .print-main .print-back { color: var(--ink-2); }
 .ab-scope .print-actions .btn-secondary { color: var(--ink-2); font-weight: 500; }
 .ab-scope .print-warning { flex: none; }
-.ab-scope .print-actions { padding-top: 8px; }
 /* 纸张编辑器 */
 .ab-scope .ab-edit-stage {
   position: relative;
@@ -880,6 +932,7 @@
   .ab-scope {
     --surface-card: rgba(255, 255, 255, 0.5);
     --surface-card-strong: rgba(255, 255, 255, 0.72);
+    --surface-menu: rgba(250, 253, 252, 0.97);
     --surface-control: rgba(255, 255, 255, 0.44);
     --surface-control-hover: rgba(255, 255, 255, 0.66);
     --surface-highlight: rgba(255, 255, 255, 0.8);
@@ -1075,6 +1128,44 @@
   border-radius: 1px;
   opacity: 0.22;
   pointer-events: none;
+}
+/* 取景缩放：并入画布下方的状态行，右侧靠齐，不再浮在画布上 */
+.ab-scope .ab-id-zoombar {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-control);
+}
+.ab-scope .ab-id-zoombar button {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--ui-text-2xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.ab-scope .ab-id-zoombar button:hover:not(:disabled) { background: var(--surface-control-hover); color: var(--ink); }
+.ab-scope .ab-id-zoombar button:disabled { opacity: 0.4; cursor: default; }
+.ab-scope .ab-id-zoombar .ic { width: 14px; height: 14px; }
+.ab-scope .ab-id-zoombar b {
+  min-width: 42px;
+  text-align: center;
+  font-size: var(--ui-text-2xs);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 /* ── 标准比例带：钉在画布上的「目标区间」，不随人物移动 ────────────────── */
 .ab-scope .ab-id-band {
@@ -1331,6 +1422,7 @@
   padding: 0 2px;
   font-size: var(--ui-text-sm);
   color: var(--muted);
+  white-space: nowrap;
 }
 .ab-scope .ab-id-status-main { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .ab-scope .ab-id-status-main .ic { width: 14px; height: 14px; }
@@ -1796,41 +1888,41 @@
 }
 
 /* 试卷扫描等其它工作面：沿用同一套可读字号，不再另起一套小字 */
-.ab-scope .app:not(.is-idphoto):not(.is-print) .insp-kicker,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .ins-label,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .action-note,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .statusbar,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .shelf-label,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .shelf-count,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .recent-text em,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .recent-time,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .side-label,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .side-count { font-size: var(--ui-text-2xs); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .insp-head p,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .file-info b,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .recent-text b,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .flat-row b { font-size: var(--ui-text-sm); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .flat-row { font-size: var(--ui-text-md); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .ws-text b { font-size: 13px; }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .ws-text em,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .file-meta,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .file-status,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .pill { font-size: var(--ui-text-2xs); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .tool-link,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .import { font-size: var(--ui-text-xs); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .filters button,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .file-empty span,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .file-empty button,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .import-notes p { font-size: var(--ui-text-2xs); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .file-row { min-height: calc(var(--thumb-h) + 10px); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .thumb em { top: auto; bottom: 3px; left: 3px; padding: 0 3px; border-radius: 3px; font-size: 9px; }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .btn-confirm { font-size: var(--ui-text-sm); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .btn-print-entry { height: 36px; font-size: var(--ui-text-xs); }
+.ab-scope .app:not(.is-idphoto) .insp-kicker,
+.ab-scope .app:not(.is-idphoto) .ins-label,
+.ab-scope .app:not(.is-idphoto) .action-note,
+.ab-scope .app:not(.is-idphoto) .statusbar,
+.ab-scope .app:not(.is-idphoto) .shelf-label,
+.ab-scope .app:not(.is-idphoto) .shelf-count,
+.ab-scope .app:not(.is-idphoto) .recent-text em,
+.ab-scope .app:not(.is-idphoto) .recent-time,
+.ab-scope .app:not(.is-idphoto) .side-label,
+.ab-scope .app:not(.is-idphoto) .side-count { font-size: var(--ui-text-2xs); }
+.ab-scope .app:not(.is-idphoto) .insp-head p,
+.ab-scope .app:not(.is-idphoto) .file-info b,
+.ab-scope .app:not(.is-idphoto) .recent-text b,
+.ab-scope .app:not(.is-idphoto) .flat-row b { font-size: var(--ui-text-sm); }
+.ab-scope .app:not(.is-idphoto) .flat-row { font-size: var(--ui-text-md); }
+.ab-scope .app:not(.is-idphoto) .ws-text b { font-size: 13px; }
+.ab-scope .app:not(.is-idphoto) .ws-text em,
+.ab-scope .app:not(.is-idphoto) .file-meta,
+.ab-scope .app:not(.is-idphoto) .file-status,
+.ab-scope .app:not(.is-idphoto) .pill { font-size: var(--ui-text-2xs); }
+.ab-scope .app:not(.is-idphoto) .tool-link,
+.ab-scope .app:not(.is-idphoto) .import { font-size: var(--ui-text-xs); }
+.ab-scope .app:not(.is-idphoto) .filters button,
+.ab-scope .app:not(.is-idphoto) .file-empty span,
+.ab-scope .app:not(.is-idphoto) .file-empty button,
+.ab-scope .app:not(.is-idphoto) .import-notes p { font-size: var(--ui-text-2xs); }
+.ab-scope .app:not(.is-idphoto) .file-row { min-height: calc(var(--thumb-h) + 10px); }
+.ab-scope .app:not(.is-idphoto) .thumb em { top: auto; bottom: 3px; left: 3px; padding: 0 3px; border-radius: 3px; font-size: 9px; }
+.ab-scope .app:not(.is-idphoto) .btn-confirm { font-size: var(--ui-text-sm); }
+.ab-scope .app:not(.is-idphoto) .btn-print-entry { height: 36px; font-size: var(--ui-text-xs); }
 .ab-scope .imagefix-file-pane { --thumb-h: 88px; }
 .ab-scope .imagefix-file-pane .thumb { border-radius: var(--ui-radius-sm); }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .file-pane,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .preview-pane,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .inspector { animation: ab-ws-in 0.18s var(--ease); }
+.ab-scope .app:not(.is-idphoto) .file-pane,
+.ab-scope .app:not(.is-idphoto) .preview-pane,
+.ab-scope .app:not(.is-idphoto) .inspector { animation: ab-ws-in 0.18s var(--ease); }
 .ab-scope .imagefix-file-pane.is-grid-view .thumb em { font-size: 9px; }
 .ab-scope .imagefix-file-pane.is-grid-view .file-info b { font-size: var(--ui-text-sm); }
 .ab-scope .imagefix-file-pane.is-grid-view .file-meta,
@@ -1838,10 +1930,6 @@
 .ab-scope .ab-idle-actions a.btn-confirm { text-decoration: none; }
 
 /* 打印页：字号与控件高度向证件照页看齐 */
-.ab-scope .app.is-print .pc-eyebrow { font-size: var(--ui-text-xs); }
-.ab-scope .app.is-print .pc-head h2 { font-size: 17px; }
-.ab-scope .app.is-print .pc-count { font-size: var(--ui-text-xs); }
-.ab-scope .app.is-print .order-tools { font-size: var(--ui-text-xs); }
 .ab-scope .app.is-print .order-info b { font-size: var(--ui-text-sm); }
 .ab-scope .app.is-print .order-info em { font-size: var(--ui-text-2xs); }
 .ab-scope .app.is-print .order-state,
@@ -2352,43 +2440,28 @@
   .ab-scope .ab-upscale-image img { max-height: 52vh; }
 }
 
-/* 900–1023：放开原先 1024 的整页遮罩；打印页改为固定紧凑三栏，
-   隐藏列宽拖拽，避免预览被挤到 200px 以下。 */
+/* 900–1023：放开原先 1024 的整页遮罩；打印页与其余工作面同走 is-compact 紧凑档。 */
 @media (min-width: 900px) and (max-width: 1023px) {
   .ab-scope .too-narrow { display: none; }
-  .ab-scope .app.is-print { grid-template-columns: var(--nav) 220px minmax(0, 1fr) 280px !important; }
-  .ab-scope .print-main { grid-template-columns: 220px minmax(0, 1fr) 280px !important; }
-  .ab-scope .app.is-print .print-resize { display: none !important; }
 }
 .ab-scope .app.is-print .stepper b { font-size: var(--ui-text-sm); }
 .ab-scope .app.is-print .mode-seg button { font-size: var(--ui-text-xs); }
 .ab-scope .app.is-print .print-head-status { font-size: var(--ui-text-xs); }
 .ab-scope .app.is-print .print-warning b { font-size: var(--ui-text-xs); }
 .ab-scope .app.is-print .print-warning span { font-size: var(--ui-text-2xs); }
-.ab-scope .app.is-print .preview-note,
 .ab-scope .app.is-print .preview-page,
 .ab-scope .app.is-print .preview-spec { font-size: var(--ui-text-2xs); }
-.ab-scope .app.is-print .privacy-note { font-size: var(--ui-text-2xs); }
 .ab-scope .app.is-print .print-actions .btn-primary { font-size: var(--ui-text-sm); }
 .ab-scope .app.is-print .btn-secondary { font-size: var(--ui-text-xs); }
-.ab-scope .app.is-print .statusbar { font-size: var(--ui-text-2xs); }
-.ab-scope .app.is-print .ws-text b { font-size: 13px; }
-.ab-scope .app.is-print .ws-text em,
-.ab-scope .app.is-print .recent-text em,
-.ab-scope .app.is-print .recent-time,
-.ab-scope .app.is-print .side-label,
-.ab-scope .app.is-print .side-count { font-size: var(--ui-text-2xs); }
-.ab-scope .app.is-print .recent-text b { font-size: var(--ui-text-sm); }
-.ab-scope .app.is-print .tool-link { font-size: var(--ui-text-xs); }
 .ab-scope .app.is-print .ab-idle-actions .btn-confirm { width: auto; min-width: 160px; height: 40px; }
 .ab-scope .app.is-print .ab-idle-card h2 { font-size: 22px; }
 .ab-scope .app.is-print .order-thumb { width: 48px; height: 64px; border-radius: 8px; }
 .ab-scope .app.is-print .order-thumb em { font-size: 9px; }
 .ab-scope .app.is-print .order-row { min-height: 74px; gap: 10px; }
 .ab-scope .app.is-print .grip .ic { width: 14px; height: 14px; }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .canvas-meta,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .canvas-hint,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .canvas-tools .pill { font-size: var(--ui-text-2xs); }
+.ab-scope .app:not(.is-idphoto) .canvas-meta,
+.ab-scope .app:not(.is-idphoto) .canvas-hint,
+.ab-scope .app:not(.is-idphoto) .canvas-tools .pill { font-size: var(--ui-text-2xs); }
 .ab-scope .ab-edit-stage .canvas-meta,
 .ab-scope .ab-edit-stage .canvas-tools {
   z-index: 3;
@@ -2610,10 +2683,6 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .file-pane.is-grid-view .file-status { font-size: 11px; }
 .ab-scope .file-pane.is-grid-view .thumb em { font-size: 9px; }
 .ab-scope .user-meta em { font-size: var(--ui-text-2xs); }
-.ab-scope .app.is-idphoto .side-label,
-.ab-scope .app.is-idphoto .statusbar,
-.ab-scope .app.is-print .statusbar,
-.ab-scope .app:not(.is-idphoto):not(.is-print) .statusbar { font-size: 12px; }
 .ab-scope .app.is-idphoto .file-meta,
 .ab-scope .app.is-idphoto .file-status { font-size: var(--ui-text-2xs); }
 .ab-scope .ab-id-dock-actions button,
@@ -3449,7 +3518,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 /* ── 试卷扫描：字号层收口（P2-4）────────────────────────────────────────── */
 /* 页码：9px 在缩略图上对比度约 3.2:1，抬到 11px + 深墨 + 近白底（>4.5:1）。
    这是扫描/证件照共用组件，两页一起改，别只修一边。 */
-.ab-scope .app:not(.is-idphoto):not(.is-print) .thumb em,
+.ab-scope .app:not(.is-idphoto) .thumb em,
 .ab-scope .app.is-idphoto .thumb em,
 .ab-scope .file-pane.is-grid-view .thumb em,
 .ab-scope .imagefix-file-pane.is-grid-view .thumb em {
@@ -3467,23 +3536,23 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 /* 说明与提示：正文下限 12px；紧凑档也不再压到 8.5px。 */
 .ab-scope .ab-scan-meta { font-size: 12px; }
 .ab-scope .ab-enhance-grid button { font-size: 12px; }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .action-note,
-.ab-scope .app.is-compact:not(.is-idphoto):not(.is-print) .action-note {
+.ab-scope .app:not(.is-idphoto) .action-note,
+.ab-scope .app.is-compact:not(.is-idphoto) .action-note {
   font-size: 12px;
   color: var(--ink-2);
 }
 /* 第三栏层级：折内说明左对齐、收为 muted；底栏说明比按钮更安静 */
-.ab-scope .app:not(.is-idphoto):not(.is-print) .ab-fold-body .action-note {
+.ab-scope .app:not(.is-idphoto) .ab-fold-body .action-note {
   margin: 2px 2px 0;
   text-align: left;
   color: var(--muted);
 }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .insp-action {
+.ab-scope .app:not(.is-idphoto) .insp-action {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.ab-scope .app:not(.is-idphoto):not(.is-print) .insp-action .action-note { margin: 0; color: var(--muted); }
+.ab-scope .app:not(.is-idphoto) .insp-action .action-note { margin: 0; color: var(--muted); }
 /* 值列右界统一：静态行预留与箭头槽同宽，避免右缘参差 */
 .ab-scope div.flat-row { padding-right: 25px; }
 
@@ -3727,49 +3796,63 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   background: rgba(15, 122, 117, 0.08);
   pointer-events: none;
 }
-.ab-scope .ab-batch-menu {
+.ab-scope .ab-context-menu {
   position: fixed;
-  z-index: 130;
+  z-index: 180;
   width: 240px;
   padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  border-radius: 10px;
+  border-radius: 11px;
   border: 1px solid var(--glass-border);
-  background: var(--surface-card-strong);
+  background: var(--surface-menu, var(--surface-card-strong));
   box-shadow: var(--shadow-card);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
 }
-.ab-scope .ab-batch-menu-head { padding: 5px 8px 7px; display: flex; align-items: baseline; gap: 5px; font-size: 11px; color: var(--muted); overflow: hidden; }
-.ab-scope .ab-batch-menu-head em { font-style: normal; font-size: 10px; color: var(--faint); }
-.ab-scope .ab-batch-menu > button {
-  height: 30px;
-  padding: 0 9px;
-  text-align: left;
-  border-radius: 6px;
-  color: var(--ink-2);
-  font-size: 12px;
-}
-.ab-scope .ab-batch-menu > button:hover { background: var(--surface-control-hover); color: var(--ink); }
-.ab-scope .ab-batch-menu > button.is-danger { color: var(--coral-text); }
-.ab-scope .ab-batch-menu-align {
-  margin-top: 3px;
-  padding-top: 5px;
-  border-top: 1px solid var(--line-2);
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-}
-.ab-scope .ab-batch-menu-align button {
-  height: 26px;
-  border-radius: 5px;
+.ab-scope .ab-context-menu:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.ab-scope .ab-context-menu-head,
+.ab-scope .ab-context-menu-group-label {
+  padding: 5px 8px 6px;
+  overflow: hidden;
   color: var(--muted);
   font-size: 11px;
-  background: var(--surface-control);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.ab-scope .ab-batch-menu-align button:hover { background: var(--teal-soft); color: var(--teal-deep); }
+.ab-scope .ab-context-menu-section { display: flex; flex-direction: column; gap: 2px; }
+.ab-scope .ab-context-menu-section.is-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.ab-scope .ab-context-menu-section.is-grid button {
+  justify-content: center;
+  min-height: 26px;
+  padding: 0 5px;
+  color: var(--muted);
+  background: var(--surface-control);
+  font-size: 11px;
+}
+.ab-scope .ab-context-menu-section.is-grid button:hover:not(:disabled) { background: var(--teal-soft); color: var(--teal-deep); }
+.ab-scope .ab-context-menu-section.is-grid button .ic { width: 12px; height: 12px; }
+.ab-scope .ab-context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  text-align: left;
+}
+.ab-scope .ab-context-menu button:hover:not(:disabled) { background: var(--surface-control-hover); color: var(--ink); }
+.ab-scope .ab-context-menu button:disabled { color: var(--faint); cursor: default; }
+.ab-scope .ab-context-menu button .ic { width: 14px; height: 14px; color: var(--muted); }
+.ab-scope .ab-context-menu button.is-danger { color: var(--coral-text); }
+.ab-scope .ab-context-menu button.is-danger .ic { color: var(--coral-text); }
+.ab-scope .ab-context-menu button.is-confirm { background: var(--coral-bg); color: var(--coral-text); }
+.ab-scope .ab-context-menu-shortcut { margin-left: auto; color: var(--faint); font-size: 11px; font-style: normal; }
+.ab-scope .ab-context-menu-sep { height: 1px; margin: 3px 4px; background: var(--line-2); }
+.ab-scope .ab-context-menu-note { margin: 2px 8px 4px; color: var(--coral-text); font-size: 11px; line-height: 1.35; }
 .ab-scope .ab-batch-align { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .ab-scope .ab-batch-align-btn {
   height: 30px;
@@ -4278,11 +4361,6 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-batch-align-btn { display: flex; align-items: center; justify-content: center; gap: 4px; }
 .ab-scope .ab-batch-align-btn .ic { width: 13px; height: 13px; color: var(--muted); }
 .ab-scope .ab-batch-align-btn:hover .ic { color: var(--teal-deep); }
-.ab-scope .ab-batch-menu > button { display: flex; align-items: center; gap: 7px; }
-.ab-scope .ab-batch-menu > button .ic { width: 14px; height: 14px; color: var(--muted); }
-.ab-scope .ab-batch-menu > button.is-danger .ic { color: var(--coral-text); }
-.ab-scope .ab-batch-menu-align button { display: flex; align-items: center; justify-content: center; gap: 3px; }
-.ab-scope .ab-batch-menu-align button .ic { width: 12px; height: 12px; }
 .ab-scope .ab-batch-zoom button .ic { width: 12px; height: 12px; }
 .ab-scope .ab-batch-zoom button { display: inline-flex; align-items: center; gap: 3px; }
 .ab-scope .ab-batch-checks { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -4315,6 +4393,7 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-batch-guide-line.is-field { background: #e8397e; box-shadow: 0 0 4px rgba(232, 57, 126, .55); }
 .ab-scope .ab-batch-guide-line.is-page { background: #2f7de1; box-shadow: 0 0 4px rgba(47, 125, 225, .5); }
 .ab-scope .ab-batch-guide-line.is-slot { background: #e08a00; box-shadow: 0 0 4px rgba(224, 138, 0, .5); }
+.ab-scope .ab-batch-guide-line.is-margin { background: #d0603c; box-shadow: 0 0 4px rgba(208, 96, 60, .5); }
 .ab-scope .ab-batch-guide-badge {
   position: absolute; padding: 2px 6px; border-radius: 5px;
   font-size: 10px; line-height: 1.4; font-weight: 600; white-space: nowrap;
@@ -5046,6 +5125,22 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   color: var(--muted);
 }
 .ab-scope .ab-tidy-stats b { color: var(--ink-2); font-weight: 600; }
+/* 计数与操作强制单行：宽度不够时整条横滚兜底，绝不折成两排（曾把「页序」顶到第二行）。
+   纸页汇总/对照表/告警仍是独立整行块，不进这条。 */
+.ab-scope .ab-tidy-inline {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 3px;
+  margin-block: -3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.ab-scope .ab-tidy-inline::-webkit-scrollbar { display: none; }
+.ab-scope .ab-tidy-inline > * { flex: none; white-space: nowrap; }
 .ab-scope .ab-tidy-stats button {
   height: 22px;
   padding: 0 7px;
@@ -5060,6 +5155,14 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   background: var(--teal-soft);
   color: var(--teal);
 }
+/* 窄档：把这条再收紧一点，尽量不触发横滚（共 N 页与文件栏/状态栏重复，先让位） */
+@media (max-width: 980px) {
+  .ab-scope .app.is-compact .ab-tidy-inline { gap: 6px; }
+  .ab-scope .app.is-compact .ab-tidy-total { display: none; }
+  .ab-scope .app.is-compact .ab-tidy-mode select { max-width: 110px; }
+  .ab-scope .app.is-compact .ab-tidy-inline .ab-editor-mode button { padding: 3px 7px; }
+}
+
 .ab-scope .ab-tidy-sheets { flex-basis: 100%; color: var(--muted); }
 .ab-scope .ab-blank-stage .ab-blank-actions,
 .ab-scope .ab-blank-note-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
@@ -5071,6 +5174,18 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   background: var(--glass-card-2);
 }
 .ab-scope .ab-blank-note b { display: block; font-size: 12.5px; color: var(--ink-2); }
+
+/* 单页说明条：内核/工作区给这一页的人话状态，开检查器就能看到，不用展开分组。 */
+.ab-scope .ab-page-note {
+  margin: 8px 2px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-card-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
 .ab-scope .ab-blank-note p { margin: 4px 0 8px; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
 .ab-scope .ab-blank-note-actions { justify-content: flex-start; }
 
@@ -5138,6 +5253,18 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 
 .ab-scope .ab-idle-auto { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--muted); }
 .ab-scope .ab-idle-auto input { width: 14px; height: 14px; accent-color: var(--teal); }
+/* 可选模型这一档的真实状态：贴在勾选项下面一行，说明"勾了有没有用"。 */
+.ab-scope .ab-param-state {
+  display: block;
+  margin: -2px 0 8px 20px;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.35;
+  color: var(--muted);
+  cursor: help;
+}
+.ab-scope .ab-param-state.is-good { color: var(--teal-deep); }
+.ab-scope .ab-param-state.is-warn { color: var(--coral-text); }
 
 .ab-scope .ab-enhance-apply { margin-top: 8px; }
 
@@ -5236,6 +5363,12 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-edit-zoom .ab-btn--secondary,
 .ab-scope .ab-edit-zoom .ab-btn--sm { min-height: 32px; }
 .ab-scope .ab-key-hint { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; white-space: normal; }
+/* 擦除工具条里提示词不折行（行高一旦变两行整排按钮就"被挤压成两排"）；窗口不够宽时直接收起——
+   撤销/重做按钮本身在，快捷键提示只是补充（按钮 title 里也有）。1520 以下预览列放不下整排。 */
+.ab-scope .ab-erase-toolbar .ab-key-hint { flex-wrap: nowrap; white-space: nowrap; }
+@media (max-width: 1520px) {
+  .ab-scope .ab-erase-toolbar .ab-key-hint { display: none; }
+}
 .ab-scope .ab-key-hint kbd,
 .ab-scope .ab-info-keys kbd { font-size: 11px; }
 
@@ -5282,16 +5415,12 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 
 /* 紧凑档检查器收窄，把宽度还给画布；900 档再让一步。 */
 @media (max-width: 1180px) {
-  .ab-scope .app.is-compact:not(.is-print) {
-    grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 272px;
-  }
-  .ab-scope .app.is-idphoto.is-compact {
+  .ab-scope .app.is-compact {
     grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 272px;
   }
 }
 @media (max-width: 980px) {
-  .ab-scope .app.is-compact:not(.is-print),
-  .ab-scope .app.is-idphoto.is-compact {
+  .ab-scope .app.is-compact {
     grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 260px;
   }
 }
@@ -5548,19 +5677,18 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
   .ab-scope .ab-insp-prop-row b { font-size: 11px; }
 }
 
+/* 工作面与首页顶栏内容统一口径：只留页名 + 真实状态徽标。眉题与侧栏副标题重复、
+   空态教程式徽标（导入即可 / 模板名单拼版 / 3 个工作面）按审查裁决删除。
+   外框 margin 与顶栏行高不在这里 override：走共享默认呼吸（宽档 18px/64px、窄档 14px/56px），
+   平铺压到 8px/44px 会贴边拥挤（2026-12-01 审查回退）。 */
+.ab-scope .app.is-idphoto .hello,
+.ab-scope .app.is-batch .hello { display: none; }
+
 /* ==========================================================================
    A 方案：图片矫正的画布优先布局
-   - 默认只回收顶栏/状态条/画布留白的高度，不动左右栏
+   - 只收画布留白与顶栏内容，外框/顶栏行高走共享默认呼吸，不再自设 8px/44px
    - 「画板最大化」再把顶栏与状态条整体收掉，让画布占满应用高度
    ========================================================================== */
-.ab-scope .app.is-imagefix:not(.is-canvas-focus) {
-  margin: 8px;
-  height: calc(100dvh - 16px);
-  grid-template-rows: 44px minmax(0, 1fr) 24px;
-}
-.ab-scope .app.is-imagefix.is-compact:not(.is-canvas-focus) {
-  grid-template-rows: 44px minmax(0, 1fr) 24px;
-}
 /* 顶栏只留页名与操作，不再重复「本批文件 · 图片矫正」；窄档同时收掉顶行页码。 */
 .ab-scope .app.is-imagefix:not(.is-canvas-focus) .hello { display: none; }
 .ab-scope .app.is-imagefix.is-compact:not(.is-canvas-focus) .ab-scan-topstate { display: none; }
@@ -5627,3 +5755,231 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 @media (max-width: 980px) {
   .ab-scope .ab-canvas-max-btn { width: 26px; height: 30px; }
 }
+
+/* 打印预览台的辅助控件（参考线开关 / 滑杆 / 自定义尺寸） */
+/* 台面要和白纸拉开一档：纯白纸压在近白渐变上分不出边界 */
+.ab-scope .print-stage {
+  overflow: auto;
+  background:
+    radial-gradient(120% 100% at 50% 0%, rgba(20, 50, 45, 0.04), rgba(20, 50, 45, 0.13)),
+    var(--preview-bg, #eef3f1);
+}
+.ab-scope .ab-param-slider { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.ab-scope .ab-param-slider input[type="range"] { flex: 1; min-width: 60px; accent-color: var(--teal); }
+.ab-scope .ab-param-slider b { font-size: 11px; color: var(--teal-deep); font-variant-numeric: tabular-nums; min-width: 42px; text-align: right; }
+.ab-scope .ab-mini-btn {
+  height: 22px; padding: 0 8px; border-radius: 6px;
+  border: 1px solid var(--glass-border); background: var(--surface-control, transparent);
+  color: var(--ink-2); font-size: 11px; cursor: pointer;
+}
+.ab-scope .ab-size-pair { display: inline-flex; align-items: center; gap: 6px; }
+.ab-scope .ab-size-pair input {
+  width: 64px; height: 26px; padding: 0 6px;
+  border-radius: 6px; border: 1px solid var(--glass-border);
+  background: var(--surface-control, #fff); color: var(--ink);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.ab-scope .ab-size-pair i { font-style: normal; color: var(--faint); }
+.ab-scope .ab-size-pair em { font-style: normal; font-size: 11px; color: var(--muted); }
+
+/* ── 自由排版元素（图片/文字）：拖拽、缩放柄、选中态 ── */
+.ab-scope .ab-paper { container-type: size; }
+.ab-scope .ab-sheet-item {
+  position: absolute;
+  transform-origin: center;
+  touch-action: none;
+  user-select: none;
+  cursor: move;
+  z-index: 1;
+}
+.ab-scope .ab-sheet-item img { width: 100%; height: auto; display: block; pointer-events: none; }
+.ab-scope .ab-sheet-item.is-selected { outline: 1px dashed rgba(15, 122, 117, 0.85); outline-offset: 2px; }
+.ab-scope .ab-sheet-item.is-text {
+  color: #111;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+/* 手柄是覆盖层：坐标由 rotatedBox 算成纸面百分比再夹进纸内，出血时也不会被裁掉 */
+.ab-scope .ab-sheet-handle {
+  position: absolute; width: 12px; height: 12px;
+  transform: translate(-50%, -50%);
+  background: #fff; border: 1.5px solid var(--teal); border-radius: 2px;
+  cursor: nwse-resize; z-index: 4;
+}
+/* 旋转柄：元素本地正上方的小圆钮；拖动即旋转，内侧有个角度徽标做反馈 */
+.ab-scope .ab-sheet-rotate {
+  position: absolute; width: 22px; height: 22px;
+  transform: translate(-50%, -50%);
+  display: grid; place-items: center;
+  background: rgba(255, 255, 255, 0.95); border: 1.5px solid var(--teal); border-radius: 50%;
+  color: var(--teal-deep); cursor: grab; z-index: 4;
+  box-shadow: 0 2px 6px rgba(16, 44, 40, 0.18);
+}
+.ab-scope .ab-sheet-rotate:active { cursor: grabbing; }
+.ab-scope .ab-sheet-rotate .ic { width: 13px; height: 13px; }
+.ab-scope .ab-sheet-rot-badge {
+  position: absolute;
+  transform: translate(-50%, 18px);
+  padding: 1px 6px; border-radius: 999px;
+  background: var(--teal-soft); color: var(--teal-deep);
+  font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+  z-index: 4; pointer-events: none; white-space: nowrap;
+}
+.ab-scope .ab-sheet-missing { font-size: 12px; color: var(--coral-text); }
+.ab-scope .ab-paper-hint {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--faint); font-size: 12px; pointer-events: none;
+}
+.ab-scope .ab-text-edit { display: flex; gap: 8px; padding: 0 20px 6px; align-items: flex-start; }
+.ab-scope .ab-text-edit.is-floating {
+  position: absolute;
+  left: 12px; top: 12px;
+  width: min(320px, calc(100% - 24px));
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-menu, var(--surface-card-strong, #fff));
+  box-shadow: var(--shadow-card);
+  z-index: 3;
+}
+.ab-scope .ab-text-edit textarea {
+  flex: 1; min-height: 40px; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--glass-border); background: var(--surface-control, #fff);
+  color: var(--ink); font-size: 12px; line-height: 1.4; resize: vertical;
+}
+.ab-scope .ab-text-edit label { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.ab-scope .ab-text-edit input { width: 64px; height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--glass-border); background: var(--surface-control, #fff); color: var(--ink); font-size: 12px; }
+
+/* ── 打印预览：共享 preview-pane 卡片，顶线 + 台面 + 页脚 ── */
+.ab-scope .preview-pane.ab-print-preview {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.ab-scope .ab-print-topline {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 10px 12px 6px;
+}
+.ab-scope .ab-print-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ab-scope .ab-print-topright { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.ab-scope .ab-print-spec { font-size: var(--ui-text-2xs); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ab-scope .app.is-compact .ab-print-spec { display: none; }
+/* 抽屉必须实底：半透明玻璃压不住画布文字（同图片矫正） */
+.ab-scope .app.is-compact .preview-pane.ab-print-preview.file-open .file-drawer {
+  background: var(--paper, #fffdf9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* 工具浮在台面底边（学证件照把画布控件压在画布上，不占版面高度） */
+.ab-scope .print-stage .ab-print-tools {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 4;
+  max-width: calc(100% - 20px);
+  /* 不能设 overflow：参考线弹层要向上溢出到纸面上，被裁掉就点不中了 */
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-menu, var(--surface-control));
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.ab-scope .ab-print-tools button { white-space: nowrap; flex: none; }
+.ab-scope .ab-print-tools .ab-item-w { flex: none; }
+.ab-scope .ab-print-tools button {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+.ab-scope .ab-print-tools button:hover:not(:disabled) { background: var(--surface-control-hover); color: var(--ink); }
+.ab-scope .ab-print-tools button:disabled { opacity: 0.45; cursor: default; }
+.ab-scope .ab-print-tools button.is-on { background: var(--teal-soft); color: var(--teal-deep); }
+.ab-scope .ab-print-tools .tools-sep { width: 1px; height: 16px; background: var(--glass-border); margin: 0 2px; }
+.ab-scope .ab-print-tools .ab-item-w { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--muted); }
+.ab-scope .ab-print-tools .ab-item-w input { width: 78px; accent-color: var(--teal); }
+.ab-scope .ab-print-tools .ab-item-w b { min-width: 30px; text-align: right; color: var(--teal-deep); font-variant-numeric: tabular-nums; }
+.ab-scope .ab-guides-menu { position: relative; display: inline-flex; }
+.ab-scope .ab-guides-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  min-width: 112px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-menu, var(--surface-card-strong, #fff));
+  box-shadow: var(--shadow-card);
+  display: grid;
+  gap: 2px;
+}
+.ab-scope .ab-guides-pop label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.ab-scope .ab-guides-pop label:hover { background: var(--surface-control-hover); }
+.ab-scope .ab-guides-pop input { accent-color: var(--teal); }
+
+/* 纸面按台面空间等比放到最大：外层测量容器 + 纸本体定宽 */
+.ab-scope .ab-paper-fit {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ab-scope .print-stage { position: relative; padding: 10px 14px; }
+.ab-scope .ab-paper { width: auto; }
+
+/* ── 画板最大化（学证件照的 is-canvas-focus）：藏栏、铺满、Esc 退出 ── */
+.ab-print-root.is-canvas-focus .app.is-print {
+  margin: 0;
+  height: 100dvh;
+  border-radius: 0;
+  padding: 0;
+  gap: 0;
+  row-gap: 0;
+  grid-template-columns: var(--nav) 0 minmax(0, 1fr) 0;
+  grid-template-rows: 0 minmax(0, 1fr) 0;
+}
+.ab-print-root.is-canvas-focus .topbar,
+.ab-print-root.is-canvas-focus .statusbar,
+.ab-print-root.is-canvas-focus .splitter,
+.ab-print-root.is-canvas-focus .file-pane,
+.ab-print-root.is-canvas-focus .inspector,
+.ab-print-root.is-canvas-focus .file-toggle { display: none; }
+.ab-print-root.is-canvas-focus .ab-print-preview { border-radius: 0; border: 0; box-shadow: none; }
+.ab-print-root.is-canvas-focus .print-stage { padding: 6px 10px; }
+.ab-scope .ab-print-tools button.is-on { background: var(--teal-soft); color: var(--teal-deep); }

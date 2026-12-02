@@ -56,6 +56,7 @@ export function FileRow({
   ariaPressed,
   className = "",
   dragProps,
+  onContextMenu,
 }: {
   selected: boolean
   selectedMark?: boolean
@@ -72,6 +73,7 @@ export function FileRow({
   ariaPressed?: boolean
   className?: string
   dragProps?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, "draggable" | "onDragStart" | "onDragEnd" | "onDragOver" | "onDrop">
+  onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void
 }) {
   const rowClass = [
     "file-row",
@@ -83,7 +85,7 @@ export function FileRow({
 
   return (
     <div className="file-row-wrap">
-      <button type="button" className={rowClass} onClick={onSelect} title={title} aria-pressed={ariaPressed} {...dragProps}>
+      <button type="button" className={rowClass} onClick={onSelect} onContextMenu={onContextMenu} title={title} aria-pressed={ariaPressed} {...dragProps}>
         {thumbnail}
         <span className="file-info">
           <b title={name}>{name}</b>
@@ -149,6 +151,8 @@ export function DrawerRow({
   tone,
   onRemove,
   removeLabel,
+  onContextMenu,
+  dragProps,
 }: {
   selected: boolean
   title: string
@@ -158,20 +162,24 @@ export function DrawerRow({
   name: string
   statusLabel: string
   tone: "ok" | "warn"
-  onRemove: () => void
-  removeLabel: string
+  onRemove?: () => void
+  removeLabel?: string
+  onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void
+  dragProps?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, "draggable" | "onDragStart" | "onDragOver" | "onDrop">
 }) {
   return (
     <div className="drawer-row-wrap">
-      <button className={`drawer-row${selected ? " is-on" : ""}`} type="button" title={title} onClick={onSelect}>
+      <button className={`drawer-row${selected ? " is-on" : ""}`} type="button" title={title} onClick={onSelect} onContextMenu={onContextMenu} {...dragProps}>
         <span className="dnum mono">{String(index + 1).padStart(2, "0")}</span>
         {thumbnail}
         <span className="dname">{name}</span>
         <span className={`dstatus ${tone}`}><i className={`dot ${tone}`} />{statusLabel}</span>
       </button>
-      <button className="drawer-row-remove" type="button" aria-label={removeLabel} title="移除这张" onClick={onRemove}>
-        <Icon name="i-close" />
-      </button>
+      {onRemove ? (
+        <button className="drawer-row-remove" type="button" aria-label={removeLabel ?? `移除 ${name}`} title="移除这张" onClick={onRemove}>
+          <Icon name="i-close" />
+        </button>
+      ) : null}
     </div>
   )
 }

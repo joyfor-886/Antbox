@@ -7,7 +7,7 @@ import type { BatchTemplate, BatchTemplateField } from "./types"
 import { fieldLabel } from "./types"
 import { fieldAabbMm, type RectMm } from "./layout"
 
-export type GuideKind = "field" | "page" | "slot"
+export type GuideKind = "field" | "page" | "slot" | "margin"
 
 export type GuideTarget = {
   pos: number
@@ -41,6 +41,43 @@ function rectTargets(rect: RectMm, kind: GuideKind, label: string, sourceId?: st
     x: [mk(rect.x, "左"), mk(rect.x + rect.w / 2, "中"), mk(rect.x + rect.w, "右")],
     y: [mk(rect.y, "上"), mk(rect.y + rect.h / 2, "中"), mk(rect.y + rect.h, "下")],
   }
+}
+
+/** 收集吸附目标：其他框的边/中线 + 页面边/中线 + 边距框四边。
+ * 批量套打与打印排版共用；rects 传各调用方自己的元素框（mm）。 */
+export function collectRectTargets(
+  page: { widthMm: number; heightMm: number },
+  rects: Array<RectMm & { id: string; label: string }>,
+  excludeIds: Set<string>,
+  marginMm = 0,
+): AxisTargets {
+  const x: GuideTarget[] = [
+    { pos: 0, kind: "page", label: "页面左边" },
+    { pos: page.widthMm / 2, kind: "page", label: "页面中线" },
+    { pos: page.widthMm, kind: "page", label: "页面右边" },
+  ]
+  const y: GuideTarget[] = [
+    { pos: 0, kind: "page", label: "页面上边" },
+    { pos: page.heightMm / 2, kind: "page", label: "页面中线" },
+    { pos: page.heightMm, kind: "page", label: "页面下边" },
+  ]
+  if (marginMm > 0) {
+    x.push(
+      { pos: marginMm, kind: "margin", label: "边距左" },
+      { pos: page.widthMm - marginMm, kind: "margin", label: "边距右" },
+    )
+    y.push(
+      { pos: marginMm, kind: "margin", label: "边距上" },
+      { pos: page.heightMm - marginMm, kind: "margin", label: "边距下" },
+    )
+  }
+  for (const r of rects) {
+    if (excludeIds.has(r.id)) continue
+    const t = rectTargets(r, "field", r.label, r.id)
+    x.push(...t.x)
+    y.push(...t.y)
+  }
+  return { x, y }
 }
 
 /** 收集吸附目标：其他字段边/中线、页面边/中线、识别出的载入点。 */
@@ -118,9 +155,8 @@ function overlap1d(a0: number, a1: number, b0: number, b1: number): boolean {
 }
 
 /** 等间距提示：移动框左右（或上下）最近邻间距相等时，标出两个间距数值。 */
-function equalGapBadges(bounds: RectMm, fields: BatchTemplateField[], excludeIds: Set<string>): GuideBadge[] {
+function equalGapBadges(bounds: RectMm, others: RectMm[]): GuideBadge[] {
   const badges: GuideBadge[] = []
-  const others = fields.filter((f) => !excludeIds.has(f.id)).map(fieldAabbMm)
   const EPS = 0.15
 
   let left: RectMm | null = null
@@ -173,6 +209,19 @@ export function snapMove(
   fields: BatchTemplateField[],
   excludeIds: Set<string>,
 ): MoveSnap {
+  return snapMoveRects(bounds, dx, dy, targets, thrMm, enabled, fields.filter((f) => !excludeIds.has(f.id)).map(fieldAabbMm))
+}
+
+/** 移动吸附的通用形：其他元素直接给 mm 框（打印排版的旋转元素用 AABB）。 */
+export function snapMoveRects(
+  bounds: RectMm,
+  dx: number,
+  dy: number,
+  targets: AxisTargets,
+  thrMm: number,
+  enabled: boolean,
+  others: RectMm[],
+): MoveSnap {
   const moved: RectMm = { ...bounds, x: bounds.x + dx, y: bounds.y + dy }
   const lines: GuideLine[] = []
   const badges: GuideBadge[] = []
@@ -200,7 +249,7 @@ export function snapMove(
         if (g && g.gap > 0.05) badges.push({ xMm: moved.x + moved.w / 2, yMm: g.at, text: `${fmt(g.gap)} mm`, kind: "gap" })
       }
     }
-    badges.push(...equalGapBadges(moved, fields, excludeIds))
+    badges.push(...equalGapBadges(moved, others))
   }
 
   badges.unshift({ xMm: moved.x, yMm: moved.y, text: `X ${fmt(moved.x)} · Y ${fmt(moved.y)}`, kind: "pos" })

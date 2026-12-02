@@ -8,8 +8,7 @@
  *   - 所有返回的**变量名与页面原声明同名**，页面顶部改从 context 解构后，
  *     后续 handler/JSX 零改动（靠 tsc -b 兜底）。
  *   - 模块级函数 preparePhoto / composeSheetImages / solidBg / BG_SOLIDS /
- *     BG_GRADIENTS 与类型定义（PhotoResult 等）一并迁到这里，页面从这里 import，
- *     避免页面 ↔ 容器互相 import 成环。
+ *     BG_GRADIENTS 与页面编辑类型一并迁到这里，避免页面 ↔ 容器互相 import 成环。
  *   - auto-prepare 泵（v2）：startPrepare + 泵 effect 都在容器里跑，切走后整批继续。
  */
 import { useEffect, useRef, useState } from "react"
@@ -28,10 +27,12 @@ import {
   loadMaster,
   masterOf,
   renderComposition,
+  retargetPhotoResult,
   type AutoCrop,
   type PhotoAdjust,
   type PhotoBg,
   type PhotoMaster,
+  type PhotoResult,
   type PrepareData,
 } from "@/lib/idphoto/compose"
 import { type BeautyPreset } from "@/lib/idphoto/style"
@@ -55,20 +56,6 @@ export const BG_GRADIENTS = [
 export function solidBg(labelOrColor: string): PhotoBg {
   const hit = BG_SOLIDS.find((s) => s.label === labelOrColor)
   return { mode: "solid", color: hit?.color ?? labelOrColor }
-}
-
-export type PhotoResult = {
-  uid: string
-  handleId: string
-  specId: string
-  masterUrl: string
-  master: PhotoMaster
-  base: AutoCrop
-  adjust: PhotoAdjust
-  prepare: PrepareData
-  bg: PhotoBg
-  beautyPreset: BeautyPreset
-  beautyStrength: number
 }
 
 export type UpscaleData = {
@@ -114,7 +101,7 @@ export type EditSnapshot = Record<string, EditFields>
 
 export type InspFoldKey = "size" | "bg" | "beauty" | "upscale" | "layout"
 
-/** 抠像只跑一次：母版与头部几何都从内核来，之后页面上的缩放/平移/旋转不再回内核。 */
+/** 每个原图只抠一次；规格切换复用返回的母版，不再调用本函数。 */
 export async function preparePhoto(
   item: QueueItem,
   target: { width: number; height: number },
@@ -346,11 +333,25 @@ export function useIdphotoWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result?.uid, result?.handleId, target?.width, target?.height])
 
-  // ── 规格变更重置（原页面 429-449；restoringRef 期间抑制）────────────────
+  // ── 规格 / 尺寸变更：复用母版，只重算取景（restoringRef 期间抑制）──────────
   useEffect(() => {
     if (restoringRef.current) return
     prepareGenRef.current += 1
-    setResults({})
+    setResults((prev) => {
+      if (!specId || !target) return prev
+      const handles = new Map(itemsRef.current.map((item) => [item.uid, item.handleId]))
+      let changed = false
+      const next = { ...prev }
+      for (const [uid, result] of Object.entries(prev)) {
+        if (handles.get(uid) !== result.handleId) continue
+        const retargeted = retargetPhotoResult(result, specId, target)
+        if (retargeted !== result) {
+          next[uid] = retargeted
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
     setPreparing({})
     setItemErrors({})
     setBatchDone(0)
@@ -368,7 +369,7 @@ export function useIdphotoWorkspace() {
     gestureBeforeRef.current = null
     pendingEditsRef.current = {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.spec.id])
+  }, [specId, target?.width, target?.height])
 
   // ── 新导入默认入批（原页面 463-474）─────────────────────────────────────
   useEffect(() => {

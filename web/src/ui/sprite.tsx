@@ -34,6 +34,7 @@ const SPRITE_EXTRA = `
   <symbol id="i-trash" viewBox="0 0 24 24">
     <path d="M4.5 7h15M9 7V4.5h6V7M6.5 7l.7 13h9.6l.7-13M10 11v5M14 11v5"/>
   </symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24">
     <rect x="8" y="8" width="11" height="12" rx="1.5"/>
     <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>

@@ -38,6 +38,7 @@ import { commitEditHistory, createEditHistory, redoEditHistory, resetEditHistory
 import { deleteStoredTemplate, getStoredTemplate, listStoredTemplates, saveStoredTemplate, type StoredTemplateRecord } from "@/lib/batch/template-store"
 import { Shell, Statusbar } from "@/ui/Shell"
 import { Button } from "@/ui/Button"
+import { useContextMenu } from "@/ui/ContextMenu"
 import { Icon } from "@/ui/sprite"
 
 type BackgroundState = { blob: Blob; url: string; image: HTMLImageElement; width: number; height: number; dpi: number; dpiFromFile: boolean }
@@ -45,7 +46,6 @@ type SamplePhotoState = { url: string; image: HTMLImageElement; name: string }
 type ResizeEdge = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se"
 type DeletedField = { field: BatchTemplateField; index: number }
 type MarqueeState = { x0: number; y0: number; x1: number; y1: number; additive: boolean; base: string[]; moved: boolean }
-type BatchMenuState = { x: number; y: number; target: "field" | "canvas" }
 type DragState = {
   id: string
   mode: "move" | "resize" | "rotate" | "radius"
@@ -238,7 +238,7 @@ export function BatchPage() {
   const [landingDrag, setLandingDrag] = useState(false)
   const [undoDelete, setUndoDelete] = useState<{ items: DeletedField[]; ids: string[] } | null>(null)
   const [marquee, setMarquee] = useState<MarqueeState | null>(null)
-  const [menu, setMenu] = useState<BatchMenuState | null>(null)
+  const contextMenu = useContextMenu()
   const [panning, setPanning] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [snapOn, setSnapOn] = useState(() => {
@@ -874,7 +874,7 @@ export function BatchPage() {
         deleteFieldIds(selectedIds)
       } else if (e.key === "Escape") {
         setSelectedIds([])
-        setMenu(null)
+        contextMenu.close()
         setRenameState(null)
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
         if (!template.fields.length) return
@@ -887,6 +887,18 @@ export function BatchPage() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
         e.preventDefault()
         redoFields()
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "0") {
+        e.preventDefault()
+        zoomToCenter(1)
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault()
+        stepZoom(1.25)
+      } else if (e.key === "-") {
+        e.preventDefault()
+        stepZoom(1 / 1.25)
+      } else if (e.key === "0") {
+        e.preventDefault()
+        fitZoom()
       }
     }
     window.addEventListener("keydown", onKey)
@@ -939,42 +951,61 @@ export function BatchPage() {
   }
 
   const openFieldMenu = (e: ReactMouseEvent, field: BatchTemplateField) => {
-    e.preventDefault()
-    e.stopPropagation()
     if (!selectedIds.includes(field.id)) setSelectedIds([field.id])
-    setMenu({
-      x: Math.max(8, Math.min(e.clientX, window.innerWidth - 280)),
-      y: Math.max(8, Math.min(e.clientY, window.innerHeight - 380)),
-      target: "field",
-    })
+    const ids = selectedIds.includes(field.id) ? selectedIds : [field.id]
+    const selectedFields = template.fields.filter((item) => ids.includes(item.id))
+    const alignItems: AlignMode[] = ["left", "hcenter", "right", "top", "vcenter", "bottom"]
+    contextMenu.open(e, selectedFields.length > 1 ? `已选 ${selectedFields.length} 个字段` : fieldLabel(field), [
+      {
+        items: [
+          ...(selectedFields.length === 1 ? [{ id: "rename", label: "重命名", icon: "i-pencil", onSelect: () => startRename(field) }] : []),
+          { id: "duplicate", label: "复制", icon: "i-copy", onSelect: duplicateSelected },
+          {
+            id: "delete",
+            label: "删除",
+            icon: "i-trash",
+            danger: true,
+            confirmLabel: "确认删除",
+            confirmNote: `删除 ${ids.length} 个字段`,
+            onSelect: () => deleteFieldIds([...ids]),
+          },
+        ],
+      },
+      ...(selectedFields.length > 1 ? [{
+        label: "对齐",
+        layout: "grid" as const,
+        items: alignItems.map((mode) => ({
+          id: `align-${mode}`,
+          label: ["左", "水平中", "右", "上", "垂直中", "下"][alignItems.indexOf(mode)],
+          icon: ALIGN_ICONS[mode],
+          onSelect: () => alignSelected(mode),
+        })),
+      }] : []),
+      ...(selectedFields.length >= 3 ? [{
+        label: "等距",
+        layout: "grid" as const,
+        items: [
+          { id: "distribute-h", label: "水平", icon: "i-distribute-h", onSelect: () => distributeSelected("h") },
+          { id: "distribute-v", label: "垂直", icon: "i-distribute-v", onSelect: () => distributeSelected("v") },
+        ],
+      }] : []),
+    ])
   }
 
   const openCanvasMenu = (e: ReactMouseEvent) => {
     if ((e.target as HTMLElement).closest(".ab-batch-field")) return
-    e.preventDefault()
-    setMenu({
-      x: Math.max(8, Math.min(e.clientX, window.innerWidth - 220)),
-      y: Math.max(8, Math.min(e.clientY, window.innerHeight - 160)),
-      target: "canvas",
-    })
+    contextMenu.open(e, "画布操作", [
+      {
+        items: [
+          { id: "select-all", label: "全选", icon: "i-check", onSelect: selectAllFields },
+          { id: "zoom-in", label: "放大", icon: "i-plus", shortcut: "⌘ + 滚轮", onSelect: () => stepZoom(1.25) },
+          { id: "zoom-out", label: "缩小", icon: "i-minus", shortcut: "⌘ + 滚轮", onSelect: () => stepZoom(1 / 1.25) },
+          { id: "fit", label: "适应画布", icon: "i-corners", shortcut: "0", onSelect: fitZoom },
+          { id: "actual", label: "实际大小 100%", shortcut: "⌘ + 0", onSelect: () => zoomToCenter(1) },
+        ],
+      },
+    ])
   }
-
-  useEffect(() => {
-    if (!menu) return
-    const onPointer = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest(".ab-batch-menu")) setMenu(null)
-    }
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(null) }
-    const onScroll = () => setMenu(null)
-    document.addEventListener("pointerdown", onPointer, true)
-    document.addEventListener("keydown", onKey)
-    window.addEventListener("scroll", onScroll, true)
-    return () => {
-      document.removeEventListener("pointerdown", onPointer, true)
-      document.removeEventListener("keydown", onKey)
-      window.removeEventListener("scroll", onScroll, true)
-    }
-  }, [menu])
 
   const commitInlineRename = () => {
     if (renameCancelRef.current) {
@@ -2021,7 +2052,7 @@ export function BatchPage() {
       idle={batchIdle}
       eyebrow="本批文件 · 批量套打"
       title={batchIdle ? "批量套打" : template.name || "批量套打"}
-      badge={batchIdle ? <span className="pill soft">模板 / 名单 / 拼版</span> : <span className="pill soft">{template.fields.length} 字段</span>}
+      badge={batchIdle ? null : <span className="pill soft">{template.fields.length} 字段</span>}
       status={
         <Statusbar
           left={batchIdle ? <span>模板尺寸由底图自动识别</span> : <span><b>{template.widthMm}×{template.heightMm}</b> mm · 出血 {template.bleedMm}mm</span>}
@@ -2058,51 +2089,7 @@ export function BatchPage() {
           }}
         />
       ) : null}
-      {menu ? (
-        <div
-          className="ab-batch-menu"
-          style={{ left: menu.x, top: menu.y }}
-          role="menu"
-          aria-label={menu.target === "field" ? "字段操作" : "画布操作"}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {menu.target === "field" && selectedFields.length ? (
-            <>
-              <div className="ab-batch-menu-head">
-                {selectedFields.length > 1 ? `已选 ${selectedFields.length} 个字段` : `${fieldLabel(selectedFields[0])}`}
-                {selectedFields.length === 1 ? <em>{selectedFields[0].key}</em> : null}
-              </div>
-              {selectedFields.length === 1 ? (
-                <button type="button" role="menuitem" onClick={() => { setMenu(null); startRename(selectedFields[0]) }}><Icon name="i-pencil" />重命名</button>
-              ) : null}
-              <button type="button" role="menuitem" onClick={() => { setMenu(null); duplicateSelected() }}><Icon name="i-copy" />复制</button>
-              <button type="button" role="menuitem" className="is-danger" onClick={() => { const ids = [...selectedIds]; setMenu(null); deleteFieldIds(ids) }}><Icon name="i-trash" />删除</button>
-              {selectedFields.length > 1 ? (
-                <div className="ab-batch-menu-align">
-                  {([
-                    ["left", "左"], ["hcenter", "水平中"], ["right", "右"],
-                    ["top", "上"], ["vcenter", "垂直中"], ["bottom", "下"],
-                  ] as Array<[AlignMode, string]>).map(([mode, label]) => (
-                    <button key={mode} type="button" role="menuitem" onClick={() => { alignSelected(mode); setMenu(null) }}><Icon name={ALIGN_ICONS[mode]} />{label}</button>
-                  ))}
-                  {selectedFields.length >= 3 ? (
-                    <>
-                      <button type="button" role="menuitem" onClick={() => { distributeSelected("h"); setMenu(null) }}><Icon name="i-distribute-h" />水平等距</button>
-                      <button type="button" role="menuitem" onClick={() => { distributeSelected("v"); setMenu(null) }}><Icon name="i-distribute-v" />垂直等距</button>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <button type="button" role="menuitem" onClick={() => { selectAllFields(); setMenu(null) }}>全选</button>
-              <button type="button" role="menuitem" onClick={() => { fitZoom(); setMenu(null) }}>适应画布</button>
-              <button type="button" role="menuitem" onClick={() => { zoomToCenter(1); setMenu(null) }}>100%</button>
-            </>
-          )}
-        </div>
-      ) : null}
+      {contextMenu.menu}
       {undoDelete ? (
         <div className="ab-undo-toast" role="status" aria-live="polite">
           <span className="ab-undo-toast-text">已删除 {undoDelete.items.length} 个字段</span>

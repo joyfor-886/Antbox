@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react"
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react"
 
 import { Icon } from "./sprite"
 import { Button } from "./Button"
+import { useContextMenu } from "./ContextMenu"
 import {
   CORNER_LABELS,
   artifactDownloadUrl,
@@ -25,6 +26,9 @@ import { commitEditHistory, createEditHistory, redoEditHistory, resetEditHistory
 import { humanizeKernelFailure } from "@/lib/imagefix/use-imagefix-workspace"
 
 const CORNERS = ["tl", "tr", "br", "bl"] as const
+/** 画布缩放区间：1 = 适应画幅，低于 1 可以整体缩小看留白。 */
+const ZOOM_MIN = 0.2
+const ZOOM_MAX = 6
 const CURVE_EDGES: ReadonlyArray<{ edge: CurveEdge; label: string; short: string; from: number; to: number }> = [
   { edge: "top", label: "上边", short: "上边", from: 0, to: 1 },
   { edge: "right", label: "右边", short: "右边", from: 1, to: 2 },
@@ -362,6 +366,7 @@ export function CornerEditor({
   const viewRef = useRef(view)
   const panRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null)
   viewRef.current = view
+  const contextMenu = useContextMenu()
 
   const dims: ImageDims | null = page.imageSize ?? null
   const quad = page.quad
@@ -1171,7 +1176,7 @@ export function CornerEditor({
 
   const zoomBy = useCallback((factor: number, clientX?: number, clientY?: number) => {
     const current = viewRef.current
-    const next = clamp(current.zoom * factor, 1, 4)
+    const next = clamp(current.zoom * factor, ZOOM_MIN, ZOOM_MAX)
     if (next === current.zoom) return
     if (next === 1) {
       setView({ zoom: 1, x: 0, y: 0 })
@@ -1204,7 +1209,7 @@ export function CornerEditor({
   }, [zoomBy, dims])
 
   const startPan = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || viewRef.current.zoom <= 1) return
+    if (e.button !== 0 || viewRef.current.zoom === 1) return
     if ((e.target as HTMLElement).closest(".ab-crop-handle")) return
     e.currentTarget.setPointerCapture(e.pointerId)
     panRef.current = {
@@ -1263,6 +1268,72 @@ export function CornerEditor({
     return () => ro.disconnect()
   }, [showingResult, page.rectified?.width, dims?.width])
 
+  /** 「实际像素」= 1 图像像素对 1 屏幕像素；适应画幅时它是 fitScale 的倒数。 */
+  const actualZoom = fitScale > 0 ? clamp(1 / fitScale, ZOOM_MIN, ZOOM_MAX) : 1
+  const zoomToActual = useCallback(() => setView({ zoom: actualZoom, x: 0, y: 0 }), [actualZoom])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']"))) return
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      if (e.key === "0") {
+        e.preventDefault()
+        fitView()
+      } else if (e.key === "1") {
+        e.preventDefault()
+        zoomToActual()
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault()
+        zoomBy(1.25)
+      } else if (e.key === "-") {
+        e.preventDefault()
+        zoomBy(1 / 1.25)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [fitView, zoomBy, zoomToActual])
+
+  const openCanvasMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    contextMenu.open(event, showingResult ? "成品画布" : "校正画布", [
+      {
+        label: "视图",
+        items: [
+          { id: "zoom-in", label: "放大", icon: "i-plus", shortcut: "⌘ +", onSelect: () => zoomBy(1.25) },
+          { id: "zoom-out", label: "缩小", icon: "i-minus", shortcut: "⌘ -", onSelect: () => zoomBy(1 / 1.25) },
+          { id: "fit", label: "适应画布", icon: "i-corners", shortcut: "⌘ 0", disabled: view.zoom === 1, onSelect: fitView },
+          { id: "actual", label: "实际像素", icon: "i-search", shortcut: "⌘ 1", disabled: Math.abs(view.zoom - actualZoom) < 0.001, onSelect: zoomToActual },
+        ],
+      },
+      showingResult
+        ? {
+          label: "成品",
+          items: [
+            { id: "adjust", label: "调整边框", icon: "i-crop", onSelect: showOriginal },
+            { id: "recheck", label: "重新校正", icon: "i-rescan", disabled: rectifying || rectifyDisabled, onSelect: confirmBorder },
+          ],
+        }
+        : {
+          label: "编辑",
+          items: [
+            { id: "auto", label: "自动贴边", icon: "i-magnet", disabled: detecting || snapping, onSelect: runAutoDetect },
+            ...(selectedPin ? [{ id: "absorb", label: "重吸这段", icon: "i-check", disabled: snapping, onSelect: absorbSegment }] : []),
+            { id: "fold", label: foldMode ? "退出画折痕" : "画折痕线", icon: "i-flip", onSelect: toggleFoldMode },
+            ...(folds.length ? [{ id: "clear-folds", label: `清空折痕 ${folds.length}`, icon: "i-eraser", onSelect: clearFolds }] : []),
+            { id: "confirm", label: "确认校正", icon: "i-check", disabled: rectifying || rectifyDisabled || snapping || detecting, onSelect: confirmBorder },
+          ],
+        },
+      {
+        label: "历史",
+        items: [
+          { id: "undo", label: "撤销", icon: "i-history", shortcut: "⌘ Z", onSelect: undoBorder },
+          { id: "redo", label: "重做", icon: "i-arrow", shortcut: "⇧⌘ Z", onSelect: redoBorder },
+        ],
+      },
+    ])
+  }
+
   if (!dims) {
     const failed = page.status === "failed"
     return (
@@ -1286,8 +1357,9 @@ export function CornerEditor({
     <div className="stage ab-edit-stage">
       <div
         ref={viewportRef}
-        className={`ab-edit-viewport${view.zoom > 1 ? " is-zoomed" : ""}`}
+        className={`ab-edit-viewport${view.zoom !== 1 ? " is-zoomed" : ""}`}
         title="滚轮缩放；拖动空白处平移；双击适应"
+        onContextMenu={openCanvasMenu}
         onPointerDown={startPan}
         onPointerMove={movePan}
         onPointerUp={endPan}
@@ -1553,7 +1625,8 @@ export function CornerEditor({
             {view.zoom === 1 ? `适应 ${Math.round(fitScale * 100)}%` : `${Math.round(fitScale * view.zoom * 100)}%`}
           </b>
           <button type="button" aria-label="放大画布" onClick={() => zoomBy(1.25)}>+</button>
-          <button type="button" className="is-quiet" onClick={fitView} disabled={view.zoom === 1}>适应</button>
+          <button type="button" className="is-quiet" onClick={fitView} disabled={view.zoom === 1} title="适应画布（⌘0）">适应</button>
+          <button type="button" className="is-quiet" onClick={zoomToActual} disabled={Math.abs(view.zoom - actualZoom) < 0.001} title="1 图像像素 = 1 屏幕像素（⌘1）">实际</button>
           {onRectify ? (
             showingResult ? (
               <Button variant="secondary" size="sm" onClick={showOriginal} title="回到边框编辑，调整四角与折痕">调整</Button>
@@ -1566,6 +1639,7 @@ export function CornerEditor({
         </div>
       </div>
 
+      {contextMenu.menu}
     </div>
   )
 }

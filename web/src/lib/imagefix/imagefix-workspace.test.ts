@@ -1,9 +1,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import { duplexSheetCounts, enhanceParamDefaults, twoPassReadingOrder, type FoldLine, type Quad, type ScanCurves } from "@/lib/imagefix/contract"
+import { describeDeshadow, duplexSheetCounts, enhanceParamDefaults, twoPassReadingOrder, type FoldLine, type ImageFixStatusReport, type Quad, type ScanCurves } from "@/lib/imagefix/contract"
 import {
   artifactHandleOf,
+  defaultAvoidPrintedLines,
   derivePageRecipe,
   filterImages,
   humanizeKernelFailure,
@@ -262,6 +263,14 @@ test("filterImages accepts supported formats, sorts naturally, and rejects unsup
   assert.match(rejected[0], /notes\.txt/)
 })
 
+test("C-2: 印刷线保护默认开启，旧记录缺字段也按 true，显式关闭才关", () => {
+  assert.equal(defaultAvoidPrintedLines(undefined), true)
+  assert.equal(defaultAvoidPrintedLines(null), true)
+  assert.equal(defaultAvoidPrintedLines({}), true)
+  assert.equal(defaultAvoidPrintedLines({ avoidPrintedLines: true }), true)
+  assert.equal(defaultAvoidPrintedLines({ avoidPrintedLines: false }), false)
+})
+
 test("humanizeKernelFailure strips technical jargon into store-friendly copy", () => {
   const msg = humanizeKernelFailure({
     code: "kernel_unreachable",
@@ -351,4 +360,35 @@ test("twoPassReadingOrder pairs fronts with reversed or same-order backs", () =>
     twoPassReadingOrder(["f1", "f2", "f3", "b2", "b1"], "reversed"),
     ["f1", "b1", "f2", "b2", "f3"],
   )
+})
+
+// ── AI 强去阴影的三态：勾了≠用了、装了≠跑了 ────────────────────────────────
+test("describeDeshadow 只在权重表回来后才给态，且把「没装」说成回退而不是失败", () => {
+  const report = (ready: boolean) => ({
+    ok: true,
+    kernel: { version: "test" },
+    weights: [{ module: "imagefix", weight: "docshadow.onnx", ready, optional: true }],
+  }) as unknown as ImageFixStatusReport
+
+  // 状态还没回来 → 不编造
+  assert.equal(describeDeshadow(undefined, undefined, true), null)
+  assert.equal(describeDeshadow({ ok: true, kernel: { version: "t" }, weights: [] } as unknown as ImageFixStatusReport, undefined, true), null)
+
+  // 没装：说的是"走常规去阴影"，不是报错
+  const missing = describeDeshadow(report(false), undefined, true)
+  assert.equal(missing?.tone, "warn")
+  assert.match(missing!.label, /未装模型/)
+  assert.match(missing!.label, /常规去阴影/)
+  assert.doesNotMatch(missing!.label, /失败|错误/)
+
+  // 装了且这一页真的跑了：带上内核回传的耗时
+  const used = describeDeshadow(report(true), { applied: true, ms: 11.5 }, true)
+  assert.equal(used?.tone, "good")
+  assert.match(used!.label, /已用 AI/)
+  assert.match(used!.label, /11\.5ms/)
+
+  // 装了但这一页没用上：区分"勾了还没重算"与"根本没勾"
+  assert.match(describeDeshadow(report(true), undefined, true)!.label, /等下一次增强/)
+  assert.match(describeDeshadow(report(true), undefined, false)!.label, /当前未启用/)
+  assert.equal(describeDeshadow(report(true), { applied: false, reason: "WEIGHT_MISSING" }, true)?.tone, "muted")
 })

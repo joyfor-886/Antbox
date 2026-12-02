@@ -275,7 +275,6 @@ export function Shell({
   )
 
   useEffect(() => {
-    if (variant === "print") return
     const sync = () => setCompact(window.innerWidth <= 1180)
     sync()
     window.addEventListener("resize", sync)
@@ -297,7 +296,7 @@ export function Shell({
         <i className="orb lilac" />
       </div>
 
-      <div className={`app${variant === "print" ? " is-print" : ""}${compact && variant !== "print" ? " is-compact" : ""}${variant === "imagefix" ? " is-imagefix" : ""}${variant === "idphoto" ? " is-idphoto" : ""}${variant === "batch" ? " is-batch" : ""}${canvasFocus && variant === "imagefix" ? " is-canvas-focus" : ""}`} ref={appRef}>
+      <div className={`app${variant === "print" ? " is-print" : ""}${compact ? " is-compact" : ""}${variant === "imagefix" ? " is-imagefix" : ""}${variant === "idphoto" ? " is-idphoto" : ""}${variant === "batch" ? " is-batch" : ""}${canvasFocus && variant === "imagefix" ? " is-canvas-focus" : ""}`} ref={appRef}>
         <Sidebar
           active={variant === "home" ? "home" : variant === "idphoto" ? "idphoto" : variant === "batch" ? "batch" : "imagefix"}
           onSettings={() => setSettingsOpen(true)}

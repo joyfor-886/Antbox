@@ -75,6 +75,7 @@ import {
   type DetectResponse,
   type DewarpMethod,
   type DewarpResponse,
+  type DeshadowRun,
   type EnhanceMode,
   type EnhanceParams,
   type EnhancePreset,
@@ -106,6 +107,14 @@ export const STATUS_LABEL: Record<PageStatus, string> = {
   failed: "失败",
 }
 
+/** 内核 `detect_spread` 的判语原文是短语（"中心搜索带为空"），这里翻成店员看得懂的话。 */
+const SPLIT_REASON: Record<string, string> = {
+  "图幅过小": "图太小，判不出书脊中缝",
+  "非横向双页比例": "这一页不是横版对开（宽没明显大于高），没有左右两页可拆",
+  "中心搜索带为空": "页面中间没有可分析的区域",
+  "未检测到明显装订阴影谷底": "中间没找到装订那道阴影谷底，判不出中缝",
+}
+
 export type EnhancedArtifact = {
   handleId: string
   previewUrl?: string
@@ -117,6 +126,8 @@ export type EnhancedArtifact = {
   params?: EnhanceParams
   /** 请求的档位（auto 仍是 auto，不是内核判定后的 color/gray）；判批量是否同步用。 */
   preset?: EnhanceMode
+  /** 这一页 AI 强去阴影的真实结果（内核 `metrics.deshadow_ai`）；老内核不回传则为空。 */
+  deshadow?: DeshadowRun | null
 }
 
 export type RectifiedArtifact = {
@@ -302,7 +313,21 @@ export function derivePageRecipe(
   return null
 }
 
-export type LayoutSettings = { paper: Paper; marginMm: number; fit: Fit; filename: string }
+export type LayoutSettings = {
+  paper: Paper
+  /** 自定义纸宽高（mm）；`paper !== "custom"` 时忽略。 */
+  paperWmm: number
+  paperHmm: number
+  marginMm: number
+  fit: Fit
+  /** 文件在纸上的大小：1 = 适应可印区（边距内等比缩放到最大），0.25–2。 */
+  scale: number
+  filename: string
+}
+
+export const DEFAULT_LAYOUT: LayoutSettings = {
+  paper: "a4", paperWmm: 210, paperHmm: 297, marginMm: 3, fit: "contain", scale: 1, filename: "",
+}
 
 class OpError extends Error {
   constructor(readonly failure: KernelFailure) {
@@ -415,6 +440,14 @@ export function resultPreviewOf(page: ScanPage): string | null {
 }
 
 /**
+ * C-2：印刷线保护默认开启（`avoid_printed_lines` 默认 true）。
+ * 新页、旧会话快照没收这个字段时都按 true 走；只有用户显式关掉过（存了 false）才关。
+ */
+export function defaultAvoidPrintedLines(erased?: { avoidPrintedLines?: boolean } | null): boolean {
+  return erased?.avoidPrintedLines ?? true
+}
+
+/**
  * 大画布读取完整成品；`resultPreviewOf` 的 256px data URL 只给队列缩略图和失败兜底。
  * 与导出共用 artifactHandleOf 的层优先级，避免去手写/打印预览看见旧层或模糊小图。
  */
@@ -426,7 +459,7 @@ export function resultFullUrlOf(page: ScanPage): string | null {
 export function useImageFixWorkspace() {
   const [pages, setPages] = useState<ScanPage[]>([])
   const [selectedUid, setSelectedUid] = useState<string | null>(null)
-  const [settings, setSettings] = useState<LayoutSettings>({ paper: "a4", marginMm: 3, fit: "contain", filename: "" })
+  const [settings, setSettings] = useState<LayoutSettings>(DEFAULT_LAYOUT)
   const [queuedTasks, setQueuedTasks] = useState(0)
   const [autoCorrect, setAutoCorrectState] = useState(() => {
     try { return localStorage.getItem("ant-imagefix-auto-correct") !== "0" } catch { return true }
@@ -740,7 +773,9 @@ export function useImageFixWorkspace() {
       image: handleId,
       mode,
       params,
-      deshadow_ai: deshadowAiRef.current ? "force" : "off",
+      // `auto` 而非 `force`：DocShadow 是可选档，没装权重时内核回退常规去阴影并如实
+      // 回 metrics；`force` 会让没装模型的机器每次增强都吃一个 WEIGHT_MISSING 失败。
+      deshadow_ai: deshadowAiRef.current ? "auto" : "off",
       demoire: demoireRef.current,
     }))
     return {
@@ -752,6 +787,14 @@ export function useImageFixWorkspace() {
       ms: res.timings?.enhance_ms,
       params: res.params ?? params,
       preset: mode,
+      deshadow: res.metrics?.deshadow_ai
+        ? {
+            applied: !!res.metrics.deshadow_ai.applied,
+            reason: res.metrics.deshadow_ai.reason ?? null,
+            model: res.metrics.deshadow_ai.model ?? null,
+            ms: res.metrics.deshadow_ai.ms,
+          }
+        : null,
     }
   }, [])
 
@@ -1341,7 +1384,7 @@ export function useImageFixWorkspace() {
         if (!res.applied || res.pages.length < 2) {
           patch(uid, {
             status: snapshot(uid)?.needsReview ? "needs_review" : (snapshot(uid)?.rectified ? "ready" : page.status),
-            notice: res.reason || "未检测到明显的双页书籍中缝",
+            notice: `双页没拆开：${SPLIT_REASON[res.reason ?? ""] ?? res.reason ?? "未检测到明显的双页书籍中缝"}`,
           })
           return false
         }
@@ -1419,7 +1462,7 @@ export function useImageFixWorkspace() {
       const cur = snapshot(uid)?.rectified?.erased
       const brush = cur?.brushStrokes ?? []
       const next = [...(cur?.restoreStrokes ?? []), ...restore]
-      const avoid = opts?.avoidPrintedLines ?? cur?.avoidPrintedLines ?? false
+      const avoid = opts?.avoidPrintedLines ?? cur?.avoidPrintedLines ?? true
       return recomputeErase(uid, brush, next, avoid)
     },
     [recomputeErase, snapshot],
@@ -1432,7 +1475,7 @@ export function useImageFixWorkspace() {
       if (!cur) return
       const brush = cur.brushStrokes ?? []
       const restore = cur.restoreStrokes ?? []
-      const avoid = cur.avoidPrintedLines ?? false
+      const avoid = cur.avoidPrintedLines ?? true
       if (restore.length > 0) {
         const step: EraseStep = { kind: "restore", stroke: restore[restore.length - 1], avoidPrintedLines: avoid }
         eraseRedoRef.current[uid] = [...(eraseRedoRef.current[uid] ?? []), step]
@@ -2271,9 +2314,10 @@ export function useImageFixWorkspace() {
         await kernelClient.invoke<ExportResponse>(CAP_EXPORT, {
           images: pagesToSend.map((p) => artifactHandleOf(p) as string),
           layout: {
-            paper: settings.paper,
+            paper: settings.paper === "custom" ? [settings.paperWmm, settings.paperHmm] : settings.paper,
             margin_mm: settings.marginMm,
             fit: settings.fit,
+            scale: settings.scale,
             ...(settings.filename.trim() ? { filename: settings.filename.trim() } : {}),
           },
         }),
@@ -2401,7 +2445,8 @@ export function useImageFixWorkspace() {
       window.clearTimeout(paramTimerRef.current)
       paramTimerRef.current = null
     }
-    setSettings(snap.settings)
+    // 旧快照没有 paperWmm/scale 这些字段：按默认合并，别让 undefined 流进版面计算
+    setSettings({ ...DEFAULT_LAYOUT, ...snap.settings })
     const restoredMode = snap.enhanceMode ?? "auto"
     enhanceRef.current = restoredMode
     setEnhanceModeState(restoredMode)

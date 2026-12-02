@@ -30,6 +30,7 @@ import {
   zoomAdjustAtPoint,
   type PhotoAdjust,
   type PhotoBg,
+  type PhotoResult,
 } from "@/lib/idphoto/compose"
 import { BEAUTY_PRESETS, compressToRange, stampJpegDpi } from "@/lib/idphoto/style"
 import { useIdphotoWorkspaceContext } from "@/lib/idphoto/idphoto-workspace-context"
@@ -40,11 +41,11 @@ import {
   composeSheetImages,
   type EditSnapshot,
   type InspFoldKey,
-  type PhotoResult,
   type UpscaleData,
 } from "@/lib/idphoto/use-idphoto-workspace"
 import { Shell, Statusbar } from "@/ui/Shell"
 import { BatchProgress, DrawerRow, FilePane, FileRow, Fold as InspFold, Inspector } from "@/ui/Panes"
+import { useContextMenu } from "@/ui/ContextMenu"
 import { SpecDrawer } from "@/ui/SpecDrawer"
 import { IdPhotoSheet, downloadSheet, openPrintWindow, printSheet, type SheetSlots } from "@/ui/IdPhotoSheet"
 import { IdPhotoCanvas } from "@/ui/IdPhotoCanvas"
@@ -115,6 +116,7 @@ export function IdPhotoPage() {
   } = ws
 
   const toggleFold = (key: InspFoldKey) => setFoldOpen((cur) => ({ ...cur, [key]: !cur[key] }))
+  const contextMenu = useContextMenu()
 
   const inputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
@@ -254,6 +256,72 @@ export function IdPhotoPage() {
     wb.remove(targetUid)
     wb.setSelectedUid(created[0].uid)
     setSelectedUids([created[0].uid])
+  }
+
+  const selectForMenu = (uid: string) => {
+    wb.setSelectedUid(uid)
+    if (!selectedUids.includes(uid)) setSelectedUids([uid])
+  }
+
+  const openPhotoMenu = (event: ReactMouseEvent<HTMLButtonElement>, item: QueueItem) => {
+    selectForMenu(item.uid)
+    const error = itemErrors[item.uid]
+    contextMenu.open(event, item.filename, [
+      {
+        items: [
+          { id: "open", label: "打开", icon: "i-image", onSelect: () => wb.setSelectedUid(item.uid) },
+          { id: "replace", label: "替换照片", icon: "i-import", onSelect: () => {
+            replaceTargetRef.current = item.uid
+            replaceInputRef.current?.click()
+          } },
+          { id: "retry", label: error ? "重新读取" : "重新处理", icon: "i-rescan", disabled: !item.handleId && !error, onSelect: () => {
+            if (error || !item.handleId) wb.retry(item.uid)
+            else void startPrepareRef.current(item)
+          } },
+        ],
+      },
+      {
+        items: [{
+          id: "remove",
+          label: "移除",
+          icon: "i-trash",
+          danger: true,
+          confirmLabel: "确认移除",
+          confirmNote: `移除 ${item.filename}`,
+          onSelect: () => removeUids([item.uid]),
+        }],
+      },
+    ])
+  }
+
+  const stepAdjustZoom = (factor: number) => {
+    const uid = wb.selectedUid
+    if (!uid || !result) return
+    applyZoomAtPoint(uid, 0.5, 0.5, result.adjust.zoom * factor)
+    startGesture()
+    commitSoon()
+  }
+
+  const openFrameMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!result) return
+    contextMenu.open(event, "取景画布", [
+      {
+        items: [
+          { id: "zoom-in", label: "放大", icon: "i-plus", shortcut: "⌘ + 滚轮", onSelect: () => stepAdjustZoom(1.25) },
+          { id: "zoom-out", label: "缩小", icon: "i-minus", shortcut: "⌘ + 滚轮", onSelect: () => stepAdjustZoom(1 / 1.25) },
+          { id: "reset", label: "恢复自动构图", icon: "i-crop", shortcut: "0", disabled: isDefault, onSelect: resetAdjust },
+          { id: "keep-original", label: "保持原构图", icon: "i-image", onSelect: keepOriginalFraming },
+        ],
+      },
+      {
+        items: [
+          { id: "prepare", label: "重新处理", icon: "i-rescan", danger: true, confirmLabel: "确认重新处理", confirmNote: "会重新抠图并丢弃当前手动取景", disabled: !wb.selected || batchBusy, onSelect: () => {
+            if (wb.selected) void startPrepareRef.current(wb.selected)
+          } },
+          { id: "download", label: "下载当前成片", icon: "i-export", disabled: exporting || batchBusy || !result, onSelect: () => void downloadPrint() },
+        ],
+      },
+    ])
   }
 
   const importFilesRef = useRef<(files: FileList | File[]) => void>(() => {})
@@ -1146,7 +1214,7 @@ export function IdPhotoPage() {
       eyebrow="证件照 · 换底 / 排版"
       title="证件照"
       idle={wb.items.length === 0}
-      badge={selected ? <span className="pill soft">{selected.spec.label}</span> : <span className="pill">导入即可</span>}
+      badge={selected ? <span className="pill soft">{selected.spec.label}</span> : null}
       status={
         <Statusbar
           left={batchBusy
@@ -1286,6 +1354,7 @@ export function IdPhotoPage() {
                     if (didDragRef.current) return
                     pickRow(e, item.uid)
                   }}
+                  onContextMenu={(e) => openPhotoMenu(e, item)}
                   thumbnail={(
                     <span className={`thumb${thumbResult ? " has-result" : ""}`}>
                       {thumbResult && target ? (
@@ -1375,6 +1444,7 @@ export function IdPhotoPage() {
                   selected={item.uid === wb.selectedUid}
                   title={`${item.filename} · ${status.label}${blurry ? " · 清晰度未过" : ""}${itemErrors[item.uid] ? ` · ${itemErrors[item.uid]}` : ""}`}
                   onSelect={(e) => pickRow(e, item.uid)}
+                  onContextMenu={(e) => openPhotoMenu(e, item)}
                   index={index}
                   thumbnail={(
                     <span className={`dthumb${rowResult ? " has-result" : ""}`}>
@@ -1499,6 +1569,7 @@ export function IdPhotoPage() {
               onPointerEnter={() => { frameHoverRef.current = true }}
               onPointerLeave={() => { frameHoverRef.current = false }}
               onAuxClick={(e) => { if (spaceHeld) e.preventDefault() }}
+              onContextMenu={openFrameMenu}
               onDoubleClick={() => { if (result) resetAdjust() }}
             >
               {showResult && result && frame ? (
@@ -1760,6 +1831,11 @@ export function IdPhotoPage() {
               </>
             ) : null}
             {isDefault && !statusHint && (!verdict || verdict.passes) ? <span className="ab-id-status-hint">滚轮缩放 · 拖拽移动 · 圆点旋转</span> : null}
+            <div className="ab-id-zoombar" role="group" aria-label="取景缩放">
+              <button type="button" aria-label="缩小取景" onClick={() => stepAdjustZoom(1 / 1.25)}><Icon name="i-minus" /></button>
+              <b title="当前取景缩放（100% = 自动构图；⌘ + 滚轮可缩放）">{Math.round(adjust.zoom * 100)}%</b>
+              <button type="button" aria-label="放大取景" onClick={() => stepAdjustZoom(1.25)}><Icon name="i-plus" /></button>
+            </div>
           </div>
         ) : null}
         {genError ? <p className="ab-id-error">{genError}</p> : null}
@@ -2095,6 +2171,7 @@ export function IdPhotoPage() {
         </div>
       ) : null}
 
+      {contextMenu.menu}
       <SpecDrawer open={specOpen} picker={picker} onClose={() => setSpecOpen(false)} />
     </Shell>
   )

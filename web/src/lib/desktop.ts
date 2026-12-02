@@ -8,6 +8,10 @@ export type DesktopPrinter = {
   displayName?: string
   description?: string
   isDefault?: boolean
+  /** 驱动报的纸张（CUPS media / DEVMODE PageSize），原样；解析在 lib/print-paper.ts */
+  media?: string
+  /** 驱动报的方向（IPP orientation-requested / DEVMODE dmOrientation），原样 */
+  orientation?: string
 }
 
 export type DesktopPrintOptions = {
@@ -17,7 +21,12 @@ export type DesktopPrintOptions = {
   color?: boolean
   duplexMode?: "simplex" | "shortEdge" | "longEdge"
   landscape?: boolean
-  paper?: "a4" | "letter"
+  /** 预设 id（a3…16k/letter/legal）或 "custom"；壳里按名字/微米换算成 Chromium 的 pageSize */
+  paper?: string
+  paperWmm?: number
+  paperHmm?: number
+  /** 与打印文档/内核同一语义：1 = 适应可印区 */
+  scale?: number
 }
 
 export type DesktopPrintResult = {

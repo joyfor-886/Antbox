@@ -12,6 +12,8 @@ export type PrintDocumentInput = {
   marginMm: number
   fit: "contain" | "stretch"
   landscape?: boolean
+  /** 文件在纸上的大小：1 = 适应可印区，<1 缩小，>1 放大并裁边（与内核 compose_page 同义）。 */
+  scale?: number
   title?: string
 }
 
@@ -24,12 +26,33 @@ function esc(value: string): string {
     .replace(/'/g, "&#39;")
 }
 
+/**
+ * 合成图进打印文档前先转 data URL：桌面壳的打印窗口不在应用源
+ * （临时 HTML 是 file: 源），`blob:` URL 跨源取不到、`img.decode()` 必失败；
+ * data URL 不依赖源，网页版 iframe 与 Electron 打印窗口都能读。
+ */
+export async function blobToDataUrl(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let bin = ""
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return `data:${blob.type || "application/octet-stream"};base64,${btoa(bin)}`
+}
+
 /** 生成可直接 load 的完整 HTML；页数 === images.length。 */
 export function buildPrintDocument(input: PrintDocumentInput): string {
   const width = input.landscape ? input.heightMm : input.widthMm
   const height = input.landscape ? input.widthMm : input.heightMm
   const margin = Math.max(0, Math.min(input.marginMm, Math.min(width, height) / 2 - 1))
   const fitClass = input.fit === "stretch" ? "fit-stretch" : "fit-contain"
+  // 0 不等于"没给"：显式 0 要夹到下限 25%，只有缺省/非数字才落回 100%
+  const rawScale = Number(input.scale)
+  const scale = Number.isFinite(rawScale) && input.scale != null
+    ? Math.max(0.25, Math.min(2, rawScale))
+    : 1
+  const pct = `${Math.round(scale * 100)}%`
   const sheets = input.images
     .map((src) => `<section class="sheet ${fitClass}"><img src="${esc(src)}" alt=""></section>`)
     .join("")
@@ -49,8 +72,9 @@ body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 .sheet:last-of-type { break-after: auto; page-break-after: auto; }
 .sheet img { display: block; }
-.fit-contain img { width: auto; height: auto; max-width: 100%; max-height: 100%; }
-.fit-stretch img { width: 100%; height: 100%; object-fit: fill; }
+/* 缩放相对「适应可印区」：>100% 由 .sheet 的 overflow 裁边，与预览/内核同一语义 */
+.fit-contain img { width: auto; height: auto; max-width: ${pct}; max-height: ${pct}; }
+.fit-stretch img { width: ${pct}; height: ${pct}; object-fit: fill; }
 </style></head>
 <body>${sheets}</body></html>`
 }

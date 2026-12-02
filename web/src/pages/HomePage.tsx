@@ -339,7 +339,6 @@ export function HomePage() {
       variant="home"
       eyebrow=""
       title="工作台"
-      badge={<span className="pill soft">3 个工作面</span>}
       status={
         <Statusbar
           left={<span>{blocked ? "本地处理服务未连接" : "本机图文工具"}</span>}

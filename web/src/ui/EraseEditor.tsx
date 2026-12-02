@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
-import { resultFullUrlOf } from "@/lib/imagefix/use-imagefix-workspace"
+import { defaultAvoidPrintedLines, resultFullUrlOf } from "@/lib/imagefix/use-imagefix-workspace"
 import { artifactDownloadUrl } from "@/lib/imagefix/contract"
 import { UpscaleCompare } from "@/ui/UpscaleCompare"
 
@@ -48,7 +48,7 @@ export function EraseEditor({
   const drawing = useRef<{ points: Array<[number, number]>; radius: number } | null>(null)
   const [live, setLive] = useState<Stroke | null>(null)
   const [mode, setMode] = useState<"erase" | "restore" | "compare">("erase")
-  const [avoidLines, setAvoidLines] = useState(false)
+  const [avoidLines, setAvoidLines] = useState(() => defaultAvoidPrintedLines(page.rectified?.erased))
 
   const dims = rect ? { width: rect.width, height: rect.height } : null
   const totalStrokes = (erased?.brushStrokes?.length ?? 0) + (erased?.restoreStrokes?.length ?? 0)
@@ -58,7 +58,7 @@ export function EraseEditor({
     setLive(null)
     drawing.current = null
     setMode("erase")
-    setAvoidLines(!!erased?.avoidPrintedLines)
+    setAvoidLines(defaultAvoidPrintedLines(erased))
   }, [page.uid])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const toImagePt = useCallback((clientX: number, clientY: number): [number, number] | null => {

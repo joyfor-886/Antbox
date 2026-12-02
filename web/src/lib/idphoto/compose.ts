@@ -10,7 +10,7 @@
  */
 import type { FramingJudgement, FramingReference, FramingSource } from "./framing"
 import { foundSource } from "./framing"
-import { smoothCanvasSkin } from "./style"
+import { smoothCanvasSkin, type BeautyPreset } from "./style"
 
 // 自动取景目标：头高 63%、留白 8%。63% = 本店参考带 [0.63, 0.70] 的下限，
 // 也是内核 preflight 建议修正值（爱印 480×640 实测目标 63.5%）—— 0.66 会把人头
@@ -64,6 +64,20 @@ export type CropMetrics = { head_ratio: number; top_ratio: number; center_ratio:
 export type PhotoBg =
   | { mode: "solid"; color: string }
   | { mode: "gradient"; from: string; to: string; dir: "vertical" | "radial" }
+
+export type PhotoResult = {
+  uid: string
+  handleId: string
+  specId: string
+  masterUrl: string
+  master: PhotoMaster
+  base: AutoCrop
+  adjust: PhotoAdjust
+  prepare: PrepareData
+  bg: PhotoBg
+  beautyPreset: BeautyPreset
+  beautyStrength: number
+}
 
 export const DEFAULT_BG: PhotoBg = { mode: "solid", color: "#ffffff" }
 
@@ -149,6 +163,27 @@ export function autoCrop(master: PhotoMaster, aspect?: number): AutoCrop {
   return aspect && Number.isFinite(aspect)
     ? fitFrameInMaster(master.width, master.height, aspect, fh, cx, cy)
     : { cx, cy, fh }
+}
+
+export function retargetPhotoResult(
+  result: PhotoResult,
+  specId: string,
+  target: { width: number; height: number },
+): PhotoResult {
+  const previous = result.prepare.target_size
+  if (result.specId === specId && previous?.[0] === target.width && previous?.[1] === target.height) {
+    return result
+  }
+  const aspect = target.width / Math.max(1, target.height)
+  const previousAspect = previous ? previous[0] / Math.max(1, previous[1]) : null
+  const sameAspect = previousAspect != null && Math.abs(previousAspect - aspect) < 1e-6
+  return {
+    ...result,
+    specId,
+    base: sameAspect ? result.base : autoCrop(result.master, aspect),
+    adjust: sameAspect ? result.adjust : DEFAULT_ADJUST,
+    prepare: { ...result.prepare, target_size: [target.width, target.height] },
+  }
 }
 
 /**

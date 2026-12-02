@@ -1,18 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 
-import { artifactDownloadUrl, humanBytes, PAPER_MM } from "@/lib/imagefix/contract"
-import { buildPrintDocument, printInBrowser } from "@/lib/imagefix/print-document"
-import { artifactHandleOf, resultFullUrlOf, resultPreviewOf } from "@/lib/imagefix/use-imagefix-workspace"
+import { artifactDownloadUrl, humanBytes, MARGIN_MAX_MM, MARGIN_MIN_MM, PAPER_CHOICES, PAPER_MM,
+  CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM, paperSpec, SCALE_MAX, SCALE_MIN, type Paper } from "@/lib/imagefix/contract"
+import { DEFAULT_GUIDES, PrintSheetPreview, type PreviewGuides } from "@/ui/PrintSheetPreview"
+import { printerLayout } from "@/lib/print-paper"
+import { clampWidth, materializeAuto, newItemId, nextRot, type SheetItem } from "@/lib/imagefix/sheet-layout"
+import { bitmapFromUrl, renderSheetBlob } from "@/lib/imagefix/sheet-compose"
+import { kernelClient } from "@/lib/kernel-client"
+import { blobToDataUrl, buildPrintDocument, printInBrowser } from "@/lib/imagefix/print-document"
+import { artifactHandleOf, resultFullUrlOf } from "@/lib/imagefix/use-imagefix-workspace"
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
 import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
 import { desktopBridge } from "@/lib/desktop"
 import type { DesktopPrinter } from "@/lib/desktop"
 import { Shell, Statusbar } from "@/ui/Shell"
+import { DrawerRow, FilePane, Inspector } from "@/ui/Panes"
 import { usePaneResize } from "@/ui/usePaneResize"
 import { Icon } from "@/ui/sprite"
 
 type Mode = "print" | "export"
+
+const CAP_EXPORT_SHEETS = "toolbox.imagefix.export_sheets@1.0"
 type Duplex = "simplex" | "shortEdge" | "longEdge"
 type SubmitMode = "dialog" | "direct"
 
@@ -41,12 +50,33 @@ export function PrintPage() {
   const [mode, setMode] = useState<Mode>("print")
   const [copies, setCopies] = useState(1)
   const [landscape, setLandscape] = useState(false)
+  /** 纸面骨架（静态参考线）开关，记在本机；磁吸参考线不受它影响、拖动时 always on。 */
+  const [guides, setGuides] = useState<PreviewGuides>(() => {
+    try {
+      const raw = window.localStorage.getItem("ant-print-guides-v1")
+      return raw ? { ...DEFAULT_GUIDES, ...JSON.parse(raw) } : DEFAULT_GUIDES
+    } catch { return DEFAULT_GUIDES }
+  })
+  const setGuidesAndRemember = (next: PreviewGuides) => {
+    setGuides(next)
+    try { window.localStorage.setItem("ant-print-guides-v1", JSON.stringify(next)) } catch { /* 隐私模式 */ }
+  }
   const [color, setColor] = useState(true)
   const [duplex, setDuplex] = useState<Duplex>("simplex")
   const [range, setRange] = useState<"all" | "current">("all")
   const [submitMode, setSubmitMode] = useState<SubmitMode>("dialog")
   const [printers, setPrinters] = useState<DesktopPrinter[]>([])
   const [defaultPrinter, setDefaultPrinter] = useState("")
+  /** 「跟随打印机」默认开：读到驱动报的纸/方向就套用；手动改过纸张/方向就自动落回手动。 */
+  const [followPrinter, setFollowPrinter] = useState(true)
+  /** 自由排版：按页存元素列表；没有条目 = 自动档（边距/缩放滑杆生效）。 */
+  const [layouts, setLayouts] = useState<Record<string, SheetItem[]>>({})
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+  const [layoutExport, setLayoutExport] = useState<{ filename: string; bytes: number; url: string } | null>(null)
+  /** 画板最大化：学证件照页的画布焦点模式 —— 藏掉页序与设置两栏，画布吃掉全部空间（Esc 退出）。 */
+  const [canvasFocus, setCanvasFocus] = useState(false)
+  const [guidesOpen, setGuidesOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const [printerName, setPrinterName] = useState("")
   const [printBusy, setPrintBusy] = useState(false)
   const [printError, setPrintError] = useState("")
@@ -73,6 +103,133 @@ export function PrintPage() {
   const skippedText = skipped.map((row) => `第 ${row.index} 页（${row.reason}）`).join("、")
   const selectedReady = !!selected && !!artifactHandleOf(selected)
   const selectedPreview = selected ? resultFullUrlOf(selected) ?? selected.localUrl : null
+
+  // ── 自由排版 ────────────────────────────────────────────────────────────
+  /** 方向换算后的实际纸面（元素坐标一律按这个算，横版就是宽高互换）。 */
+  const oriented = useMemo(() => {
+    const s0 = paperSpec(ws.settings)
+    return landscape ? { w: s0.h, h: s0.w } : { w: s0.w, h: s0.h }
+  }, [ws.settings, landscape])
+
+  const imagesByUid = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const page of pages) {
+      const url = resultFullUrlOf(page) ?? page.localUrl
+      if (url) map[page.uid] = url
+    }
+    return map
+  }, [pages])
+
+  const dimsOf = (page: ScanPage): { width: number; height: number } => {
+    if (page.rectified?.width && page.rectified.height) {
+      return { width: page.rectified.width, height: page.rectified.height }
+    }
+    return page.imageSize ?? { width: 1000, height: 1414 }
+  }
+
+  const freeItems = selected ? layouts[selected.uid] : undefined
+  const isFree = !!freeItems
+  const selectedItem = freeItems?.find((it) => it.id === selectedItemId) ?? null
+  const anyFree = pages.some((page) => layouts[page.uid] !== undefined)
+
+  /** 自动档 → 元素列表（首次进入自由排版或往空纸拖文件时用）。 */
+  const autoItemsFor = (page: ScanPage): SheetItem[] => {
+    const d = dimsOf(page)
+    return materializeAuto({
+      pageUid: page.uid, paperW: oriented.w, paperH: oriented.h,
+      marginMm: ws.settings.marginMm, scale: ws.settings.scale, srcW: d.width, srcH: d.height,
+    })
+  }
+
+  const withFree = (page: ScanPage, mutate: (items: SheetItem[]) => SheetItem[]) => {
+    setLayouts((prev) => {
+      const base = prev[page.uid] ?? autoItemsFor(page)
+      return { ...prev, [page.uid]: mutate(base) }
+    })
+  }
+
+  const enterFree = () => {
+    if (!selected) return
+    const items = autoItemsFor(selected)
+    setLayouts((prev) => ({ ...prev, [selected.uid]: prev[selected.uid] ?? items }))
+    setSelectedItemId(items[0]?.id ?? null)
+  }
+
+  const exitFree = () => {
+    if (!selected) return
+    setLayouts((prev) => {
+      const next = { ...prev }
+      delete next[selected.uid]
+      return next
+    })
+    setSelectedItemId(null)
+  }
+
+  const patchItem = (item: SheetItem) => {
+    if (!selected) return
+    setLayouts((prev) => ({
+      ...prev,
+      [selected.uid]: (prev[selected.uid] ?? []).map((it) => (it.id === item.id ? item : it)),
+    }))
+  }
+
+  const removeItem = (id: string) => {
+    if (!selected) return
+    setLayouts((prev) => ({
+      ...prev,
+      [selected.uid]: (prev[selected.uid] ?? []).filter((it) => it.id !== id),
+    }))
+    setSelectedItemId((cur) => (cur === id ? null : cur))
+  }
+
+  const addText = () => {
+    if (!selected) return
+    const item: SheetItem = {
+      id: newItemId("txt"), kind: "text", text: "双击改内容", fontSize: 14,
+      x: 20, y: 45, w: 60, rot: 0,
+    }
+    withFree(selected, (items) => [...items, item])
+    setSelectedItemId(item.id)
+  }
+
+  const rotateItem = () => {
+    if (selectedItem) patchItem({ ...selectedItem, rot: nextRot(selectedItem.rot) })
+  }
+
+  const dropPageOnSheet = (pageUid: string, xPct: number, yPct: number) => {
+    if (!selected) return
+    const item: SheetItem = {
+      id: newItemId("img"), kind: "image", pageUid,
+      x: Math.max(0, xPct - 22), y: Math.max(0, yPct - 15), w: 45, rot: 0,
+    }
+    withFree(selected, (items) => [...items, item])
+    setSelectedItemId(item.id)
+  }
+
+  /**
+   * 任一页有自由版面时，整批按 300dpi 画布合成 —— 打印与导出吃的是同一批图。
+   * 输出 data URL 而不是 blob URL：Electron 打印窗口是独立源，blob 在那边解码失败。
+   */
+  const composePages = async (list: ScanPage[]): Promise<string[]> => {
+    const cache = new Map<string, Promise<Awaited<ReturnType<typeof bitmapFromUrl>>>>()
+    const bitmapFor = (uid: string) => {
+      let hit = cache.get(uid)
+      if (!hit) {
+        hit = bitmapFromUrl(imagesByUid[uid] ?? "")
+        cache.set(uid, hit)
+      }
+      return hit
+    }
+    const out: string[] = []
+    for (const page of list) {
+      const items = layouts[page.uid] ?? autoItemsFor(page)
+      const blob = await renderSheetBlob({
+        paperW: oriented.w, paperH: oriented.h, items, bitmapFor,
+      })
+      out.push(await blobToDataUrl(blob))
+    }
+    return out
+  }
   const printCount = range === "current" ? (selectedReady ? 1 : 0) : ready
   const busy = ws.isExporting || printBusy
   const exportUrl = ws.lastExport ? artifactDownloadUrl(ws.lastExport.result) : null
@@ -108,17 +265,72 @@ export function PrintPage() {
     }
   }, [printApi])
 
+  const activePrinter = useMemo(
+    () => printers.find((p) => p.name === printerName) ?? printers.find((p) => p.name === defaultPrinter) ?? printers[0],
+    [printers, printerName, defaultPrinter],
+  )
+  const driverHint = useMemo(() => printerLayout(activePrinter), [activePrinter])
+
+  /** 跟随打印机：只在读得到纸张/方向时套用；读不到就不动用户当前选择，并在界面上说明。 */
+  useEffect(() => {
+    if (!printApi || !followPrinter) return
+    const { paper, orientation } = driverHint
+    const paperDiffers = !!paper && (ws.settings.paper !== paper.paper
+      || ws.settings.paperWmm !== paper.paperWmm || ws.settings.paperHmm !== paper.paperHmm)
+    if (paperDiffers && paper) {
+      ws.setSettings({ ...ws.settings, paper: paper.paper, paperWmm: paper.paperWmm, paperHmm: paper.paperHmm })
+    }
+    if (orientation) setLandscape(orientation === "landscape")
+  }, [printApi, followPrinter, driverHint, ws])
+
+  /** 排版快捷键：R 旋转、Delete/Backspace 删除；Esc 先关弹层再退最大化；输入框里打字时不抢键。 */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (e.key === "Escape") {
+        if (guidesOpen) { setGuidesOpen(false); return }
+        if (canvasFocus) { setCanvasFocus(false); return }
+      }
+      if (!isFree) return
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
+      if (!selectedItem) return
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault()
+        removeItem(selectedItem.id)
+      } else if (e.key === "r" || e.key === "R") {
+        e.preventDefault()
+        rotateItem()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [isFree, selectedItem, canvasFocus, guidesOpen])
+
+  /** 参考线弹层：点外面收起。 */
+  useEffect(() => {
+    if (!guidesOpen) return
+    const close = (e: PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest(".ab-guides-menu")) return
+      setGuidesOpen(false)
+    }
+    document.addEventListener("pointerdown", close)
+    return () => document.removeEventListener("pointerdown", close)
+  }, [guidesOpen])
+
   usePaneResize<"nav" | "order" | "settings">({
     rootRef,
     appSelector: ".app.is-print",
     keys: ["nav", "order", "settings"],
     min: { nav: 68, order: 260, settings: 320 },
     max: { nav: 320, order: 380, settings: 440 },
-    fallback: () => ({ nav: 240, order: 300, settings: 356 }),
+    fallback: () => {
+      if (window.innerWidth <= 1320) return { nav: 216, order: 280, settings: 320 }
+      return { nav: 240, order: 300, settings: 356 }
+    },
     cssVars: { nav: "--nav", order: "--order-w", settings: "--settings-w" },
     storageKey: "ant-toolbox-print-panes-v1",
-    selector: '.splitter[data-split="nav"], .print-resize[data-resize]',
-    keyOf: (el) => el.dataset.resize === "order" ? "order" : el.dataset.resize === "settings" ? "settings" : "nav",
+    selector: ".splitter[data-split]",
+    keyOf: (el) => el.dataset.split as "nav" | "order" | "settings",
     reverse: "settings",
     shrinkOrder: ["settings", "order", "nav"],
     laneChrome: 40,
@@ -150,6 +362,57 @@ export function PrintPage() {
     }
     if (!confirmSkipInline("导出")) return
     ws.exportPdf({ allowSkip: true })
+  }
+
+  /** 自由版面的导出：浏览器合成整版图 → 内核只写 PDF 壳（export_sheets），与打印同源。 */
+  const handleLayoutExport = async () => {
+    if (busy) return
+    setOutputError("")
+    const subset = ws.outputPlan.ready
+    if (subset.length === 0) {
+      setOutputError("没有任何一页完成校正，无法导出。")
+      return
+    }
+    if (!confirmSkipInline("导出")) return
+    setPrintBusy(true)
+    const urls = await composePages(subset).catch((err: unknown) => {
+      setOutputError(err instanceof Error ? err.message : String(err))
+      return null
+    })
+    try {
+      if (!urls) return
+      const ids: string[] = []
+      for (const url of urls) {
+        const blob = await fetch(url).then((r) => r.blob())
+        const up = await kernelClient.uploadImage(blob, { module: "imagefix" })
+        if (!up.ok) throw new Error(up.error.message)
+        ids.push(up.data.id)
+      }
+      const res = await kernelClient.invoke<{
+        result: { id: string; bytes?: number }
+        filename: string
+        bytes?: number
+        pages: number
+      }>(CAP_EXPORT_SHEETS, {
+        images: ids,
+        layout: {
+          page_mm: [oriented.w, oriented.h],
+          ...(ws.settings.filename.trim() ? { filename: ws.settings.filename.trim() } : {}),
+        },
+      })
+      if (!res.ok) throw new Error(res.error.message)
+      const data = res.data
+      setLayoutExport({
+        filename: data.filename,
+        bytes: data.bytes ?? data.result.bytes ?? 0,
+        url: artifactDownloadUrl({ id: data.result.id }) ?? "",
+      })
+      say(`已按自由版面导出 ${data.pages} 页`)
+    } catch (err) {
+      setOutputError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPrintBusy(false)
+    }
   }
 
   const handlePrint = async () => {
@@ -192,16 +455,20 @@ export function PrintPage() {
 
     setPrintBusy(true)
     try {
-      const paper = PAPER_MM[ws.settings.paper]
-      const html = buildPrintDocument({
-        images,
-        widthMm: paper.w,
-        heightMm: paper.h,
-        marginMm: ws.settings.marginMm,
-        fit: ws.settings.fit,
-        landscape,
-        title: ws.settings.filename.trim() || "打印",
-      })
+      const paper = paperSpec(ws.settings)
+      const title = ws.settings.filename.trim() || "打印"
+      // 有自由版面时整批按 300dpi 画布合成（与导出同一批图），否则沿用 HTML 直排
+      const composed = anyFree ? await composePages(subset) : null
+      const html = composed
+        ? buildPrintDocument({
+            images: composed, widthMm: oriented.w, heightMm: oriented.h,
+            marginMm: 0, fit: "contain", scale: 1, title,
+          })
+        : buildPrintDocument({
+            images, widthMm: paper.w, heightMm: paper.h,
+            marginMm: ws.settings.marginMm, fit: ws.settings.fit,
+            scale: ws.settings.scale, landscape, title,
+          })
       if (printApi) {
         const result = await printApi.printDocument(html, {
           silent: submitMode === "direct",
@@ -211,6 +478,9 @@ export function PrintPage() {
           duplexMode: duplex,
           landscape,
           paper: ws.settings.paper,
+          paperWmm: oriented.w,
+          paperHmm: oriented.h,
+          scale: anyFree ? 1 : ws.settings.scale,
         })
         if (!result.ok) {
           setPrintError(result.error || "打印失败")
@@ -246,7 +516,7 @@ export function PrintPage() {
 
 
   return (
-    <div ref={rootRef} className="ab-print-root">
+    <div ref={rootRef} className={`ab-print-root${canvasFocus ? " is-canvas-focus" : ""}`}>
       <Shell
         variant="print"
         eyebrow={`${total || 0} 页 · 可导出 ${ready} 页`}
@@ -290,7 +560,7 @@ export function PrintPage() {
               </>
             }
             center={<><Icon name="i-lock" /><span>本机处理</span><i className="sep" /><span>不上传</span></>}
-            right={<><span>{PAPER_MM[ws.settings.paper].label}</span><i className="sep" /><span>实际大小 100%</span><i className="sep" /><span>{ws.settings.marginMm.toFixed(1)} mm</span></>}
+            right={<><span>{paperSpec(ws.settings).label}</span><i className="sep" /><span>{landscape ? "横向" : "纵向"} · {Math.round(ws.settings.scale * 100)}%</span><i className="sep" /><span>边距 {ws.settings.marginMm.toFixed(1)} mm</span></>}
           />
         }
       >
@@ -309,11 +579,7 @@ export function PrintPage() {
           </section>
         ) : (
         <main className="print-main">
-          <section className="print-card order-card" aria-label="打印页序">
-            <header className="pc-head">
-              <div><span className="pc-eyebrow">页序</span><h2>打印顺序</h2></div>
-              <span className="pc-count"><b>{total}</b> 页</span>
-            </header>
+          <FilePane label="页序" title="打印顺序" count={<><b>{total}</b> 页</>}>
             {pages.length === 0 ? (
               <div className="print-empty">
                 <Icon name="i-files" />
@@ -328,8 +594,13 @@ export function PrintPage() {
                     <div
                       key={page.uid}
                       className={`order-row${selected?.uid === page.uid ? " is-on" : ""}${status.tone === "warn" ? " is-warn" : ""}`}
+                      data-uid={page.uid}
                       draggable
-                      onDragStart={() => { dragIndex.current = index }}
+                      onDragStart={(e) => {
+                        dragIndex.current = index
+                        e.dataTransfer.setData("text/antbox-page", page.uid)
+                        e.dataTransfer.effectAllowed = "copyMove"
+                      }}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => dropOn(index)}
                       onClick={() => ws.setSelectedUid(page.uid)}
@@ -344,35 +615,165 @@ export function PrintPage() {
                 })}
               </div>
             )}
-          </section>
+          </FilePane>
 
-          <div className="print-resize" data-resize="order" role="separator" aria-orientation="vertical" aria-label="调整页序栏宽度" tabIndex={0} />
+          <div className="splitter" data-split="order" role="separator" aria-orientation="vertical" aria-label="调整页序栏宽度" tabIndex={0} />
 
-          <section className="print-card preview-card" aria-label="打印预览" title="预览与实际导出同一版面">
-            <header className="pc-head">
-              <div><span className="pc-eyebrow">打印预览</span><h2>{selected ? `第 ${selectedIndex + 1} 页 · ${selected.filename}` : "暂无可预览页面"}</h2></div>
-              <span className="pc-count">{PAPER_MM[ws.settings.paper].label} · 100%</span>
-            </header>
-            <div className="print-stage">
-              {selected ? (
-                <div className="print-sheet ab-page-preview">
-                  {selectedPreview ? (
-                    <img
-                      src={selectedPreview}
-                      alt={`第 ${selectedIndex + 1} 页预览`}
-                      onError={(e) => {
-                        if (!selected) return
-                        const fallback = resultPreviewOf(selected) ?? selected.localUrl
-                        if (fallback && e.currentTarget.src !== fallback) e.currentTarget.src = fallback
+          <section className={`preview-pane ab-print-preview${drawerOpen ? " file-open" : ""}`} aria-label="打印预览" title="预览与实际导出同一版面">
+            <div className="ab-print-topline">
+              <button className="file-toggle" type="button" aria-label="打开页序" aria-expanded={drawerOpen} title="打印页序" onClick={() => setDrawerOpen((v) => !v)}>
+                <Icon name="i-files" />
+                <span className="file-toggle-label">页序</span>
+                <span className="file-badge">{total}</span>
+              </button>
+              <span className="ab-print-title">{selected ? `第 ${selectedIndex + 1} 页 · ${selected.filename}` : "暂无可预览页面"}</span>
+              <span className="ab-print-topright">
+                <span className="ab-print-spec">{paperSpec(ws.settings).label} · {Math.round(ws.settings.scale * 100)}%</span>
+                <button
+                  type="button"
+                  className={`ab-canvas-max-btn${canvasFocus ? " is-on" : ""}`}
+                  aria-label={canvasFocus ? "退出画板最大化" : "画板最大化"}
+                  aria-pressed={canvasFocus}
+                  title={canvasFocus ? "退出画板最大化（Esc）" : "画板最大化：藏起页序与设置，画布占满（Esc 退出）"}
+                  onClick={() => setCanvasFocus((v) => !v)}
+                >
+                  <Icon name={canvasFocus ? "i-minimize" : "i-maximize"} />
+                </button>
+              </span>
+            </div>
+            <aside className="file-drawer" aria-label="打印页序">
+              <div className="drawer-head">
+                <div><span>打印页序</span><b>{total} 页</b></div>
+                <button className="drawer-close" type="button" aria-label="关闭页序" onClick={() => setDrawerOpen(false)}><Icon name="i-close" /></button>
+              </div>
+              <div className="drawer-sum">
+                <span>{ready} 可导出</span>
+                <span>{review} 待确认</span>
+                {failed > 0 ? <span>{failed} 失败</span> : null}
+              </div>
+              <div className="drawer-list">
+                {pages.map((page, index) => {
+                  const status = statusOf(page)
+                  return (
+                    <DrawerRow
+                      key={page.uid}
+                      selected={selected?.uid === page.uid}
+                      title={`${page.filename} · ${status.label}`}
+                      onSelect={() => ws.setSelectedUid(page.uid)}
+                      index={index}
+                      thumbnail={<span className="dthumb">{page.localUrl ? <img src={page.localUrl} alt="" draggable={false} /> : null}</span>}
+                      name={page.filename}
+                      statusLabel={status.label}
+                      tone={status.tone}
+                      dragProps={{
+                        draggable: true,
+                        onDragStart: (e) => {
+                          dragIndex.current = index
+                          e.dataTransfer.setData("text/antbox-page", page.uid)
+                          e.dataTransfer.effectAllowed = "copyMove"
+                        },
+                        onDragOver: (e) => e.preventDefault(),
+                        onDrop: () => dropOn(index),
                       }}
                     />
-                  ) : (
-                    <span className="print-page-placeholder">这一页还没有可预览的画面</span>
-                  )}
-                </div>
+                  )
+                })}
+              </div>
+            </aside>
+            <div className="print-stage">
+              {selected ? (
+                <PrintSheetPreview
+                  paperW={paperSpec(ws.settings).w}
+                  paperH={paperSpec(ws.settings).h}
+                  landscape={landscape}
+                  marginMm={ws.settings.marginMm}
+                  scale={ws.settings.scale}
+                  fit={ws.settings.fit}
+                  guides={guides}
+                  alt={`第 ${selectedIndex + 1} 页预览`}
+                  mode={isFree ? "free" : "auto"}
+                  autoSrc={selectedPreview}
+                  items={freeItems ?? []}
+                  imagesByUid={imagesByUid}
+                  selectedId={selectedItemId}
+                  onSelect={setSelectedItemId}
+                  onChange={patchItem}
+                  onDropPage={dropPageOnSheet}
+                  maxWidthPx={canvasFocus ? 980 : 560}
+                />
               ) : (
                 <div className="print-page-placeholder">先导入照片并校正</div>
               )}
+              {isFree && selectedItem?.kind === "text" ? (
+                <div className="ab-text-edit is-floating">
+                  <textarea
+                    value={selectedItem.text ?? ""}
+                    rows={2}
+                    aria-label="文字内容"
+                    onChange={(e) => patchItem({ ...selectedItem, text: e.target.value })}
+                  />
+                  <label>字号
+                    <input
+                      type="number" min={6} max={200} step={1}
+                      value={selectedItem.fontSize ?? 14}
+                      aria-label="字号 pt"
+                      onChange={(e) => patchItem({ ...selectedItem, fontSize: Number(e.target.value) })}
+                    /> pt
+                  </label>
+                </div>
+              ) : null}
+              <div className="ab-print-tools" role="group" aria-label="排版与参考线">
+                {!isFree ? (
+                  <button type="button" className="is-quiet" onClick={enterFree} disabled={!selected}
+                    title="自由排版：拖动图片、加文字，还能把左侧文件拖进纸里；拖动/缩放自动吸附参考线，按住 Alt 临时关闭">自由排版</button>
+                ) : (
+                  <>
+                    <button type="button" onClick={addText} title="在纸上加一段文字">加文字</button>
+                    <button type="button" onClick={rotateItem} disabled={!selectedItem} title="旋转 90°（R）">旋转</button>
+                    {selectedItem ? (
+                      <label className="ab-item-w" title="选中元素占纸宽的比例；元素被拖出纸边时角柄会被纸裁掉，用这里调">
+                        大小
+                        <input
+                          type="range" min={4} max={150} step={1}
+                          value={Math.round(selectedItem.w)}
+                          aria-label="元素宽度 %"
+                          onChange={(e) => patchItem({ ...selectedItem, w: clampWidth(Number(e.target.value)) })}
+                        />
+                        <b>{Math.round(selectedItem.w)}%</b>
+                      </label>
+                    ) : null}
+                    <button type="button" onClick={() => selectedItemId && removeItem(selectedItemId)} disabled={!selectedItem} title="删除选中元素（Delete）">删除</button>
+                    <button type="button" className="is-quiet" onClick={exitFree} title="回到自动档（边距/缩放滑杆生效）">恢复自动</button>
+                  </>
+                )}
+                <span className="tools-sep" aria-hidden="true" />
+                <div className="ab-guides-menu">
+                  <button
+                    type="button"
+                    className={`is-quiet${guidesOpen || Object.values(guides).some(Boolean) ? " is-on" : ""}`}
+                    aria-haspopup="true"
+                    aria-expanded={guidesOpen}
+                    title="纸面骨架：边距框/中线/纸心等静态参考线；拖动时的磁吸对齐不受这里影响"
+                    onClick={() => setGuidesOpen((v) => !v)}
+                  >
+                    参考线
+                  </button>
+                  {guidesOpen ? (
+                    <div className="ab-guides-pop" role="menu" aria-label="参考线开关">
+                      {([["center", "中心"], ["half", "中线"], ["margin", "边距"], ["quarters", "四分点"], ["thirds", "三分线"]] as const).map(([key, label]) => (
+                        <label key={key}>
+                          <input
+                            type="checkbox"
+                            checked={guides[key]}
+                            onChange={() => setGuidesAndRemember({ ...guides, [key]: !guides[key] })}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
             </div>
             <footer className="preview-foot">
               <button className="icon-btn" type="button" aria-label="上一页" onClick={() => selected && ws.setSelectedUid(pages[Math.max(0, selectedIndex - 1)]?.uid ?? selected.uid)}><Icon name="i-chev" /></button>
@@ -382,10 +783,59 @@ export function PrintPage() {
             </footer>
           </section>
 
-          <div className="print-resize" data-resize="settings" role="separator" aria-orientation="vertical" aria-label="调整打印设置栏宽度" tabIndex={0} />
+          <div className="splitter" data-split="settings" role="separator" aria-orientation="vertical" aria-label="调整打印设置栏宽度" tabIndex={0} />
 
-          <aside className="print-card settings-card" aria-label="打印设置">
-            <header className="pc-head"><div><span className="pc-eyebrow">输出</span><h2>打印设置</h2></div></header>
+          <Inspector
+            className="ab-print-settings"
+            action={<>
+              {/* 导出成功后不再保留阻断式警告：结果行本身已经说明导出了几页、跳过了几页。 */}
+              {ws.lastExport ? null : skipped.length > 0 ? (
+                <div className="print-warning">
+                  <Icon name="i-info" />
+                  <div><b>{skipped.length} 页暂不能输出</b><span>{skippedText}。点一次「打印 / 导出」会先提示一次，再点一次即只输出 {ready} / {total} 页、跳过其余。</span></div>
+                </div>
+              ) : review > 0 ? (
+                <div className="print-warning">
+                  <Icon name="i-info" />
+                  <div><b>{review} 页待确认，仍可继续</b><span>导出会使用当前处理结果；可先回去确认。</span></div>
+                </div>
+              ) : null}
+
+              <div className="print-actions">
+                <button
+                  className="btn-primary"
+                  type="button"
+                  onClick={mode === "print" ? () => { void handlePrint() } : (anyFree ? () => { void handleLayoutExport() } : handleExport)}
+                  disabled={total === 0 || ready === 0 || (mode === "print" && range === "current" && !selectedReady) || busy}
+                >
+                  {mode === "export" ? (ws.isExporting ? "正在导出…" : `导出 ${ready} 页 PDF`) : printBusy ? "正在提交打印…" : `打印 ${printCount} 页`}
+                </button>
+              </div>
+
+              {layoutExport ? (
+                <div className="print-result">
+                  <span>{layoutExport.filename} · {humanBytes(layoutExport.bytes)}（自由版面）</span>
+                  {layoutExport.url ? <a href={layoutExport.url} download={layoutExport.filename}>下载 PDF</a> : null}
+                </div>
+              ) : null}
+              {ws.lastExport ? (
+                <div className="print-result">
+                  <span>
+                    {ws.lastExport.filename} · 已导出 {ws.lastExport.pages} 页
+                    {ws.lastExport.pages !== total ? `（本批共 ${total} 页）` : ""}
+                    {" · "}{humanBytes(ws.lastExport.bytes)}
+                  </span>
+                  {exportUrl ? <a href={exportUrl} download={ws.lastExport.filename}>下载 PDF</a> : <Link to="/toolbox/imagefix">重新导出</Link>}
+                </div>
+              ) : null}
+              {printError || outputError || ws.exportError ? (
+                <p className="print-error">{printError || outputError || ws.exportError?.message}</p>
+              ) : null}
+            </>}
+          >
+            <header className="insp-head ab-insp-head">
+              <div className="insp-kicker"><span>打印设置</span><span className="pill soft">{mode === "print" ? "打印" : "导出 PDF"}</span></div>
+            </header>
             <div className="mode-seg" role="tablist" aria-label="输出方式" title="网页版打印会打开系统打印对话框：打印机、份数、颜色、双面在对话框里选；纸张、方向、边距、缩放与导出保持同一版面">
               <button type="button" className={mode === "print" ? "is-on" : ""} onClick={() => setMode("print")}>打印</button>
               <button type="button" className={mode === "export" ? "is-on" : ""} onClick={() => setMode("export")}>导出 PDF</button>
@@ -395,7 +845,6 @@ export function PrintPage() {
               <label className="field export-field"><span>文件名</span><input type="text" value={ws.settings.filename} placeholder="留空自动命名" onChange={(e) => ws.setSettings({ ...ws.settings, filename: e.target.value })} /></label>
             ) : null}
 
-            <div className="settings-scroll">
               {mode === "print" && printApi ? (
                 <label className="field"><span>打印机</span>
                   <select value={printerName} onChange={(e) => setPrinterName(e.target.value)} disabled={printers.length === 0}>
@@ -409,11 +858,50 @@ export function PrintPage() {
                 </label>
               ) : null}
               {mode === "print" && printApi ? (
+                <div className="field" title="跟随打印机 = 用驱动报的纸张与方向排版；手动改过纸张/方向会自动落回「手动」">
+                  <span>纸张来源</span>
+                  <div className="seg mini">
+                    <button type="button" className={followPrinter ? "is-on" : ""} onClick={() => setFollowPrinter(true)}>跟随打印机</button>
+                    <button type="button" className={followPrinter ? "" : "is-on"} onClick={() => setFollowPrinter(false)}>手动</button>
+                  </div>
+                </div>
+              ) : null}
+              {mode === "print" && printApi && followPrinter ? (
+                <p className="print-hint">
+                  {driverHint.paper
+                    ? `已按打印机读取：${driverHint.paper.label}${driverHint.orientation ? ` · ${driverHint.orientation === "landscape" ? "横向" : "纵向"}` : ""}`
+                    : "这台打印机没有报纸张/方向，按下面的选择打印"}
+                </p>
+              ) : null}
+              {mode === "print" && printApi ? (
                 <div className="field"><span>份数</span><div className="stepper"><button type="button" onClick={() => setCopies((v) => Math.max(1, v - 1))} aria-label="减少份数">−</button><b>{copies}</b><button type="button" onClick={() => setCopies((v) => Math.min(99, v + 1))} aria-label="增加份数">+</button></div></div>
               ) : null}
-              <label className="field"><span>纸张</span><select value={ws.settings.paper} onChange={(e) => ws.setSettings({ ...ws.settings, paper: e.target.value as "a4" | "letter" })}><option value="a4">A4</option><option value="letter">Letter</option></select></label>
+              <label className="field"><span>纸张</span><select value={ws.settings.paper} onChange={(e) => { setFollowPrinter(false); ws.setSettings({ ...ws.settings, paper: e.target.value as Paper }) }}>
+                {PAPER_CHOICES.map((id) => <option key={id} value={id}>{PAPER_MM[id].label}</option>)}
+                <option value="custom">自定义…</option>
+              </select></label>
+              {ws.settings.paper === "custom" ? (
+                <label className="field"><span>自定义</span>
+                  <span className="ab-size-pair">
+                    <input
+                      type="number" inputMode="decimal" aria-label="纸宽 mm"
+                      min={CUSTOM_PAPER_MIN_MM} max={CUSTOM_PAPER_MAX_MM} step={1}
+                      value={ws.settings.paperWmm}
+                      onChange={(e) => ws.setSettings({ ...ws.settings, paperWmm: Number(e.target.value) })}
+                    />
+                    <i>×</i>
+                    <input
+                      type="number" inputMode="decimal" aria-label="纸高 mm"
+                      min={CUSTOM_PAPER_MIN_MM} max={CUSTOM_PAPER_MAX_MM} step={1}
+                      value={ws.settings.paperHmm}
+                      onChange={(e) => ws.setSettings({ ...ws.settings, paperHmm: Number(e.target.value) })}
+                    />
+                    <em>mm</em>
+                  </span>
+                </label>
+              ) : null}
               {mode === "print" ? (
-                <div className="field"><span>方向</span><div className="seg mini"><button type="button" className={landscape ? "" : "is-on"} onClick={() => setLandscape(false)}>纵向</button><button type="button" className={landscape ? "is-on" : ""} onClick={() => setLandscape(true)}>横向</button></div></div>
+                <div className="field"><span>方向</span><div className="seg mini"><button type="button" className={landscape ? "" : "is-on"} onClick={() => { setFollowPrinter(false); setLandscape(false) }}>纵向</button><button type="button" className={landscape ? "is-on" : ""} onClick={() => { setFollowPrinter(false); setLandscape(true) }}>横向</button></div></div>
               ) : null}
               {mode === "print" ? (
                 <div className="field"><span>颜色</span><div className="seg mini"><button type="button" className={color ? "is-on" : ""} onClick={() => setColor(true)}>彩色</button><button type="button" className={color ? "" : "is-on"} onClick={() => setColor(false)}>黑白</button></div></div>
@@ -421,7 +909,29 @@ export function PrintPage() {
               {mode === "print" ? (
                 <label className="field"><span>双面</span><select value={duplex} onChange={(e) => setDuplex(e.target.value as Duplex)}><option value="simplex">单面</option><option value="longEdge">长边翻转</option><option value="shortEdge">短边翻转</option></select></label>
               ) : null}
-              <label className="field"><span>边距</span><select value={String(ws.settings.marginMm)} onChange={(e) => ws.setSettings({ ...ws.settings, marginMm: Number(e.target.value) })}><option value="0">无边距</option><option value="2">安全边距 2 mm</option><option value="3">安全边距 3 mm</option><option value="5">安全边距 5 mm</option><option value="10">安全边距 10 mm</option></select></label>
+              <label className="field" title="可印区四周留白（§F7 区间 0–30mm）；骨架红框就是这条边距，自由排版拖动时也会吸附到它">
+                <span>边距</span>
+                <span className="ab-param-slider">
+                  <input
+                    type="range" min={MARGIN_MIN_MM} max={MARGIN_MAX_MM} step={1}
+                    value={ws.settings.marginMm} aria-label="边距 mm"
+                    onChange={(e) => ws.setSettings({ ...ws.settings, marginMm: Number(e.target.value) })}
+                  />
+                  <b>{ws.settings.marginMm.toFixed(0)} mm</b>
+                </span>
+              </label>
+              <label className="field" title="文件在纸上的大小：100% = 在边距内等比放到最大；超过 100% 会放大并由纸边裁切">
+                <span>大小</span>
+                <span className="ab-param-slider">
+                  <input
+                    type="range" min={SCALE_MIN * 100} max={SCALE_MAX * 100} step={5}
+                    value={Math.round(ws.settings.scale * 100)} aria-label="文件缩放 %"
+                    onChange={(e) => ws.setSettings({ ...ws.settings, scale: Number(e.target.value) / 100 })}
+                  />
+                  <b>{Math.round(ws.settings.scale * 100)}%</b>
+                  <button type="button" className="ab-mini-btn" onClick={() => ws.setSettings({ ...ws.settings, scale: 1 })}>适应</button>
+                </span>
+              </label>
               <label className="field"><span>缩放</span><select value={ws.settings.fit} onChange={(e) => ws.setSettings({ ...ws.settings, fit: e.target.value as "contain" | "stretch" })}><option value="contain">实际大小 / 保持比例</option><option value="stretch">铺满可印区</option></select></label>
               {mode === "print" ? (
                 <label className="field"><span>范围</span><select value={range} onChange={(e) => setRange(e.target.value as "all" | "current")}><option value="all">全部 {ready} 页（可导出）</option><option value="current">当前页（第 {selectedIndex + 1} 页）</option></select></label>
@@ -430,48 +940,9 @@ export function PrintPage() {
                 <div className="field"><span>方式</span><div className="seg mini"><button type="button" className={submitMode === "dialog" ? "is-on" : ""} onClick={() => setSubmitMode("dialog")}>系统对话框</button><button type="button" className={submitMode === "direct" ? "is-on" : ""} onClick={() => setSubmitMode("direct")}>直接送印</button></div></div>
               ) : null}
               {mode === "print" && !printApi ? (
-                <p className="print-hint">打印会打开系统打印对话框。</p>
+                <p className="print-hint">打印会打开系统打印对话框；网页版读不到系统打印机的纸张设置，纸张按这里选的来，实际送印以对话框为准。</p>
               ) : null}
-            </div>
-
-            {/* 导出成功后不再保留阻断式警告：结果行本身已经说明导出了几页、跳过了几页。 */}
-            {ws.lastExport ? null : skipped.length > 0 ? (
-              <div className="print-warning">
-                <Icon name="i-info" />
-                <div><b>{skipped.length} 页暂不能输出</b><span>{skippedText}。点一次「打印 / 导出」会先提示一次，再点一次即只输出 {ready} / {total} 页、跳过其余。</span></div>
-              </div>
-            ) : review > 0 ? (
-              <div className="print-warning">
-                <Icon name="i-info" />
-                <div><b>{review} 页待确认，仍可继续</b><span>导出会使用当前处理结果；可先回去确认。</span></div>
-              </div>
-            ) : null}
-
-            <div className="print-actions">
-              <button
-                className="btn-primary"
-                type="button"
-                onClick={mode === "print" ? () => { void handlePrint() } : handleExport}
-                disabled={total === 0 || ready === 0 || (mode === "print" && range === "current" && !selectedReady) || busy}
-              >
-                {mode === "export" ? (ws.isExporting ? "正在导出…" : `导出 ${ready} 页 PDF`) : printBusy ? "正在提交打印…" : `打印 ${printCount} 页`}
-              </button>
-            </div>
-
-            {ws.lastExport ? (
-              <div className="print-result">
-                <span>
-                  {ws.lastExport.filename} · 已导出 {ws.lastExport.pages} 页
-                  {ws.lastExport.pages !== total ? `（本批共 ${total} 页）` : ""}
-                  {" · "}{humanBytes(ws.lastExport.bytes)}
-                </span>
-                {exportUrl ? <a href={exportUrl} download={ws.lastExport.filename}>下载 PDF</a> : <Link to="/toolbox/imagefix">重新导出</Link>}
-              </div>
-            ) : null}
-            {printError || outputError || ws.exportError ? (
-              <p className="print-error">{printError || outputError || ws.exportError?.message}</p>
-            ) : null}
-          </aside>
+          </Inspector>
         </main>
         )}
 

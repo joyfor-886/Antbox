@@ -56,6 +56,21 @@ function taskLabel(task: string) {
   return "自定义模型"
 }
 
+/**
+ * 装完该去哪儿用。
+ *
+ * 原来两条安装路径都硬写「回到证件照页点「高清重绘」」，于是刚装好 DocShadow 或 UVDoc
+ * 的人被告知去证件照页 —— 那页根本不读这份权重。去向必须跟着 task 走。
+ */
+function whereToUse(task: string | undefined): string {
+  if (task === "upscale") return "回到证件照页点「高清重绘」即可使用。"
+  if (task === "doc-deshadow") return "回到图片矫正，勾上「AI 强去阴影」再点一次增强即可生效。"
+  if (task === "doc-dewarp") return "回到图片矫正的「拉直」里选择。"
+  if (task === "doc-corner") return "回到图片矫正的曲边档：自动预置会拿它给四角初值。"
+  if (task === "doc-erase") return "回到图片矫正的「擦除」：这一档要有本地手写擦除件才走 AI。"
+  return "回到对应工作面即可使用。"
+}
+
 function LicenseChip({ entry }: { entry: ModelEntry }) {
   const commercial = entry.commercialUse
   const confirmed = commercial === "confirmed"
@@ -212,7 +227,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
     const res = await kernelClient.installModel(form)
     setBusyId(null)
     if (res.ok) {
-      setNotice(`${res.data.name} 已安装；回到证件照页点「高清重绘」即可使用。`)
+      setNotice(`${res.data.name} 已安装；${whereToUse(res.data.task ?? entry.task)}`)
       await refresh()
       window.dispatchEvent(new Event("ant:models-changed"))
     } else {
@@ -241,9 +256,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
     const res = await kernelClient.installModel(form)
     setCustomBusy(false)
     if (res.ok) {
-      setNotice(res.data.task === "doc-dewarp"
-        ? `${res.data.name} 已安装；可回到图片矫正的「拉直」里选择。`
-        : `${res.data.name} 已安装；回到证件照页点「高清重绘」即可使用。`)
+      setNotice(`${res.data.name} 已安装；${whereToUse(res.data.task ?? customTask)}`)
       setCustomOpen(false)
       setCustomName("")
       await refresh()

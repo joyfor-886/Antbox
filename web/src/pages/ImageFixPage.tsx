@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
 
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
 import { KERNEL_DOWN_EVENT, humanizeKernelFailure, resultPreviewOf } from "@/lib/imagefix/use-imagefix-workspace"
 import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
-import { DEWARP_CHOICES, DEWARP_HINT, DEWARP_LABEL, artifactDownloadUrl, describeDewarp, describeImageFixModels, duplexSheetCounts, twoPassReadingOrder, ENHANCE_CHOICES, ENHANCE_HINT, ENHANCE_LABEL, enhanceParamDefaults, humanBytes, humanizeReasonDetail, NON_DOCUMENT_FLAG, orderedEnhanceParams, PAPER_MM } from "@/lib/imagefix/contract"
+import { DEWARP_CHOICES, DEWARP_HINT, DEWARP_LABEL, artifactDownloadUrl, describeDeshadow, describeDewarp, describeImageFixModels, duplexSheetCounts, twoPassReadingOrder, ENHANCE_CHOICES, ENHANCE_HINT, ENHANCE_LABEL, enhanceParamDefaults, humanBytes, humanizeReasonDetail, NON_DOCUMENT_FLAG, orderedEnhanceParams, paperSpec } from "@/lib/imagefix/contract"
 import type { ImageFixStatusReport } from "@/lib/imagefix/contract"
 import { kernelClient } from "@/lib/kernel-client"
 import { useFileDrop } from "@/lib/file-drop"
@@ -13,6 +13,7 @@ import { Shell, Statusbar } from "@/ui/Shell"
 import { BatchProgress, DrawerRow, FilePane, FileRow, Fold, Inspector } from "@/ui/Panes"
 import { Button } from "@/ui/Button"
 import { CornerEditor } from "@/ui/CornerEditor"
+import { useContextMenu } from "@/ui/ContextMenu"
 import { EraseEditor } from "@/ui/EraseEditor"
 import { EnhanceGlyph } from "@/ui/EnhanceGlyph"
 import { DewarpGlyph } from "@/ui/DewarpGlyph"
@@ -111,6 +112,7 @@ export function ImageFixPage() {
   const inputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState<"all" | "review" | "suspect">("all")
+  const contextMenu = useContextMenu()
   const [view, setView] = useState<View>("list")
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [clearArmed, setClearArmed] = useState(false)
@@ -372,6 +374,8 @@ export function ImageFixPage() {
   const allReady = ws.pages.length > 0 && reviewPages.length === 0 && ws.outputPlan.skipped.length === 0
   /** 模型全就绪时是默认路径，不必占一行说明；只有回退/未加载才值得提醒。 */
   const modelNote = describeImageFixModels(kernelReport)
+  /** AI 强去阴影：勾了≠用了、装了≠跑了 —— 态只能来自权重表 + 内核这一页的回传。 */
+  const deshadowChip = describeDeshadow(kernelReport, selected?.rectified?.enhanced?.deshadow, ws.deshadowAi)
   const percent = ws.stats.total ? (ws.outputPlan.ready.length / ws.stats.total) * 100 : 0
   const reviewPercent = ws.stats.total ? (ws.stats.review / ws.stats.total) * 100 : 0
   const queuedCount = ws.pages.filter((page) => page.status === "queued").length
@@ -506,6 +510,54 @@ export function ImageFixPage() {
     const index = selected ? ws.pages.findIndex((p) => p.uid === selected.uid) : -1
     const next = reviewPages.find((p) => ws.pages.findIndex((row) => row.uid === p.uid) > index) ?? reviewPages[0]
     if (next) ws.setSelectedUid(next.uid)
+  }
+
+  /** 右键菜单里的动作大多落在「当前页」上：先选中，下一次渲染再执行，避免打错页。 */
+  const runOnPage = (uid: string, action: () => void) => {
+    if (uid === ws.selectedUid) {
+      action()
+      return
+    }
+    ws.setSelectedUid(uid)
+    window.setTimeout(action, 0)
+  }
+
+  const openPageMenu = (event: ReactMouseEvent<HTMLElement>, page: ScanPage) => {
+    const failed = page.status === "failed"
+    contextMenu.open(event, page.filename, [
+      {
+        label: "这一页",
+        items: [
+          { id: "retry", label: failed ? "重试这一页" : "重新找边", icon: "i-rescan", disabled: offline, onSelect: () => ws.retryPage(page.uid) },
+          ...(page.blank?.blank
+            ? [{ id: "force", label: "仍按内容处理", icon: "i-image", disabled: offline || ws.isBusy, onSelect: () => ws.forceProcessPage(page.uid) }]
+            : []),
+          { id: "flip", label: page.flipped ? "再翻一次" : "翻正 180°", icon: "i-flip", disabled: offline || ws.isBusy || failed, onSelect: () => runOnPage(page.uid, () => ws.rotatePage(page.uid)) },
+          { id: "confirm", label: "确认成品", icon: "i-check", disabled: !page.needsReview, onSelect: () => ws.confirmPage(page.uid) },
+        ],
+      },
+      {
+        label: "校正",
+        items: [
+          { id: "auto-edge", label: "自动贴边", icon: "i-magnet", disabled: offline || !page.quad || failed, onSelect: () => runOnPage(page.uid, () => { setEditorMode("correct"); setAutoSnapNonce((n) => n + 1) }) },
+          { id: "reset-border", label: "重置边框", icon: "i-corners", disabled: !page.quad, onSelect: () => runOnPage(page.uid, () => { ws.resetQuad(page.uid); setResetBorderNonce((n) => n + 1) }) },
+          ...(page.rectified?.raw
+            ? [{ id: "recheck", label: "重新校正", icon: "i-rescan", disabled: offline || !page.quad || page.status === "rectifying", onSelect: () => runOnPage(page.uid, () => { if (page.quad) { ws.commitQuad(page.uid, page.quad); setResultNonce((n) => n + 1) } }) }]
+            : [{ id: "keep-original", label: "保留原图", icon: "i-image", disabled: offline || !page.imageSize || page.status === "rectifying", onSelect: () => runOnPage(page.uid, () => { ws.keepOriginal(page.uid); setResultNonce((n) => n + 1) }) }]),
+        ],
+      },
+      {
+        items: [{
+          id: "remove",
+          label: "移除这一页",
+          icon: "i-trash",
+          danger: true,
+          confirmLabel: "确认移除",
+          confirmNote: `移除 ${page.filename}（可用 ⌘Z 撤销）`,
+          onSelect: () => ws.removePage(page.uid),
+        }],
+      },
+    ])
   }
 
   const moveTo = (to: number) => {
@@ -882,6 +934,7 @@ export function ImageFixPage() {
                   statusLabel={status.label}
                   onRemove={() => ws.removePage(page.uid)}
                   removeLabel={`移除 ${page.filename}`}
+                  onContextMenu={(e) => openPageMenu(e, page)}
                   className={dropUid === page.uid ? "is-drop" : ""}
                   dragProps={{
                     draggable: !selectMode,
@@ -939,6 +992,7 @@ export function ImageFixPage() {
                     if (selectMode) togglePick(page.uid)
                     else ws.setSelectedUid(page.uid)
                   }}
+                  onContextMenu={(e) => openPageMenu(e, page)}
                 >
                   {selectMode ? (
                     <span className={`grid-pick${picked.has(page.uid) ? " is-on" : ""}`} aria-hidden="true"><Icon name="i-check" /></span>
@@ -966,7 +1020,8 @@ export function ImageFixPage() {
           <span className="ab-scan-topstate">{selected ? `第 ${String(selectedIndex + 1).padStart(2, "0")} 页 · ${selectedStatus?.label ?? ""}` : "未选择页面"}</span>
         </div>
         <div className="ab-tidy-stats" aria-label="整理计数">
-          <span>共 <b>{ws.pages.length}</b> 页</span>
+          <div className="ab-tidy-inline">
+          <span className="ab-tidy-total">共 <b>{ws.pages.length}</b> 页</span>
           {blankCount > 0 ? <span><b>{blankCount}</b> 空白</span> : null}
           {suspectCount > 0 ? <span title="墨量略高于空白线，已按内容处理"><b>{suspectCount}</b> 疑似</span> : null}
           {flippedCount > 0 ? <span><b>{flippedCount}</b> 翻正</span> : null}
@@ -1021,7 +1076,6 @@ export function ImageFixPage() {
             </button>
           ) : null}
           {orientationSuggested.length > 0 ? <span>方向建议 {orientationSuggested.length}</span> : null}
-          {orientationError ? <span className="ab-tidy-warn" role="status">{orientationError}</span> : null}
           {selected && !selected.blank?.blank ? (
             <div className="ab-editor-mode is-inline" role="group" aria-label="编辑模式">
               <button type="button" className={editorMode === "correct" ? "is-on" : ""} onClick={() => setEditorMode("correct")}>校正</button>
@@ -1063,30 +1117,32 @@ export function ImageFixPage() {
               {twoPassApplied && orderUndo ? (
                 <button type="button" onClick={undoTwoPassOrder}>撤销重排</button>
               ) : null}
-              {sheetCounts ? (
-                <span className="ab-tidy-sheets" title="按页序配对：背面空白算单面纸">
-                  {sheetCounts.sheets} 张 · 单面 {sheetCounts.simplex} · 双面 {sheetCounts.duplex}
-                </span>
-              ) : null}
-              {twoPassMode && !twoPassApplied && orderedPages.length > 0 ? (
-                <details className="ab-tidy-map">
-                  <summary>纸页对照 · {Math.ceil(orderedPages.length / 2)} 张</summary>
-                  <div className="ab-tidy-map-list">
-                    {Array.from({ length: Math.ceil(orderedPages.length / 2) }, (_, i) => {
-                      const front = orderedPages[i * 2]
-                      const back = orderedPages[i * 2 + 1]
-                      return (
-                        <div key={i} className="ab-tidy-map-row">
-                          <b>第 {i + 1} 张</b>
-                          <span title={front?.filename}>{front?.filename ?? "—"}</span>
-                          <em title={back?.filename}>{back ? `↔ ${back.filename}` : "单面"}</em>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </details>
-              ) : null}
             </>
+          ) : null}
+          </div>
+          {orientationError ? <span className="ab-tidy-warn" role="status">{orientationError}</span> : null}
+          {ws.pages.length >= 2 && sheetCounts ? (
+            <span className="ab-tidy-sheets" title="按页序配对：背面空白算单面纸">
+              {sheetCounts.sheets} 张 · 单面 {sheetCounts.simplex} · 双面 {sheetCounts.duplex}
+            </span>
+          ) : null}
+          {ws.pages.length >= 2 && twoPassMode && !twoPassApplied && orderedPages.length > 0 ? (
+            <details className="ab-tidy-map">
+              <summary>纸页对照 · {Math.ceil(orderedPages.length / 2)} 张</summary>
+              <div className="ab-tidy-map-list">
+                {Array.from({ length: Math.ceil(orderedPages.length / 2) }, (_, i) => {
+                  const front = orderedPages[i * 2]
+                  const back = orderedPages[i * 2 + 1]
+                  return (
+                    <div key={i} className="ab-tidy-map-row">
+                      <b>第 {i + 1} 张</b>
+                      <span title={front?.filename}>{front?.filename ?? "—"}</span>
+                      <em title={back?.filename}>{back ? `↔ ${back.filename}` : "单面"}</em>
+                    </div>
+                  )
+                })}
+              </div>
+            </details>
           ) : null}
         </div>
         <aside className="file-drawer" aria-label="本批文件">
@@ -1117,6 +1173,7 @@ export function ImageFixPage() {
                   tone={status.tone}
                   onRemove={() => ws.removePage(page.uid)}
                   removeLabel={`移除 ${page.filename}`}
+                  onContextMenu={(e) => openPageMenu(e, page)}
                 />
               )
             })}
@@ -1270,6 +1327,14 @@ export function ImageFixPage() {
             {selectedStatus ? <span className={`pill ${selectedStatus.tone === "warn" ? "coral" : "soft"}`}>{selectedStatus.label}</span> : null}
           </div>
         </header>
+
+        {/*
+          这一页的人话说明（内核回退、擦除作废、需重算……）此前在工作区里写了 48 处，
+          却没有任何地方读它 —— 用户只看得到结果，看不到"为什么不是我要的结果"。
+        */}
+        {selected?.notice ? (
+          <p className="ab-page-note" role="status">{selected.notice}</p>
+        ) : null}
 
         {selected?.orientation?.suggestion === 180 ? (
           <div className="ab-blank-note is-orient">
@@ -1513,7 +1578,7 @@ export function ImageFixPage() {
                   ) : null}
                   {paramSpecs.length > 0 ? (
                     <div className="ab-param-panel">
-                      <label className="ab-idle-auto" style={{ marginBottom: 6 }} title="启用 DocShadow-ONNX 低频增益场擦除强硬阴影（需本地安装 docshadow.onnx）">
+                      <label className="ab-idle-auto" style={{ marginBottom: 6 }} title="用 DocShadow-ONNX 的低频增益场擦强硬阴影：本机装了这份权重才生效，没装时自动按常规去阴影走，不报错">
                         <input
                           type="checkbox"
                           checked={ws.deshadowAi}
@@ -1522,6 +1587,11 @@ export function ImageFixPage() {
                         />
                         <span>AI 强去阴影（DocShadow）</span>
                       </label>
+                      {deshadowChip ? (
+                        <em className={`ab-param-state is-${deshadowChip.tone}`} role="status" title={deshadowChip.title}>
+                          {deshadowChip.label}
+                        </em>
+                      ) : null}
                       <label className="ab-idle-auto" style={{ marginBottom: 6 }} title="翻拍电脑/手机屏幕时抑制彩纹振荡并保留文字锐度">
                         <input
                           type="checkbox"
@@ -1638,11 +1708,16 @@ export function ImageFixPage() {
               )}
             </Fold>
 
-            <Fold id="paper" title="排版" icon="i-layout" summary={`${PAPER_MM[ws.settings.paper].label.split(" ")[0]} · ${ws.settings.marginMm.toFixed(1)} mm`} open={folds.paper} onToggle={() => toggleFold("paper")}>
+            <Fold id="paper" title="排版" icon="i-layout" summary={`${paperSpec(ws.settings).label.split(" ")[0]} · ${ws.settings.marginMm.toFixed(1)} mm`} open={folds.paper} onToggle={() => toggleFold("paper")}>
               <div className="flat-list">
-                <button className="flat-row" type="button" onClick={() => ws.setSettings({ ...ws.settings, paper: ws.settings.paper === "a4" ? "letter" : "a4" })}>
+                <button className="flat-row" type="button" onClick={() => {
+                  // 这里只做快捷轮换（A4 → A5 → Letter）；完整纸表/自定义在打印预览页的「设置」里
+                  const cycle = ["a4", "a5", "letter"] as const
+                  const at = cycle.indexOf(ws.settings.paper as typeof cycle[number])
+                  ws.setSettings({ ...ws.settings, paper: cycle[(at + 1) % cycle.length] })
+                }}>
                   <Icon name="i-sheet" className="ic ab-insp-row-ic" />
-                  <span>纸张</span><b>{PAPER_MM[ws.settings.paper].label}</b><Icon name="i-chev" />
+                  <span>纸张</span><b>{paperSpec(ws.settings).label}</b><Icon name="i-chev" />
                 </button>
                 <button className="flat-row" type="button" onClick={() => ws.setSettings({ ...ws.settings, fit: ws.settings.fit === "contain" ? "stretch" : "contain" })}>
                   <Icon name="i-corners" className="ic ab-insp-row-ic" />
@@ -1718,6 +1793,7 @@ export function ImageFixPage() {
           </button>
         </div>
       ) : null}
+      {contextMenu.menu}
     </Shell>
   )
 }

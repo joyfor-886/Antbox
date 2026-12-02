@@ -310,6 +310,30 @@ function classifyError(err: unknown, httpStatus?: number): KernelFailure {
   };
 }
 
+/**
+ * 非 2xx 里其实也带着 `KernelError` 信封（`errors.fail()` 把 code/message 写进 body）。
+ * 只报「内核应答 HTTP 400」等于把"为什么被拒"扔掉：装错模型文件的人看不到"大小不对、
+ * 需要 120041674 字节"就永远没法自助修正。body 不是 JSON（反代 502 页等）时才回落到状态码。
+ */
+async function readHttpFailure(res: Response): Promise<KernelFailure | null> {
+  try {
+    const body = (await res.json()) as { error?: Partial<KernelFailure> }
+    const message = body?.error?.message
+    if (typeof message === 'string' && message.trim()) {
+      return {
+        code: body.error?.code ?? 'bad_request',
+        message: message.trim(),
+        retryable: typeof body.error?.retryable === 'boolean'
+          ? body.error.retryable
+          : res.status >= 500,
+      }
+    }
+  } catch {
+    // 读不出信封就按状态码归一，别把一次失败升级成未捕获异常
+  }
+  return null
+}
+
 class DevHttpTransport implements KernelTransport {
   readonly kind = 'dev-http' as const;
 
@@ -329,7 +353,7 @@ class DevHttpTransport implements KernelTransport {
         signal: controller.signal,
       });
       if (!res.ok) {
-        return { ok: false, error: classifyError(undefined, res.status) };
+        return { ok: false, error: (await readHttpFailure(res)) ?? classifyError(undefined, res.status) };
       }
       const body = (await res.json()) as KernelResult<T> | T;
       // 只有「带 data 或 error 的 ok 信封」才当信封；裸报告（如 /api/status 的

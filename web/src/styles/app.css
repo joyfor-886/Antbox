@@ -2007,8 +2007,8 @@
   grid-template-rows: 56px minmax(0, 1fr) 32px;
 }
 /* 图标态：顶栏与内容行贴合，卡片顶贴顶栏底；rail/logo 位置保持不变。 */
-.ab-scope .app.is-compact:not(.is-print),
-.ab-scope .app.is-nav-collapsed:not(.is-print) { row-gap: 0; }
+.ab-scope .app.is-compact,
+.ab-scope .app.is-nav-collapsed { row-gap: 0; }
 .ab-scope .is-compact .file-pane { display: none; }
 .ab-scope .is-compact .splitter:not([data-split="nav"]) { display: none; }
 .ab-scope .is-compact .file-dock {
@@ -2761,6 +2761,7 @@
 
   --surface-card: rgba(255, 250, 251, 0.66);
   --surface-card-strong: rgba(255, 252, 253, 0.88);
+  --surface-menu: rgba(255, 252, 253, 0.97);
   --surface-control: rgba(255, 255, 255, 0.46);
   --surface-control-hover: rgba(255, 255, 255, 0.68);
   --surface-highlight: rgba(255, 255, 255, 0.8);
@@ -2838,6 +2839,7 @@
 
   --surface-card: rgba(250, 253, 255, 0.62);
   --surface-card-strong: rgba(252, 254, 255, 0.88);
+  --surface-menu: rgba(252, 254, 255, 0.97);
   --surface-control: rgba(255, 255, 255, 0.46);
   --surface-control-hover: rgba(255, 255, 255, 0.68);
   --surface-highlight: rgba(255, 255, 255, 0.8);
@@ -3111,6 +3113,7 @@
 
   --surface-card: rgba(255, 255, 255, 0.035);
   --surface-card-strong: rgba(255, 255, 255, 0.06);
+  --surface-menu: rgba(21, 22, 26, 0.97);
   --surface-control: rgba(255, 255, 255, 0.03);
   --surface-control-hover: rgba(255, 255, 255, 0.055);
   --surface-highlight: rgba(255, 255, 255, 0.05);
@@ -3438,17 +3441,15 @@
 .ab-scope .grid-card .grid-status.warn { color: var(--coral-text); }
 .ab-scope .grid-card .grid-status .dot { width: 4px; height: 4px; }
 /* ==========================================================================
-   打印 / 导出页 — 与应用同一套外壳、主题、图标
-   三栏：页序 300 · 预览 1fr · 设置 340
+   打印 / 导出页 — 与其余工作面同一套四栏网格（页序=文件仓 · 预览 · 设置=检查器）
    C-1 只提示，不阻断；打印/导出入口始终可用
    ========================================================================== */
 .ab-scope .app.is-print {
-  grid-template-columns: var(--nav) 300px minmax(420px, 1fr) 340px;
-  grid-template-rows: 64px minmax(0, 1fr) 32px;
-  grid-template-areas:
-    "nav topbar topbar topbar"
-    "nav print print print"
-    "nav status status status";
+  grid-template-columns: var(--nav) var(--order-w, 300px) minmax(420px, 1fr) var(--settings-w, 356px);
+}
+.ab-scope .app.is-print.is-compact {
+  grid-template-columns: var(--compact-nav, 68px) 0 minmax(0, 1fr) 280px;
+  grid-template-rows: 56px minmax(0, 1fr) 32px;
 }
 /* 顶栏 */
 .ab-scope .print-title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -3486,51 +3487,9 @@
   background: var(--surface-control, rgba(255, 255, 255, 0.38));
   border: 1px solid var(--glass-border);
 }
-/* 主区 */
-.ab-scope .print-main {
-  grid-area: print;
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 340px;
-  gap: 10px;
-  padding: 10px;
-}
-.ab-scope .print-card {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-radius: 22px;
-  background: var(--glass-card);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
-}
-.ab-scope .pc-head {
-  flex: none;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 15px 16px 9px;
-}
-.ab-scope .pc-eyebrow { display: block; font-size: 9px; letter-spacing: 0.08em; color: var(--faint); text-transform: uppercase; }
-.ab-scope .pc-head h2 { margin: 3px 0 0; font-size: 14px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
-.ab-scope .pc-count { flex: none; font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.ab-scope .pc-count b { color: var(--ink-2); font-weight: 500; }
+/* 主区：三栏直接落在 .app 网格上（与其余工作面一致），分隔条走共享 .splitter */
+.ab-scope .print-main { display: contents; }
 /* 页序 */
-.ab-scope .order-card { padding-bottom: 10px; }
-.ab-scope .order-tools {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 16px 8px;
-  font-size: 9.5px;
-  color: var(--faint);
-}
 .ab-scope .text-btn {
   flex: none;
   color: var(--teal);
@@ -3608,18 +3567,6 @@
 .ab-scope .order-seq { flex: none; width: 18px; text-align: right; font-size: 8px; color: var(--faint); }
 .ab-scope .order-row.is-on .order-seq { color: var(--teal); }
 /* 预览 */
-.ab-scope .preview-card { overflow: hidden; }
-.ab-scope .preview-tools {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 16px 8px;
-}
-.ab-scope .preview-tools .seg { margin: 0; height: 26px; }
-.ab-scope .preview-tools .seg button { font-size: 9px; padding: 0 8px; }
-.ab-scope .preview-note { font-size: 9px; color: var(--faint); }
 .ab-scope .print-stage {
   flex: 1;
   min-height: 0;
@@ -3672,12 +3619,11 @@
 .ab-scope .preview-page { font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ab-scope .preview-spec { margin-left: auto; font-size: 9px; color: var(--faint); }
 /* 设置 */
-.ab-scope .settings-card { padding-bottom: 12px; }
 .ab-scope .mode-seg {
   flex: none;
   display: flex;
   gap: 2px;
-  margin: 0 16px 10px;
+  margin: 0 0 10px;
   padding: 2px;
   border-radius: 10px;
   background: var(--surface-control, rgba(255, 255, 255, 0.34));
@@ -3695,13 +3641,6 @@
   background: var(--selected-bg, var(--teal-soft));
   color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--glass-border-2), 0 1px 3px var(--control-shadow, rgba(20, 50, 45, 0.08));
-}
-.ab-scope .settings-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 16px;
-  scrollbar-width: thin;
 }
 .ab-scope .field {
   display: flex;
@@ -3748,7 +3687,7 @@
   display: flex;
   align-items: flex-start;
   gap: 7px;
-  margin: 8px 16px 0;
+  margin: 0;
   padding: 8px 9px;
   border-radius: 9px;
   background: var(--coral-bg);
@@ -3760,7 +3699,7 @@
 .ab-scope .print-warning b { display: block; font-size: 9.5px; font-weight: 600; }
 .ab-scope .print-warning span { display: block; margin-top: 1px; font-size: 8.5px; line-height: 1.4; color: var(--muted); }
 .ab-scope .print-warning .text-btn { color: var(--coral-text); font-size: 8.5px; margin-top: 1px; }
-.ab-scope .print-actions { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 0; }
+.ab-scope .print-actions { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 0; }
 .ab-scope .print-actions .btn-primary { width: 100%; height: 38px; justify-content: center; border-radius: 11px; font-size: 11px; }
 .ab-scope .btn-secondary {
   width: 100%;
@@ -3776,8 +3715,6 @@
   transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
 }
 .ab-scope .btn-secondary:hover { background: var(--surface-control-hover, rgba(255, 255, 255, 0.6)); color: var(--ink); }
-.ab-scope .privacy-note { flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; margin: 8px 16px 0; font-size: 8.5px; color: var(--faint); }
-.ab-scope .privacy-note .ic { width: 10px; height: 10px; }
 .ab-scope .print-hint { margin: 2px 0 6px; padding: 0 2px; font-size: 8.5px; line-height: 1.5; color: var(--muted); }
 /* toast */
 .ab-scope .toast {
@@ -3802,13 +3739,9 @@
 .ab-scope .toast.is-on { opacity: 1; transform: translate(-50%, 0); }
 /* ── 窄屏 ─────────────────────────────────────────────────────────────── */
 @media (max-width: 1320px) {
-  .ab-scope .app.is-print { grid-template-columns: var(--nav) 280px minmax(400px, 1fr) 320px; }
-  .ab-scope .print-main { grid-template-columns: 280px minmax(0, 1fr) 320px; }
   .ab-scope .field select, .ab-scope .field input[type="text"] { width: 146px; }
 }
 @media (max-width: 1120px) {
-  .ab-scope .app.is-print { grid-template-columns: var(--nav) 260px minmax(360px, 1fr) 300px; }
-  .ab-scope .print-main { grid-template-columns: 260px minmax(0, 1fr) 300px; }
   .ab-scope .print-head-status { display: none; }
   .ab-scope .field select, .ab-scope .field input[type="text"] { width: 132px; }
   .ab-scope .order-state { display: none; }
@@ -3826,29 +3759,21 @@
 .ab-scope .print-summary span { font-size: 8.5px; color: var(--faint); }
 .ab-scope .print-summary b { font-size: 9px; font-weight: 500; color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
 /* ==========================================================================
-   列宽拖动：与试卷扫描页同一套 splitter 视觉/键盘/双击复位/记忆
+   列宽拖动：与其余工作面同一套 splitter 视觉/键盘/双击复位/记忆
    ========================================================================== */
-.ab-scope .app.is-print {
-  grid-template-columns: var(--nav) var(--order-w, 300px) minmax(0, 1fr) var(--settings-w, 356px);
-}
-.ab-scope .print-main { grid-template-columns: var(--order-w, 300px) minmax(0, 1fr) var(--settings-w, 356px); }
-.ab-scope .splitter[data-split="print-order"] {
-  left: calc(var(--nav) + var(--order-w, 300px) + 15px);
-  top: 64px;
-  bottom: 32px;
+.ab-scope .splitter[data-split="order"] {
+  left: calc(10px + var(--nav) + 10px + var(--order-w, 300px) + 5px);
+  top: 84px;
+  bottom: 52px;
   transform: translateX(-50%);
 }
-.ab-scope .splitter[data-split="print-settings"] {
-  left: calc(100% - var(--settings-w, 356px) - 15px);
-  top: 64px;
-  bottom: 32px;
+.ab-scope .splitter[data-split="settings"] {
+  left: calc(100% - 10px - var(--settings-w, 356px) - 5px);
+  top: 84px;
+  bottom: 52px;
   transform: translateX(-50%);
 }
 /* 可读性：设置页正文不再用 9.5/10px + 细字重 */
-.ab-scope .pc-eyebrow { font-size: 9.5px; font-weight: 500; }
-.ab-scope .pc-head h2 { font-size: 15px; font-weight: 600; }
-.ab-scope .pc-count { font-size: 10.5px; }
-.ab-scope .order-tools { font-size: 10px; }
 .ab-scope .text-btn { font-size: 10px; font-weight: 500; }
 .ab-scope .order-info b { font-size: 11.5px; font-weight: 500; }
 .ab-scope .order-info em { font-size: 9px; }
@@ -3874,79 +3799,22 @@
 .ab-scope .print-summary b { font-size: 10px; font-weight: 500; }
 .ab-scope .print-actions .btn-primary { font-size: 12px; }
 .ab-scope .btn-secondary { font-size: 11px; font-weight: 500; }
-.ab-scope .privacy-note { font-size: 9px; }
-.ab-scope .preview-tools .seg button { font-size: 9.5px; }
-.ab-scope .preview-note { font-size: 9.5px; }
 .ab-scope .preview-page { font-size: 10px; }
 .ab-scope .preview-spec { font-size: 9.5px; }
-/* 可拖动的列间把手：在网格里，不再依赖绝对定位 */
-.ab-scope .print-main {
-  grid-template-columns: var(--order-w, 300px) 10px minmax(0, 1fr) 10px var(--settings-w, 356px);
-  gap: 0;
-}
-.ab-scope .print-resize {
-  position: relative;
-  width: 10px;
-  cursor: col-resize;
-  touch-action: none;
-  outline: none;
-}
-.ab-scope .print-resize::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  transform: translateX(-50%);
-  background: var(--hairline);
-  transition: background-color 0.15s var(--ease);
-}
-.ab-scope .print-resize::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 3px;
-  height: 30px;
-  transform: translate(-50%, -50%);
-  border-radius: 3px;
-  background: var(--faint);
-  opacity: 0.65;
-  transition: background-color 0.15s var(--ease), height 0.15s var(--ease), opacity 0.15s var(--ease);
-}
-.ab-scope .print-resize:hover::before, .ab-scope .print-resize:focus-visible::before, .ab-scope.is-resizing .print-resize::before { background: var(--teal); }
-.ab-scope .print-resize:hover::after, .ab-scope .print-resize:focus-visible::after {
-  background: var(--teal);
-  height: 40px;
-  opacity: 1;
-}
-.ab-scope.is-resizing .print-resize::after { background: var(--teal); opacity: 1; }
 /* 导出文件名固定在设置页顶部，不等滚动 */
-.ab-scope .settings-card > .export-field {
+.ab-scope .ab-print-settings .export-field {
   flex: none;
-  margin: 0 16px 8px;
+  margin: 0 0 8px;
   border-bottom: 0;
   min-height: 30px;
 }
-.ab-scope .settings-card > .export-field input { width: 176px; }
+.ab-scope .ab-print-settings .export-field input { width: 176px; }
 /* 主题色：打印/导出主按钮跟随当前主题的 accent，而不是写死青瓷 */
 .ab-scope .print-actions .btn-primary {
   background: var(--accent-gradient, linear-gradient(135deg, #0f8b86 0%, #0a656b 100%));
   color: var(--accent-text, #fff);
   box-shadow: var(--accent-shadow, 0 10px 22px rgba(10, 101, 107, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22));
 }
-/* 不要常驻分割线：列间把手静止时完全隐形，只在 hover / 拖动时给一条反馈线 */
-.ab-scope .print-resize::before {
-  background: transparent;
-  box-shadow: none;
-}
-.ab-scope .print-resize::after { display: none; }
-.ab-scope .print-resize:hover::before, .ab-scope .print-resize:focus-visible::before, .ab-scope.is-resizing .print-resize::before {
-  background: var(--teal);
-  opacity: 0.55;
-}
-.ab-scope .print-resize:hover::after, .ab-scope .print-resize:focus-visible::after, .ab-scope.is-resizing .print-resize::after { display: none; }
 /* 设置行也不画横线，用间距分组 */
 .ab-scope .field { border-bottom: 0; padding: 3px 0; }
 .ab-scope .field:last-child { border-bottom: 0; }
@@ -3992,11 +3860,20 @@
   flex: 1;
 }
 .ab-scope .ab-erase-toolbar {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding-block: 3px;
+  margin-block: -3px;
 }
+.ab-scope .ab-erase-toolbar::-webkit-scrollbar { display: none; }
+.ab-scope .ab-erase-toolbar > :not(.ab-erase-spacer) { flex: none; white-space: nowrap; }
 /* 擦除是主要交互：模式切换按钮不要挤在打印设置那种 24px/8.5px 的小档里 */
 .ab-scope .ab-erase-toolbar .seg button {
   height: 28px;
@@ -4011,6 +3888,8 @@
   font-size: var(--ui-text-2xs, 11px);
   color: var(--muted);
 }
+/* 原生勾选框在各主题下都是同一个蓝，和青瓷/黑金都不搭；跟随主题主色 */
+.ab-scope .ab-erase-avoid input { width: 14px; height: 14px; accent-color: var(--teal); }
 .ab-scope .ab-erase-spacer { flex: 1; }
 .ab-scope .ab-erase-stage {
   position: relative;

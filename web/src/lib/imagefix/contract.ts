@@ -443,7 +443,21 @@ export type EnhanceResponse = {
   confidence: number
   applied: boolean
   reason?: string | null
-  metrics?: { black_point?: number; white_point?: number; mean_gain?: number }
+  metrics?: {
+    black_point?: number
+    white_point?: number
+    mean_gain?: number
+    background_method?: string
+    deshadow_ai?: {
+      applied?: boolean
+      mode?: string
+      reason?: string | null
+      model?: string | null
+      detail?: string | null
+      mean_gain?: number
+      ms?: number
+    } | null
+  }
   params?: EnhanceParams
   timings?: { enhance_ms?: number }
   note?: string
@@ -509,17 +523,54 @@ export type ImageFixStatusReport = KernelStatusReport & {
   routes?: string[]
 }
 
-export type Paper = "a4" | "letter"
+export type PaperPreset = "a3" | "a4" | "a5" | "a6" | "b5" | "b6" | "16k" | "letter" | "legal"
+export type Paper = PaperPreset | "custom"
 export type Fit = "contain" | "stretch"
 
-/** 内核硬限（`shared/pdf.MARGIN_MIN/MAX_MM`，§F7）：越界是**拒绝**不是钳值，所以 UI 侧必须锁死区间。 */
+/** 内核硬限（`shared/pdf.MARGIN_MIN/MAX_MM`，§F7）：越界是**拒绝**不是钳值，所以 UI 侧必须锁死区间。
+ *  2026-12-01 由 0–10 放宽到 0–30：A5/16K 的装订留白要得下。 */
 export const MARGIN_MIN_MM = 0
-export const MARGIN_MAX_MM = 10
+export const MARGIN_MAX_MM = 30
 export const MARGIN_DEFAULT_MM = 3
 
-export const PAPER_MM: Record<Paper, { w: number; h: number; label: string }> = {
+/** 与内核 `imageio.PAGE_MM` 同表（mm，竖版）。16K 取中国大 16 开 184×260。 */
+export const PAPER_MM: Record<PaperPreset, { w: number; h: number; label: string }> = {
+  a3: { w: 297, h: 420, label: "A3 297×420mm" },
   a4: { w: 210, h: 297, label: "A4 210×297mm" },
+  a5: { w: 148, h: 210, label: "A5 148×210mm" },
+  a6: { w: 105, h: 148, label: "A6 105×148mm" },
+  b5: { w: 176, h: 250, label: "B5 176×250mm" },
+  b6: { w: 125, h: 176, label: "B6 125×176mm" },
+  "16k": { w: 184, h: 260, label: "16K 184×260mm" },
   letter: { w: 215.9, h: 279.4, label: "Letter 216×279mm" },
+  legal: { w: 215.9, h: 355.6, label: "Legal 216×356mm" },
+}
+export const PAPER_CHOICES = Object.keys(PAPER_MM) as PaperPreset[]
+/** 自定义纸的护栏与内核 `imageio.CUSTOM_MM_MIN/MAX` 同值。 */
+export const CUSTOM_PAPER_MIN_MM = 50
+export const CUSTOM_PAPER_MAX_MM = 1000
+/** 文件在纸上大小：100% = 适应可印区（在边距内等比缩放到最大）。 */
+export const SCALE_MIN = 0.25
+export const SCALE_MAX = 2
+
+export type PaperSettings = { paper: Paper; paperWmm: number; paperHmm: number }
+
+/** settings → 实际用纸。自定义夹在护栏内；非数字回退 A4，绝不把 NaN 递给版面计算。 */
+export function paperSpec(settings: PaperSettings): { w: number; h: number; label: string } {
+  if (settings.paper !== "custom") {
+    const hit = PAPER_MM[settings.paper]
+    if (hit) return { w: hit.w, h: hit.h, label: hit.label }
+  }
+  const w = clamp(Number(settings.paperWmm), CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM)
+  const h = clamp(Number(settings.paperHmm), CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM)
+  const wOk = Number.isFinite(w) && w >= CUSTOM_PAPER_MIN_MM
+  const hOk = Number.isFinite(h) && h >= CUSTOM_PAPER_MIN_MM
+  if (!wOk || !hOk) return { ...PAPER_MM.a4 }
+  return { w, h, label: `自定义 ${round1(w)}×${round1(h)}mm` }
+}
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10
 }
 
 export function clamp(v: number, min: number, max: number): number {
@@ -714,4 +765,48 @@ export function describeImageFixModels(report: ImageFixStatusReport | undefined)
                                        : "四角模型 未加载 · 曲边档预置走经典找边")
   if (dewarp !== null) bits.push(dewarp ? "拉直模型 已启用" : "拉直模型 未加载 · 回退文本行拉直")
   return bits.join(" · ")
+}
+
+/** 一次增强跑完后，AI 强去阴影这一档留下的事实。 */
+export type DeshadowRun = {
+  applied?: boolean
+  reason?: string | null
+  model?: string | null
+  ms?: number
+}
+
+/**
+ * 「AI 强去阴影」勾选框旁边的三态：未装 / 已装未触发 / 这一页真的用了。
+ *
+ * 内核这一档刻意是 `deshadow_ai=auto`：没装权重不报错，只回退常规去阴影。
+ * 所以界面必须自己说清"这次到底有没有 AI 参与"，否则用户会以为勾了就生效。
+ * 拿不到权重行（状态还没回来）时返回 null —— 宁可不显示，不编一个态。
+ */
+export function describeDeshadow(
+  report: ImageFixStatusReport | undefined,
+  run: DeshadowRun | null | undefined,
+  enabled: boolean,
+): { tone: "muted" | "good" | "warn"; label: string; title: string } | null {
+  const row = report?.weights?.find((w) => w.module === "imagefix" && w.weight === "docshadow.onnx")
+  if (!row) return null
+  if (!row.ready) {
+    return {
+      tone: "warn",
+      label: "未装模型 · 走常规去阴影",
+      title: "去「设置 → 本地模型」给 DocShadow 选一份本地 docshadow.onnx（或放到 models/imagefix/）。"
+        + "没装时这一档自动回退常规去阴影，不影响导出。",
+    }
+  }
+  if (run?.applied) {
+    return {
+      tone: "good",
+      label: run.ms != null ? `本页已用 AI · ${run.ms}ms` : "本页已用 AI",
+      title: `DocShadow 低频增益场已作用于这一页${run.model ? `（${run.model}）` : ""}`,
+    }
+  }
+  return {
+    tone: "muted",
+    label: enabled ? "已装模型 · 等下一次增强" : "已装模型 · 当前未启用",
+    title: "装好了 docshadow.onnx：勾上并增强后，这一档会用 AI 增益场替换常规去阴影。",
+  }
 }
