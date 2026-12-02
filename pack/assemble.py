@@ -51,6 +51,10 @@ MANIFEST = {
         {"name": "uvdoc_best_model.onnx", "required": False,
          "why": "可选：UVDoc 弯曲拉直（MIT，32MB，由官方 pkl 等价导出），"
                 "缺失则用文本行拉直"},
+        {"name": "docshadow.onnx", "required": False,
+         "why": "可选：DocShadow AI 强去阴影（120MB，导出件 MIT、权重许可未闭环，"
+                "见 docs/MODEL-LIBRARY.md §4）；缺失时这一档自动回退常规去阴影，"
+                "门店机器也可以只在「设置 → 本地模型」里自备"},
     ],
 }
 
@@ -70,6 +74,21 @@ BANNED = {
 # 会尝试的后缀 (.onnx/.tflite/.ngc/.bin) 一致，再加上训练/转换产物常见后缀。
 WEIGHT_SUFFIXES = {".onnx", ".ort", ".tflite", ".ngc", ".bin", ".pt", ".pth", ".ckpt",
                    ".pkl", ".pickle", ".h5", ".pb", ".tflite.bin"}
+
+# D-3 / §8.3：产物里不许出现 GPLv2 的 HEIC 读图二进制（pillow_heif / libheif / de265 / x265）。
+# 旧安装包曾把 pillow_heif-1.8.1 + libheif-*.dll 打进 _internal 并随 NSIS 发出
+# （2026-12-01 审计 P0-4）；spec 已收口，这里对最终目录再扫一遍，拿旧产物或手工塞东西拼包一律拦下。
+GPL_HEIF_TOKENS = ("pillow_heif", "libheif", "libde265", "libx265")
+
+
+def assert_no_gpl_heif(dist):
+    hits = [str(p.relative_to(dist)) for p in dist.rglob("*")
+            if p.is_file() and any(tok in p.name.lower() for tok in GPL_HEIF_TOKENS)]
+    if hits:
+        sample = "、".join(hits[:5]) + (" 等" if len(hits) > 5 else "")
+        raise SystemExit(f"产物里出现 GPLv2 的 HEIC 读图依赖：{sample}。"
+                         "D-3/§8.3 决定 pillow-heif/libheif 有意不随包 —— "
+                         "请用当前 pack/anttoolbox-kernel.spec 重新构建，别拿旧产物拼包。")
 
 MODULES = list(MANIFEST)
 
@@ -263,6 +282,7 @@ def main(argv=None):
     dist, release = Path(args.dist), Path(args.release)
     if not dist.is_dir():
         raise SystemExit(f"先跑 pyinstaller，没有 {dist}")
+    assert_no_gpl_heif(dist)
 
     src_dirs = source_dirs(args.weights_dir, use_defaults=not args.no_default_dirs)
     print("权重出处候选链：\n" + ("\n".join(f"  {d}" for d in src_dirs) or "  （空）"))

@@ -49,10 +49,12 @@ if str(ROOT) not in sys.path:
 datas = collect_data_files("onnxruntime")
 binaries = collect_dynamic_libs("onnxruntime")
 
-# D-3 的两个读图依赖各自带原生二进制，缺席时静默降级成「读不了 HEIC/PDF」，
-# 所以在 Windows 构建机上必须显式收一遍；本机没装就跳过（不拦构建，也不骗自己）。
-# pypdfium2 的原生 pdfium 放在 `pypdfium2_raw` 包里，只收 `pypdfium2` 会漏掉 dll。
-for _pkg, _kind in (("pillow_heif", "libs"), ("pypdfium2_raw", "libs"), ("pypdfium2", "data")):
+# PDF 读图依赖 pypdfium2 带原生二进制，缺席时静默降级成「读不了 PDF」，所以构建机上
+# 装了就必须显式收一遍（pdfium 在 `pypdfium2_raw` 包里，只收 `pypdfium2` 会漏 dll）。
+# pillow_heif 反过来：GPLv2 二进制，D-3 决定**有意不随包**（HEIC 不提供是既定能力缺口，
+# 不是故障）——这里不收、METADATA 不列、hiddenimports 不挂，EXCLUDES 再排一刀，
+# 最后 `_assert_no_gpl_heif()` 在构建期硬拦：构建机装过也进不了包。
+for _pkg, _kind in (("pypdfium2_raw", "libs"), ("pypdfium2", "data")):
     try:
         if _kind == "libs":
             binaries += collect_dynamic_libs(_pkg)
@@ -70,7 +72,7 @@ for _pkg, _kind in (("pillow_heif", "libs"), ("pypdfium2_raw", "libs"), ("pypdfi
 METADATA = ["pymatting", "rembg", "jsonschema", "numba", "llvmlite",
             "scikit-image", "scipy", "onnxruntime", "numpy", "pillow",
             "platformdirs", "pooch", "requests", "packaging", "piexif",
-            "pillow-heif", "pypdfium2", "opencv-python-headless", "opencv-python"]
+            "pypdfium2", "opencv-python-headless", "opencv-python"]
 for pkg in METADATA:
     try:
         datas += copy_metadata(pkg)
@@ -118,7 +120,11 @@ REMBG_EXCLUDES = [] if PACK_REMBG else [
     "jsonschema", "jsonschema_specifications", "referencing", "rpds", "attrs",
     "urllib3", "idna", "imageio", "tifffile", "lazy_loader", "networkx",
 ]
-EXCLUDES = UI_EXCLUDES + HEAVY_EXCLUDES + REMBG_EXCLUDES
+# D-3 / §8.3：pillow-heif 的二进制（libheif 等）是 GPLv2，有再分发合规风险，
+# **有意不随包**。EXCLUDES 是「构建机装过也不收」的那道门：即使依赖图里有懒 import，
+# PyInstaller 也不会把模块和它的动态库收进产物；构建期由 _assert_no_gpl_heif 硬拦。
+LICENSE_EXCLUDES = ["pillow_heif"]
+EXCLUDES = UI_EXCLUDES + HEAVY_EXCLUDES + REMBG_EXCLUDES + LICENSE_EXCLUDES
 
 # 纯构建/测试残留：`collect_submodules("kernel")` 会把 kernel/tests 一并列出，
 # 而 tests 里 import pytest，excludes 又排掉了 pytest —— 两边一撞就是冻结环境里的
@@ -152,8 +158,9 @@ hiddenimports = ["kernel", "numpy", "PIL.Image", "cv2", "piexif",
 if PACK_REMBG:
     hiddenimports += ["rembg", "rembg.sessions", "pymatting"]
 
-# 装了才声明：没装依赖的机器上别在 warn 文件里堆一串假告警（HEIC/PDF 是 D-3 的可选依赖）。
-for _opt in ("pillow_heif", "pypdfium2", "fitz"):
+# 装了才声明：没装依赖的机器上别在 warn 文件里堆一串假告警（PDF 是 D-3 的可选依赖）。
+# pillow_heif 永远不收（见文件头与 _assert_no_gpl_heif）。
+for _opt in ("pypdfium2", "fitz"):
     try:
         __import__(_opt)
     except Exception:
@@ -177,8 +184,8 @@ a = Analysis(
 # cv2 的视频解码后端是独立插件 dll（30MB），由 videoio 在真正调 VideoCapture 时
 # LoadLibrary 加载，不参与 `import cv2`；两条产品线只处理静态图，代码里没有
 # VideoCapture/VideoWriter（grep 为空）。默认裁掉。
-# libx265 不裁：libheif.dll 里能查到 x265 的码流/编码路径引用，HEIC 读取是 D-3 的
-# 产品能力，宁可留 22MB 也不冒「读 HEIC 直接缺 dll」的险。
+# pillow_heif/libheif 按 D-3 不进包（LICENSE_EXCLUDES + _assert_no_gpl_heif），
+# 所以不再有「为 HEIC 读图保留 x265」这回事；真有 dll 把 de265/x265 拖进来，硬闸中止构建。
 TRIM_CV2_VIDEO = os.environ.get("ANTTOOLBOX_TRIM_CV2_VIDEO", "1").strip().lower() not in (
     "0", "false", "no")
 if TRIM_CV2_VIDEO:
@@ -250,6 +257,32 @@ def _assert_ui_free(analysis):
                          "别靠加 excludes 蒙过去。")
 
 
+# D-3 / §8.3：pillow-heif（libheif/de265/x265）是 GPLv2 系二进制，随包再分发有
+# 合规风险，产品决定**有意不随包**。旧包曾把 pillow_heif-1.8.1 + libheif-*.dll
+# 打进 _internal 并随 NSIS 安装器发出（2026-12-01 审计 P0-4），这道闸就是防复发：
+# 构建机装过 pillow_heif、PyInstaller 钩子自动收、有人手工加回 hiddenimports，
+# 只要依赖图里出现这些名字就中止构建。
+_GPL_HEIF_TOKENS = ("pillow_heif", "libheif", "libde265", "libx265")
+
+
+def _assert_no_gpl_heif(analysis):
+    hits = set()
+    for name, _src, _typ in analysis.pure:
+        low = str(name).lower()
+        if any(tok in low for tok in _GPL_HEIF_TOKENS):
+            hits.add(f"pure:{name}")
+    for coll, items in (("datas", analysis.datas), ("binaries", analysis.binaries)):
+        for item in items:
+            low = " ".join(str(part).lower() for part in item)
+            for tok in _GPL_HEIF_TOKENS:
+                if tok in low:
+                    hits.add(f"{coll}:{tok}")
+    if hits:
+        raise SystemExit(f"[{NAME}] 构建中止：依赖图里出现 GPLv2 的 HEIC 读图依赖 —— {sorted(hits)}。"
+                         "D-3/§8.3 决定 pillow-heif/libheif 有意不随包（HEIC 不提供是既定缺口）。"
+                         "查是谁把它收进了依赖图，别删这道断言。")
+
+
 def _where_bundled(analysis, mod):
     """一个模块到底在不在包里 —— 必须三种 TOC 一起看。
 
@@ -289,6 +322,7 @@ def _assert_engine_present(analysis):
 
 
 _assert_ui_free(a)
+_assert_no_gpl_heif(a)
 _assert_engine_present(a)
 print(f"[{NAME}] torch 档：" + ("开（UVDoc pkl 回退可用，包体积翻倍；ONNX 档不受影响）" if PACK_TORCH else
       "关（默认）—— UVDoc 拉直仍走 ONNX（需 models\\imagefix\\uvdoc_best_model.onnx + onnxruntime），"
