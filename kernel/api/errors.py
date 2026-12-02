@@ -42,6 +42,8 @@ ERROR_DOMAIN: dict[str, str] = {
     # runtime：降级可见但非错误
     "PROVIDER_FALLBACK": "runtime",
     "SERVER_BUSY": "runtime",
+    # AI 推理没跑成（可改用普通涂抹擦除）：可见的降级，不该按「程序坏了」上报
+    "INFER_FAILED": "runtime",
     # policy：C-1 打印门禁
     "PRINT_BLOCKED": "policy",
     # transport：请求本身不对
@@ -67,6 +69,7 @@ ALIAS = {
     "WEIGHT_MISSING": "weight_missing",
     "NEEDS_REVIEW": "needs_review",
     "PROVIDER_FALLBACK": "provider_fallback",
+    "INFER_FAILED": "provider_fallback",
     "SERVER_BUSY": "unknown",
     "PRINT_BLOCKED": "print_blocked",
     "CAPABILITY_NOT_REGISTERED": "capability_not_registered",
@@ -131,7 +134,12 @@ class KernelError(Exception):
                                 "why": getattr(ex, "why", "")})
         if isinstance(ex, imageio.ImageReadError):
             return _from_image_read(ex)
-        if isinstance(ex, (ValueError, TypeError, KeyError)):
+        if isinstance(ex, ImportError):
+            # 缺可选依赖是装机问题（setup），不是「程序坏了」——给「装哪个」而不是栈。
+            return cls("DEPENDENCY_MISSING", f"缺少可选依赖：{ex.name or ex}", retryable=False,
+                       details={"hint": str(ex)})
+        # KeyError 多半是内核自己的字典访问写错，不该伪装成「调用方拼错」——让它落 INTERNAL。
+        if isinstance(ex, (ValueError, TypeError)):
             return cls("BAD_REQUEST", f"入参不对：{type(ex).__name__}: {ex}", retryable=False)
         return cls("INTERNAL_ERROR", f"内核内部错误：{type(ex).__name__}: {ex}",
                    details={"traceback_last_line": traceback.format_exc(limit=1).strip().splitlines()[-1:]})

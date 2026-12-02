@@ -1526,12 +1526,40 @@ def register(reg: Registry) -> None:
 
 
 def _domain_check() -> None:
-    """导入期自证：§4.4 点名的码必须带域。少一个就直接在启动时炸出来，
-    比等某个页面撞上「不知道是算法判不出来还是程序坏了」再回来查便宜得多。"""
-    missing = [c for c in ("EDGE_NOT_FOUND", "NEEDS_REVIEW", "WEIGHT_MISSING",
-                           "PROVIDER_FALLBACK", "PRINT_BLOCKED") if c not in ERROR_DOMAIN]
+    """导入期自证：源码里出现的每个 `KernelError("…")` 字面量码都必须在 ERROR_DOMAIN 里。
+
+    只查合同点名的五个码挡不住新码裸奔——INFER_FAILED 曾这样静默落进 internal，
+    页面把「AI 没跑成」渲染成「程序坏了」（§4.4）。这里做一次 kernel/ 全树 AST 扫描：
+    只认字面量码（动态拼码本来就该避免），测试树豁免（会故意构造脏码）。
+    """
+    import ast
+    root = Path(__file__).resolve().parents[1]          # kernel/
+    seen: set[str] = set()
+    for py in sorted(root.rglob("*.py")):
+        rel = py.relative_to(root).parts
+        if rel and rel[0] == "tests":
+            continue
+        try:
+            tree = ast.parse(py.read_text("utf-8"))
+        except (OSError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if name not in ("KernelError", "cls"):
+                continue
+            first = node.args[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                seen.add(first.value)
+    missing = sorted(c for c in seen if c not in ERROR_DOMAIN)
+    for c in ("EDGE_NOT_FOUND", "NEEDS_REVIEW", "WEIGHT_MISSING",
+              "PROVIDER_FALLBACK", "PRINT_BLOCKED"):
+        if c not in ERROR_DOMAIN and c not in missing:
+            missing.append(c)
     if missing:
-        raise RuntimeError(f"错误码表缺 §4.4 点名的码：{missing}")
+        raise RuntimeError(f"错误码没登记域（§4.4）：{missing}")
 
 
 _domain_check()
