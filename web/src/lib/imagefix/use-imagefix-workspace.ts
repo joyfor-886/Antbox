@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { createTaskQueue, type TaskQueue } from "@/lib/imagefix/task-queue"
 import { kernelClient, kernelStagedUrl, probeStagedHandle, type KernelFailure, type KernelResult, type ModelEntry } from "@/lib/kernel-client"
 import type { ImageFixBatchSnapshot } from "@/lib/batch-snapshot"
 import { recordBatchNow } from "@/lib/recent-batches"
@@ -536,10 +537,11 @@ export function useImageFixWorkspace() {
 
   const storeRef = useRef(new Map<string, File>())
   const pagesRef = useRef<ScanPage[]>([])
-  type QueueTask = { run: () => Promise<void> }
-  const highQueueRef = useRef<QueueTask[]>([])
-  const normalQueueRef = useRef<QueueTask[]>([])
-  const runningRef = useRef(false)
+  // 双队列串行闸抽在 lib/imagefix/task-queue（纯模块，竞态测试在 test 里）。
+  const taskQueueRef = useRef<TaskQueue | null>(null)
+  if (!taskQueueRef.current) {
+    taskQueueRef.current = createTaskQueue((delta) => setQueuedTasks((n) => Math.max(0, n + delta)))
+  }
   /**
    * 异步链上的**同步真源**：setPages 之后到 React 提交渲染之间有一段空隙，
    * 而串行链的下一步是个微任务，可能在那之前就跑到 —— 那时读 state 会读到旧值
@@ -636,39 +638,7 @@ export function useImageFixWorkspace() {
     [patch],
   )
 
-  /**
-   * 交互优先双队列串行闸：一次只推进一件事，避免并发打满门店机器；
-   * 手动交互（拖四角/调参/手动拉直/导出）进 high 队列，排在后台批量找边/重增强前面。
-   */
-  const pumpQueue = useCallback(() => {
-    if (runningRef.current) return
-    const next = highQueueRef.current.shift() ?? normalQueueRef.current.shift()
-    if (!next) return
-    runningRef.current = true
-    void next.run().finally(() => {
-      runningRef.current = false
-      setQueuedTasks((n) => Math.max(0, n - 1))
-      pumpQueue()
-    })
-  }, [])
-
-  const enqueue = useCallback(<T,>(task: () => Promise<T>, opts?: { priority?: "high" | "normal" }): Promise<T> => {
-    setQueuedTasks((n) => n + 1)
-    return new Promise<T>((resolve, reject) => {
-      const entry: QueueTask = {
-        run: async () => {
-          try {
-            resolve(await task())
-          } catch (err) {
-            reject(err)
-          }
-        },
-      }
-      if (opts?.priority === "high") highQueueRef.current.push(entry)
-      else normalQueueRef.current.push(entry)
-      pumpQueue()
-    })
-  }, [pumpQueue])
+  const enqueue = taskQueueRef.current.enqueue
 
   const uploadSource = useCallback(
     async (uid: string): Promise<string> => {
@@ -1208,7 +1178,7 @@ export function useImageFixWorkspace() {
    */
   type Brushes = Array<{ points: Array<[number, number]>; radius?: number }>
   /** 撤销后留下的那一笔，供 Shift+Cmd/Ctrl+Z 重做；新笔画一落就清空。 */
-  type EraseStep = { kind: "brush" | "restore"; stroke: Brushes[number]; avoidPrintedLines: boolean }
+  type EraseStep = { kind: "brush" | "restore"; stroke: Brushes[number]; avoidPrintedLines: boolean; baseSize?: { width: number; height: number } }
   const eraseRedoRef = useRef<Record<string, EraseStep[]>>({})
 
   const recomputeErase = useCallback(
@@ -1446,6 +1416,7 @@ export function useImageFixWorkspace() {
   /** 清空当前页擦除层，回到擦除前。 */
   const clearErase = useCallback(
     (uid: string) => {
+      delete eraseRedoRef.current[uid]
       const page = snapshot(uid)
       if (page?.rectified?.erased) {
         const { erased: _drop, ...rest } = page.rectified
@@ -1477,12 +1448,12 @@ export function useImageFixWorkspace() {
       const restore = cur.restoreStrokes ?? []
       const avoid = cur.avoidPrintedLines ?? true
       if (restore.length > 0) {
-        const step: EraseStep = { kind: "restore", stroke: restore[restore.length - 1], avoidPrintedLines: avoid }
+        const step: EraseStep = { kind: "restore", stroke: restore[restore.length - 1], avoidPrintedLines: avoid, baseSize: cur.baseSize }
         eraseRedoRef.current[uid] = [...(eraseRedoRef.current[uid] ?? []), step]
         return recomputeErase(uid, brush, restore.slice(0, -1), avoid)
       }
       if (brush.length > 0) {
-        const step: EraseStep = { kind: "brush", stroke: brush[brush.length - 1], avoidPrintedLines: avoid }
+        const step: EraseStep = { kind: "brush", stroke: brush[brush.length - 1], avoidPrintedLines: avoid, baseSize: cur.baseSize }
         eraseRedoRef.current[uid] = [...(eraseRedoRef.current[uid] ?? []), step]
         return recomputeErase(uid, brush.slice(0, -1), restore, avoid)
       }
@@ -1505,6 +1476,13 @@ export function useImageFixWorkspace() {
       if (!step) return Promise.resolve(false)
       if (stack && stack.length === 0) delete eraseRedoRef.current[uid]
       const cur = snapshot(uid)?.rectified?.erased
+      // 撤销后重新校正会换画幅：旧坐标笔画不许重放到新成品上（reapplyErase 解这道，
+      // redo 原来绕过了它）。
+      if (step.baseSize && cur?.baseSize
+          && (step.baseSize.width !== cur.baseSize.width || step.baseSize.height !== cur.baseSize.height)) {
+        patch(uid, { notice: "这一页的画幅变了（四角改过），之前撤销的笔画不能再重放" })
+        return Promise.resolve(false)
+      }
       const brush = [...(cur?.brushStrokes ?? [])]
       const restore = [...(cur?.restoreStrokes ?? [])]
       if (step.kind === "brush") brush.push(step.stroke)
@@ -2459,6 +2437,13 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
   const restoreBatch = useCallback(async (snap: ImageFixBatchSnapshot) => {
     // 换批前释放旧队列的本地回显，避免 objectURL 随反复恢复累积。
     pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
+    // 移除栈/挂起移除属于上一批的工作现场，换批必须作废；storeRef 只保留快照里
+    // 还认得的 File —— 否则反复恢复会把历次原图 File 一直攥在内存里。
+    discardRemovalHistory()
+    const keepUids = new Set(snap.pages.map((p) => p.uid))
+    for (const uid of [...storeRef.current.keys()]) {
+      if (!keepUids.has(uid)) storeRef.current.delete(uid)
+    }
     if (paramTimerRef.current !== null) {
       window.clearTimeout(paramTimerRef.current)
       paramTimerRef.current = null
@@ -2530,7 +2515,7 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
     setPages(next)
     setSelectedUid(next[0]?.uid ?? null)
     for (const uid of resume) runDetect(uid)
-  }, [runDetect, setDewarpModelId, setSettings])
+  }, [discardRemovalHistory, runDetect, setDewarpModelId, setSettings])
 
   return {
     pages,

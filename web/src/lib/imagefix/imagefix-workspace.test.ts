@@ -16,6 +16,7 @@ import {
   type ScanPage,
 } from "@/lib/imagefix/use-imagefix-workspace"
 import { displayFailure } from "@/lib/kernel-client"
+import { createTaskQueue } from "@/lib/imagefix/task-queue"
 import {
   autoMapFields,
   isSafeColumnKey,
@@ -264,12 +265,51 @@ test("filterImages accepts supported formats, sorts naturally, and rejects unsup
   assert.match(rejected[0], /notes\.txt/)
 })
 
-test("C-2: 印刷线保护默认开启，旧记录缺字段也按 true，显式关闭才关", () => {
-  assert.equal(defaultAvoidPrintedLines(undefined), true)
+test("C-2: 印刷线保护默认开启，旧记录缺字段也按 true，显式关闭才关", () => {  assert.equal(defaultAvoidPrintedLines(undefined), true)
   assert.equal(defaultAvoidPrintedLines(null), true)
   assert.equal(defaultAvoidPrintedLines({}), true)
   assert.equal(defaultAvoidPrintedLines({ avoidPrintedLines: true }), true)
   assert.equal(defaultAvoidPrintedLines({ avoidPrintedLines: false }), false)
+})
+
+test("task queue 串行推进：任何时刻只有一个任务在跑，计数净和为零", async () => {
+  const deltas: number[] = []
+  const q = createTaskQueue((d) => deltas.push(d))
+  let active = 0
+  let maxActive = 0
+  const job = () => q.enqueue(async () => {
+    active += 1
+    maxActive = Math.max(maxActive, active)
+    await new Promise((r) => setTimeout(r, 4))
+    active -= 1
+  })
+  await Promise.all([job(), job(), job()])
+  assert.equal(maxActive, 1, "队列不允许并发重入")
+  assert.equal(deltas.reduce((s, v) => s + v, 0), 0, "排队计数必须归零")
+})
+
+test("task queue 高优先插到已经排队的普通任务前面", async () => {
+  const order: string[] = []
+  const q = createTaskQueue(() => {})
+  let releaseA!: () => void
+  const a = q.enqueue(() => new Promise<void>((res) => {
+    releaseA = () => { order.push("a"); res() }
+  }))
+  const b = q.enqueue(async () => { order.push("b") })
+  const c = q.enqueue(async () => { order.push("c") }, { priority: "high" })
+  await Promise.resolve()                       // 让首个任务开始执行
+  releaseA()
+  await Promise.all([a, b, c])
+  assert.deepEqual(order, ["a", "c", "b"], "high 队列必须插到普通任务前面")
+})
+
+test("task queue 单个失败不卡死后续任务", async () => {
+  const q = createTaskQueue(() => {})
+  const seen: string[] = []
+  const bad = q.enqueue(async () => { throw new Error("boom") }).catch(() => { seen.push("bad") })
+  const good = q.enqueue(async () => { seen.push("good") })
+  await Promise.all([bad, good])
+  assert.deepEqual(seen, ["bad", "good"])
 })
 
 test("displayFailure 只把技术性失败换成人话，业务说明原样保留", () => {
