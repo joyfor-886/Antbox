@@ -105,11 +105,9 @@ function RecentBatches() {
         <span className="side-count">{records.length}</span>
       </div>
       {storageNote ? <p className="recent-storage-note" role="status">{storageNote}</p> : null}
+      {records.length === 0 ? null : (
       <div className="recent-list">
-        {records.length === 0 ? (
-          <div className="recent-empty">还没有最近批次</div>
-        ) : (
-          records.map((rec) => (
+        {records.map((rec) => (
             <div key={rec.id} className="recent">
               <button
                 type="button"
@@ -134,9 +132,9 @@ function RecentBatches() {
                 <Icon name="i-close" />
               </button>
             </div>
-          ))
-        )}
+          ))}
       </div>
+      )}
     </>
   )
 }
@@ -319,7 +317,6 @@ export function Shell({
           headStatus={headStatus}
           theme={theme}
           onTheme={setTheme}
-          onModels={() => setModelsOpen(true)}
         />
 
         <main className="ab-main">
