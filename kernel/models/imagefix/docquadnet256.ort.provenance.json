@@ -10,5 +10,6 @@
   },
   "onnxSha256": "aaef348eb81709d26f7e8974401795b141d70ba88bc69792c779fbae102eadaa",
   "license": "Apache-2.0",
-  "licenseFile": "https://github.com/egdels/OSS-DocumentScanner/blob/main/LICENSE（MakeACopy 应用与集成包均为 Apache-2.0；F-Droid 元数据亦标注 Apache-2.0）"
+  "licenseFile": "https://github.com/egdels/OSS-DocumentScanner/blob/main/LICENSE（MakeACopy 应用与集成包均为 Apache-2.0；F-Droid 元数据亦标注 Apache-2.0）",
+  "usage": "文档四角初值模型（DocQuadNet-256）：缺失时回退经典找边，不影响出图。"
 }

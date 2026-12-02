@@ -26,7 +26,7 @@ from pathlib import Path
 WEIGHT_SUFFIXES = (".onnx", ".ort", ".tflite", ".pkl", ".pt", ".bin")
 SIDECAR_SUFFIX = ".provenance.json"
 REQUIRED_FIELDS = ("name", "source", "sourceRevision", "sourceModelSha256", "conversion",
-                   "onnxSha256", "license", "licenseFile")
+                   "onnxSha256", "license", "licenseFile", "usage")
 REQUIRED_CONVERSION = ("tool", "version", "opset")
 
 #: 许可「看过原文」才算数。这一列只能由人（或跑脚本的泳道）核实后写进旁证文件，
@@ -76,6 +76,9 @@ def load_sidecar(weight_path: Path) -> tuple[dict | None, str | None]:
 
 def missing_fields(entry: dict) -> list[str]:
     miss = [f for f in REQUIRED_FIELDS if f not in entry]
+    usage = entry.get("usage")
+    if "usage" in entry and (not isinstance(usage, str) or not usage.strip()):
+        miss.append("usage（须为一句话用途说明，不许空）")
     conv = entry.get("conversion")
     if isinstance(conv, dict):
         miss += [f"conversion.{c}" for c in REQUIRED_CONVERSION if c not in conv]

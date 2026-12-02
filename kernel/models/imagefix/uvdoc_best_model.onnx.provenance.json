@@ -10,5 +10,6 @@
   },
   "onnxSha256": "eba5e1d46df05f25f8be7738159ab2808ac756d0e878e2cf325f976446ec55d4",
   "license": "MIT",
-  "licenseFile": "https://github.com/tanguymagne/UVDoc/blob/main/LICENSE（\"MIT License, Copyright (c) 2023 Tanguy MAGNE\"；权重与仓库同许可）"
+  "licenseFile": "https://github.com/tanguymagne/UVDoc/blob/main/LICENSE（\"MIT License, Copyright (c) 2023 Tanguy MAGNE\"；权重与仓库同许可）",
+  "usage": "试卷/文档弯曲拉直（UVDoc）：ONNX 运行态，平纸自动跳过。"
 }

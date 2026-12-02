@@ -10,5 +10,6 @@
   },
   "onnxSha256": "7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23",
   "license": "MIT",
-  "licenseFile": "https://github.com/tanguymagne/UVDoc/blob/main/LICENSE（读的是 LICENSE 正文：\"MIT License, Copyright (c) 2023 Tanguy MAGNE\"；权重与仓库同许可，未随包声明例外）"
+  "licenseFile": "https://github.com/tanguymagne/UVDoc/blob/main/LICENSE（读的是 LICENSE 正文：\"MIT License, Copyright (c) 2023 Tanguy MAGNE\"；权重与仓库同许可，未随包声明例外）",
+  "usage": "UVDoc 原始 pkl：仅开发机 torch 回退档使用，不发放、不随包（assemble BANNED 后缀表覆盖）。"
 }

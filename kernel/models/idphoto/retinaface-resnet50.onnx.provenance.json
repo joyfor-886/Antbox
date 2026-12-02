@@ -10,5 +10,6 @@
   },
   "onnxSha256": "40f825cf7dd0a88b26fb61db9a3aaedc2cad35162091113f4017b3c26a4f792d",
   "license": "UNVERIFIED",
-  "licenseFile": "https://github.com/Zeyi-Lin/HivisionIDPhotos/blob/master/LICENSE（正文 Apache-2.0 已读，但那是**分发方仓库**的许可；这份权重在 release 附件上没有许可字段、README 只说「下载后放到 weights 目录」，hivision/creator/retinaface/ 的代码也没写上游出处，权重作者的授权链因此追不下去 —— 按「读不到原文就写 UNVERIFIED、绝不猜」处理）"
+  "licenseFile": "https://github.com/Zeyi-Lin/HivisionIDPhotos/blob/master/LICENSE（正文 Apache-2.0 已读，但那是**分发方仓库**的许可；这份权重在 release 附件上没有许可字段、README 只说「下载后放到 weights 目录」，hivision/creator/retinaface/ 的代码也没写上游出处，权重作者的授权链因此追不下去 —— 按「读不到原文就写 UNVERIFIED、绝不猜」处理）",
+  "usage": "已下架存档：历史人脸框模型；产品路径改用 YuNet，本文件不随包（assemble BANNED）。"
 }

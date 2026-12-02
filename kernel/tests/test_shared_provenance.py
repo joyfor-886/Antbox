@@ -1,8 +1,8 @@
 """权重溯源旁证（§8.1 第 4 条）与它在 `GET /api/status` 的 `problems` 里的表现。
 
-旁证文件 = 每份权重旁边一份 `<权重文件>.provenance.json`，八个字段：
+旁证文件 = 每份权重旁边一份 `<权重文件>.provenance.json`，九个字段：
 `name / source / sourceRevision / sourceModelSha256 / conversion{tool,version,opset} /
-onnxSha256 / license / licenseFile`。
+onnxSha256 / license / licenseFile / usage`（usage 是一句话用途说明）。
 
 三条钉子：
 ① **哈希要真算**：旁证写的 `onnxSha256` 不等于盘上这份，就是换过档，必须进 problems；
@@ -28,7 +28,8 @@ def entry(name: str, digest: str, license_: str = "Apache-2.0") -> dict:
             "sourceRevision": "deadbeef" * 8,
             "sourceModelSha256": None,
             "conversion": {"tool": "torch.onnx.export", "version": "pytorch 2.0", "opset": 17},
-            "onnxSha256": digest, "license": license_, "licenseFile": "LICENSE"}
+            "onnxSha256": digest, "license": license_, "licenseFile": "LICENSE",
+            "usage": "测试用假权重（临时目录，不落仓库）"}
 
 
 @pytest.fixture
