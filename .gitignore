@@ -78,3 +78,10 @@ doubao_pics/
 hivision-eval/
 review-report-*.html
 spark-output/
+
+# 本地演示人像（真人样张，防一次 git add -A 误提交）与工具管理器配置
+demo-portrait-*.webp
+antmate.manager.json
+
+# 落地页草案：未定稿前只留本地，定稿后单独入库
+landing/
