@@ -35,6 +35,9 @@ ENV_STAGING_TTL = "ANTTOOLBOX_STAGING_TTL"
 
 TTL_SECONDS = 900                       # 滑动续期；够店员传完再调参重试一轮回
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024     # 与 AntMate SceneAssetStaging 同口径
+# 恰好 32MiB 的文件加上 multipart 头/边界会超过整包上限：给封套留 64KiB 余量，
+# 单件大小仍由 part 级判据卡在 max_bytes（超限在 parse 里留下专门的问题串）。
+MULTIPART_OVERHEAD_BYTES = 64 * 1024
 #: 能力产物的单件上限，与上传上限**解耦**。产物不是店员传进来的文件：批量套打一次
 #: 出几十版 A4@300dpi 无损整版（实测 3.2MiB/版），沿用 32MiB 会让「导出整批 PDF」
 #: 在 10 版左右必然撞墙，而报错文案还是给上传者的。整批仍受 MAX_STAGED_BYTES 钳制。

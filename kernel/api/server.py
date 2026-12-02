@@ -170,6 +170,25 @@ class KernelHandler(BaseHTTPRequestHandler):
         self.close_connection = True
 
     # ── 入 ─────────────────────────────────────────────────────────────────
+    def _method_not_allowed(self) -> None:
+        self._send_error_envelope(KernelError(
+            "METHOD_NOT_ALLOWED",
+            f"{self.command} 不支持：内核只提供 GET / POST / OPTIONS，"
+            "别的动词请改调用方而不是等 501 HTML", retryable=False))
+
+    def do_HEAD(self) -> None:                         # noqa: N802
+        # HEAD 与 GET 同语义；_write 对 HEAD 已省略 body。
+        self.do_GET()
+
+    def do_PUT(self) -> None:                          # noqa: N802
+        self._method_not_allowed()
+
+    def do_DELETE(self) -> None:                       # noqa: N802
+        self._method_not_allowed()
+
+    def do_PATCH(self) -> None:                        # noqa: N802
+        self._method_not_allowed()
+
     def do_OPTIONS(self) -> None:                      # noqa: N802
         origin = self.headers.get("Origin")
         if not cors.is_allowed_origin(origin):
@@ -191,6 +210,14 @@ class KernelHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:                          # noqa: N802
         self._maybe_sweep()
+        # GET 同样判 Host：DNS rebinding 下 evil.com 解析到 127.0.0.1 后，
+        # 浏览器 GET 的 Host 仍是 evil.com —— 只挡 POST 会漏掉「读状态/读产物」。
+        if not self._host_is_loopback():
+            self._send_error_envelope(KernelError(
+                "ORIGIN_DENIED",
+                f"GET 被拒：Host {self.headers.get('Host')!r} 不是本机（防 DNS rebinding）",
+                retryable=False))
+            return
         path = urlsplit(self.path).path
         if path == "/api/status":
             serving = self._serving_info()
@@ -258,8 +285,11 @@ class KernelHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         try:
             if path == "/api/images":
+                # 整包上限给 multipart 封套留 1MiB；单件大小仍由 part 级判据卡住
                 self._write(200, self._ingest(lambda: errors.ok(handlers.upload(
-                    self.staging, self._body(), self.headers.get("Content-Type", "")))))
+                    self.staging,
+                    self._body(limit=self.staging.max_bytes + staging_mod.MULTIPART_OVERHEAD_BYTES),
+                    self.headers.get("Content-Type", "")))))
                 return
             if path == "/api/v1/tasks":
                 payload = self._json_body()

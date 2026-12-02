@@ -265,13 +265,22 @@ def upload(store: "staging_mod.Staging", body: bytes, content_type: str) -> dict
     """multipart "file" → 落暂存 → 回 `ImageHandle`。**只回引用，不回像素**。"""
     from kernel.api import multipart
 
-    if len(body) > store.max_bytes:
+    envelope_cap = store.max_bytes + staging_mod.MULTIPART_OVERHEAD_BYTES
+    if len(body) > envelope_cap:
         raise KernelError("PAYLOAD_TOO_LARGE",
                           f"整个请求体 {len(body) / 1048576:.1f}MiB 超过单件上限 "
-                          f"{store.max_bytes // 1048576}MiB", retryable=True,
-                          details={"bytes": len(body), "limit": store.max_bytes})
+                          f"{store.max_bytes // 1048576}MiB（含 multipart 封套余量）", retryable=True,
+                          details={"bytes": len(body), "limit": envelope_cap})
     parts, problems = multipart.parse(body, content_type,
                                       max_part_bytes=store.max_bytes)
+    # 单件超限要回 413 + 可执行的建议，而不是「没收到文件」这种 400 误导。
+    oversized = [p for p in problems if p.startswith(multipart.OVERSIZE_PROBLEM_PREFIX)]
+    if oversized:
+        raise KernelError("PAYLOAD_TOO_LARGE",
+                          f"单个文件超过上限 {store.max_bytes // 1048576}MiB：请压缩后再传"
+                          "（A4@300dpi 建议 JPEG q90），不要把它切成两半传进来",
+                          retryable=True,
+                          details={"limit": store.max_bytes, "problems": problems})
     file_parts = [p for p in parts if p.is_file and p.name == "file"]
     if not file_parts:
         file_parts = [p for p in parts if p.is_file]

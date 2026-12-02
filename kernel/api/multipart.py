@@ -109,6 +109,10 @@ def _fix_filename(value: str) -> str | None:
     return value.strip() or None
 
 
+# 调用方据此把「单件超限」映射成 413 PAYLOAD_TOO_LARGE，而不是笼统的「没收到文件」。
+OVERSIZE_PROBLEM_PREFIX = "有一段 part 数据"
+
+
 def parse(body: bytes, content_type: str, *, max_part_bytes: int | None = DEFAULT_MAX_PART_BYTES,
           max_parts: int = MAX_PARTS) -> tuple[list[Part], list[str]]:
     """返回 (parts, 问题列表)。问题列表非空不代表要报错 —— 解析不动的片段跳过去、
@@ -156,7 +160,7 @@ def parse(body: bytes, content_type: str, *, max_part_bytes: int | None = DEFAUL
         if chunk.endswith(b"\r\n"):
             chunk = chunk[:-2]
         if len(chunk) > cap:
-            problems.append(f"有一段 part 数据 {len(chunk)} 字节超过上限 {cap}，已跳过")
+            problems.append(f"{OVERSIZE_PROBLEM_PREFIX} {len(chunk)} 字节超过上限 {cap}，已跳过")
             continue
         part = _parse_part(chunk)
         if part is None:

@@ -418,6 +418,32 @@ def test_post_allows_loopback_origin(live):
     assert hdr.get("X-Anttoolbox-Error") != "ORIGIN_DENIED"
 
 
+def test_get_rejects_dns_rebinding_host(live):
+    """GET 也要判 Host：读状态/读产物同样会泄露（原实现只挡了 POST）。"""
+    base, _st, _srv = live
+    status, hdr, body = get(f"{base}/api/status", {"Host": "evil.example.com"})
+    assert status == 403
+    assert hdr.get("X-Anttoolbox-Error") == "ORIGIN_DENIED"
+    assert "ORIGIN_DENIED" in body.decode()
+
+
+def test_put_returns_error_envelope_not_html(live):
+    """未支持的动词回错误信封，不再落 BaseHTTPRequestHandler 的 501 HTML。"""
+    base, _st, _srv = live
+    status, hdr, body = request(f"{base}/api/status", b"", method="PUT")
+    assert status == 405
+    assert hdr.get("X-Anttoolbox-Error") == "METHOD_NOT_ALLOWED"
+    assert "METHOD_NOT_ALLOWED" in body.decode()
+
+
+def test_head_mirrors_get_without_body(live):
+    base, _st, _srv = live
+    status, hdr, body = request(f"{base}/api/status", b"", method="HEAD")
+    assert status == 200
+    assert body == b"" or body is None
+    assert hdr.get("X-Anttoolbox-Kernel")
+
+
 def test_post_allows_no_origin_client(live):
     """curl / CLI / 宿主无 Origin：按既有语义放行，不被来源门禁误伤。"""
     base, _st, _srv = live
