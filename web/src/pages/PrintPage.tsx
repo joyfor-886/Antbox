@@ -532,7 +532,7 @@ export function PrintPage() {
     <div ref={rootRef} className={`ab-print-root${canvasFocus ? " is-canvas-focus" : ""}`}>
       <Shell
         variant="print"
-        eyebrow={`${total || 0} 页 · 可导出 ${ready} 页`}
+        eyebrow={`${total || 0} 页`}
         title="打印 / 导出"
         backHref="/toolbox/imagefix"
         headStatus={total === 0 ? null : (
@@ -559,7 +559,7 @@ export function PrintPage() {
               <>
                 <span className="st-count"><b>{ready}</b> / {total} 可导出</span>
                 <div className="st-bar"><i className="ok" style={{ width: `${percent}%` }} /><i className="warn" style={{ width: `${reviewPercent}%` }} /></div>
-                <span className="st-review" title="待确认页仍可导出，只是建议先人工检查">
+                <span className={`st-review${review === 0 ? " is-zero" : ""}`} title="待确认页仍可导出，只是建议先人工检查">
                   <b>{review}</b> 待确认
                   {review > 0
                     ? ws.stats.reviewExportable === review
@@ -577,20 +577,7 @@ export function PrintPage() {
           />
         }
       >
-        {total === 0 ? (
-          <section className="ab-idle-landing">
-            <div className="ab-idle-card">
-              <span className="ab-idle-icon"><Icon name="i-print" /></span>
-              <h2>还没有可打印的页面</h2>
-              <p>回图片矫正导入并校正页面。</p>
-              <div className="ab-idle-actions">
-                <Link className="btn-confirm" to="/toolbox/imagefix">
-                  <Icon name="i-imagefix" /><span>回图片矫正导入</span>
-                </Link>
-              </div>
-            </div>
-          </section>
-        ) : (
+        {/* 空态即工作态的零数据版：页序/预览/设置三栏骨架常驻 */}
         <main className="print-main">
           <FilePane label="页序" title="打印顺序" count={<><b>{total}</b> 页</>}>
             {pages.length === 0 ? (
@@ -959,7 +946,6 @@ export function PrintPage() {
               ) : null}
           </Inspector>
         </main>
-        )}
 
         <div className="splitter" data-split="nav" role="separator" aria-orientation="vertical" aria-label="调整导航栏宽度；拖到最左收起为图标" tabIndex={0} />
         <div className={`toast${toast ? " is-on" : ""}`} role="status" aria-live="polite">{toast}</div>

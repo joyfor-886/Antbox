@@ -127,7 +127,7 @@ function LaunchButton({
       <span className="ab-home-launch-icon"><Icon name={spec.icon} /></span>
       <span className="ab-home-launch-text">
         <b>{spec.title}</b>
-        <em>{spec.short}</em>
+        <em>{spec.short} · 拖入或点击</em>
       </span>
     </button>
   )
@@ -400,7 +400,7 @@ export function HomePage() {
                   <button type="button" onClick={() => void stopInbox()}>停止</button>
                 </>
               ) : (
-                <button type="button" className="is-primary" onClick={() => void chooseInbox()}>
+                <button type="button" onClick={() => void chooseInbox()}>
                   选择收件文件夹
                 </button>
               )}
