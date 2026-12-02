@@ -1,0 +1,271 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T16:11:54Z",
+  "title": "Design System: 蚂蚁工具箱（AntBox）",
+  "extensions": {
+    "colorMeta": {
+      "celadon-teal": {
+        "role": "primary",
+        "displayName": "青瓷绿 Celadon Teal",
+        "canonical": "#0f7a75",
+        "tonalRamp": [
+          "#073735",
+          "#094a47",
+          "#0b5d59",
+          "#0e706c",
+          "#2d8b86",
+          "#6aaca9",
+          "#a6cecc",
+          "#e2efee"
+        ]
+      },
+      "teal-deep": {
+        "role": "primary",
+        "displayName": "深青 Teal Deep",
+        "canonical": "#0a5d5f",
+        "tonalRamp": [
+          "#042a2b",
+          "#06383a",
+          "#084749",
+          "#095658",
+          "#297173",
+          "#669a9b",
+          "#a4c3c4",
+          "#e2ecec"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "墨青 Ink",
+        "canonical": "#153230",
+        "tonalRamp": [
+          "#091616",
+          "#0d1e1d",
+          "#102625",
+          "#132e2c",
+          "#324c4a",
+          "#6d7f7e",
+          "#a8b3b2",
+          "#e3e6e6"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "纸白 Paper",
+        "canonical": "#fffdf9",
+        "tonalRamp": [
+          "#737270",
+          "#9b9a97",
+          "#c3c1be",
+          "#ebe9e5",
+          "#fffdfa",
+          "#fffefb",
+          "#fffefd",
+          "#fffffe"
+        ]
+      },
+      "coral": {
+        "role": "secondary",
+        "displayName": "珊瑚 Coral",
+        "canonical": "#d97757",
+        "tonalRamp": [
+          "#623627",
+          "#844835",
+          "#a65b42",
+          "#c86e50",
+          "#de886c",
+          "#e7aa96",
+          "#f1ccc1",
+          "#faefeb"
+        ]
+      },
+      "gold": {
+        "role": "primary",
+        "displayName": "哑金 Gold（墨金主题强调色）",
+        "canonical": "#c9b68d",
+        "tonalRamp": [
+          "#5a523f",
+          "#7a6e56",
+          "#9a8b6c",
+          "#b9a882",
+          "#d0bf9b",
+          "#ddd2b8",
+          "#ebe4d5",
+          "#f9f6f1"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "页面与检查器标题，18px/600。"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "基础正文 13px；也是界面的默认字号。"
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "标签、表头与辅助信息，12px；可见文案下限 11px。"
+      },
+      "paper-serif": {
+        "displayName": "Paper Serif",
+        "purpose": "宋体只用于纸面与打印预览。"
+      }
+    },
+    "shadows": [
+      {
+        "name": "card",
+        "value": "0 10px 30px rgba(24, 72, 65, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.65)",
+        "purpose": "玻璃卡片（亮色主题）。"
+      },
+      {
+        "name": "shell",
+        "value": "0 30px 80px rgba(24, 72, 65, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.7)",
+        "purpose": "应用外壳。"
+      },
+      {
+        "name": "card-dark",
+        "value": "0 18px 40px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 246, 226, 0.06)",
+        "purpose": "玻璃卡片（墨金主题）。"
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "全站默认缓动（--ease）。"
+      },
+      {
+        "name": "press",
+        "value": "transform: scale(0.96) on :active",
+        "purpose": "按钮按下反馈，120ms 级。"
+      },
+      {
+        "name": "thumb-settle",
+        "value": "180ms var(--ease)",
+        "purpose": "缩略图结果落定淡入。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide",
+        "value": "1320px"
+      },
+      {
+        "name": "compact",
+        "value": "1180px"
+      },
+      {
+        "name": "narrow",
+        "value": "1120px"
+      },
+      {
+        "name": "narrower",
+        "value": "980px"
+      },
+      {
+        "name": "min",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "每屏唯一的主操作；青瓷渐变 + 白字，暗色主题换金。",
+      "html": "<button class=\"ds-btn-primary\">进入打印</button>",
+      "css": ".ds-btn-primary{height:38px;display:inline-flex;align-items:center;gap:6px;padding:0 15px;border:0;border-radius:12px;background:linear-gradient(135deg,#0f8b86 0%,#0a656b 100%);color:#fff;font:600 12px/1 -apple-system,'PingFang SC','Microsoft YaHei',sans-serif;cursor:pointer;transition:filter .15s cubic-bezier(.2,0,0,1),transform .12s}.ds-btn-primary:hover{filter:brightness(1.06)}.ds-btn-primary:focus-visible{outline:2px solid rgba(15,122,117,.5);outline-offset:2px}.ds-btn-primary:active{transform:scale(.96)}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "玻璃描边的次要操作；与主按钮同高语境下一档矮。",
+      "html": "<button class=\"ds-btn-secondary\">下载排版纸</button>",
+      "css": ".ds-btn-secondary{height:32px;display:inline-flex;align-items:center;justify-content:center;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.62);background:rgba(255,255,255,.34);color:#2f4a47;font:500 12px/1 -apple-system,'PingFang SC',sans-serif;cursor:pointer}.ds-btn-secondary:hover{background:rgba(255,255,255,.55)}.ds-btn-secondary:focus-visible{outline:2px solid rgba(15,122,117,.5);outline-offset:2px}"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "custom",
+      "description": "模式切换（打印/导出、单件/拼版）专用；3px 内衬胶囊。",
+      "html": "<div class=\"ds-seg\"><button class=\"is-on\">打印</button><button>导出 PDF</button></div>",
+      "css": ".ds-seg{display:inline-flex;gap:2px;padding:3px;border-radius:10px;background:rgba(255,255,255,.3);border:1px solid rgba(255,255,255,.48);box-shadow:inset 0 1px 0 rgba(255,255,255,.55);font:500 12px/1 -apple-system,'PingFang SC',sans-serif}.ds-seg button{height:26px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:#566f6a;cursor:pointer}.ds-seg button.is-on{background:#fffdf9;color:#153230;box-shadow:0 1px 3px rgba(24,72,65,.12)}"
+    },
+    {
+      "name": "Field Select",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "设置行：左标签右值，控件 26–32px 玻璃底。",
+      "html": "<label class=\"ds-field\"><span>纸张</span><select><option>A4 210×297mm</option></select></label>",
+      "css": ".ds-field{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:42px;padding:0 2px;color:#2f4a47;font:400 13px/1.3 -apple-system,'PingFang SC',sans-serif;border-bottom:1px solid rgba(20,70,62,.1)}.ds-field select{width:162px;height:28px;padding:0 8px;border-radius:8px;border:1px solid rgba(255,255,255,.62);background:rgba(255,255,255,.38);color:#2f4a47;font-size:12px;accent-color:#0f7a75}.ds-field select:focus-visible{outline:2px solid rgba(15,122,117,.5);outline-offset:2px}"
+    },
+    {
+      "name": "Status Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "状态与计数胶囊；成功/警告用 5px 状态点。",
+      "html": "<span class=\"ds-chip\"><i class=\"ds-dot\"></i>已就绪</span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;background:rgba(15,122,117,.1);color:#0a5d5f;font:500 11px/1 -apple-system,'PingFang SC',sans-serif}.ds-chip .ds-dot{width:5px;height:5px;border-radius:50%;background:#2f9e7a}"
+    },
+    {
+      "name": "Workspace Tag",
+      "kind": "nav",
+      "description": "侧栏工作面入口（签名组件）：图标 + 主名 + 一句副题；选中为整行实心青绿。",
+      "html": "<a class=\"ds-wstag is-on\"><span class=\"ds-wsico\">▦</span><span><b>图片矫正</b><em>找边 · 校正 · 打印</em></span></a>",
+      "css": ".ds-wstag{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:12px;color:#2f4a47;text-decoration:none;font-family:-apple-system,'PingFang SC',sans-serif;cursor:pointer}.ds-wstag.is-on{background:#0f7a75;color:#fff}.ds-wstag b{display:block;font-size:13px;font-weight:600}.ds-wstag em{display:block;font-style:normal;font-size:12px;opacity:.72}.ds-wstag .ds-wsico{width:22px;height:22px;display:grid;place-items:center;border-radius:7px;background:rgba(15,122,117,.1);color:#0f7a75}.ds-wstag.is-on .ds-wsico{background:rgba(255,255,255,.18);color:#fff}"
+    }
+  ],
+  "narrative": {
+    "northStar": "现有四主题视觉（青瓷默认 · 墨金同构暗色 · 粉 · 蓝），不另立隐喻",
+    "overview": "AntBox 的界面是「玻璃工作台」：柔光渐变背景上叠半透明白色卡片，靠 blur、内高光和 1px 亮边表现层次；纸面（画布、打印预览）是唯一不透明的实体，其余 UI 退到它后面。默认主题「青瓷」以淡青绿底 + 墨青文字 + 青瓷绿强调；「墨金」是同一套 token 角色的暗色变体（金 #c9b68d 接替青瓷绿的角色）。密度是 Operate 口径：信息密、装饰少、强调色只给动作和选中态。",
+    "keyCharacteristics": [
+      "玻璃卡片 + 柔光渐变底；纸面是全系统最亮、最实的表面。",
+      "单一强调色（青瓷绿 / 暗色下为金）承担全部主操作与选中态。",
+      "大圆角外壳（22px 卡片）与紧凑控件（8–12px）形成层级，不做全站同半径。",
+      "文字最小 11px（可见文案），数据用等宽数字（tabular-nums）。"
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "强调色只出现在主操作、当前选中与状态指示上，占单屏面积远小于 10%。它的稀有就是它的含义。",
+        "section": "colors"
+      },
+      {
+        "name": "The Paper-First Rule",
+        "body": "纸面永远用 --paper 近白；装饰色、主题墨色不得铺到纸面上。",
+        "section": "colors"
+      },
+      {
+        "name": "The Solid Overlay Rule",
+        "body": "覆盖在画布上的抽屉、菜单、提示条必须用实底或不透明白；玻璃只用于不遮挡内容的表面。",
+        "section": "elevation"
+      },
+      {
+        "name": "The 11px Floor Rule",
+        "body": "界面新增或触碰的文案不得低于 11px；密度靠间距和层级做，不靠缩字。",
+        "section": "typography"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "UI 只用一套无衬线；衬线是纸面的专属。",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do 用 --teal（暗色用金）只标记动作与选中；每屏一个主按钮。",
+      "Do 新页面先复用 Shell / FilePane / Inspector / Button 与既有 splitter 四件套。",
+      "Do 覆盖画布的浮层用实底；抽屉、菜单、提示条都算。",
+      "Do 首渲染跑双主题截图 + npm run ui:audit 四查。"
+    ],
+    "donts": [
+      "Don't 新增低于 11px 的可见文案，或把字号压到 10px 换密度。",
+      "Don't 在纸面上使用主题墨色/玻璃底。",
+      "Don't 原生 checkbox/radio/range 不设 accent-color（浏览器默认蓝视为缺陷）。",
+      "Don't 用嵌套 grid 安放命名区 pane（FilePane/Inspector 必须直接落在 .app 四区网格）。",
+      "Don't 三处重复同一句错误文案。"
+    ]
+  }
+}
