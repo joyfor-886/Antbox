@@ -80,6 +80,7 @@
 - [ ] 破坏性操作可撤销或二次确认。
 - [ ] 没有新增低于 11px 的文案。
 - [ ] `npm --prefix web run verify` 通过（含 `test`、`check:copy`、`typecheck` 与 `build`）。
+- [ ] `npm --prefix web run ui:audit` 通过（需 dev server；查未主题化控件 / 可见 <11px 文本 / 常驻条溢出 / pageerror，截图落 `web/evidence/ui-shots/`）。
 
 ## 9. 修复类改动检查
 
