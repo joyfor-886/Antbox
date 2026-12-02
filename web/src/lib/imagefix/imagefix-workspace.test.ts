@@ -15,6 +15,7 @@ import {
   type RectifiedArtifact,
   type ScanPage,
 } from "@/lib/imagefix/use-imagefix-workspace"
+import { displayFailure } from "@/lib/kernel-client"
 import {
   autoMapFields,
   isSafeColumnKey,
@@ -269,6 +270,19 @@ test("C-2: 印刷线保护默认开启，旧记录缺字段也按 true，显式�
   assert.equal(defaultAvoidPrintedLines({}), true)
   assert.equal(defaultAvoidPrintedLines({ avoidPrintedLines: true }), true)
   assert.equal(defaultAvoidPrintedLines({ avoidPrintedLines: false }), false)
+})
+
+test("displayFailure 只把技术性失败换成人话，业务说明原样保留", () => {
+  // 不可达：地址/端口不许上屏
+  const unreachable = displayFailure({ code: "kernel_unreachable", message: "fetch failed at http://127.0.0.1:26791", retryable: true })
+  assert.match(unreachable, /本地处理服务/)
+  assert.doesNotMatch(unreachable, /127\.0\.0\.1|26791/)
+  // 程序内部/未知：英文异常原文不许上屏
+  const internal = displayFailure({ code: "unknown", message: "内核内部错误：KeyError: 'x'", retryable: false })
+  assert.doesNotMatch(internal, /KeyError|内核内部错误/)
+  // 装机类业务说明（缺什么、放哪）是人话，必须原样保留
+  const missing = "本机缺少 modnet.onnx：放到 kernel/models/idphoto 后重试"
+  assert.equal(displayFailure({ code: "weight_missing", message: missing, retryable: false }), missing)
 })
 
 test("humanizeKernelFailure strips technical jargon into store-friendly copy", () => {

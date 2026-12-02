@@ -7,7 +7,7 @@ import { DEFAULT_GUIDES, PrintSheetPreview, type PreviewGuides } from "@/ui/Prin
 import { printerLayout } from "@/lib/print-paper"
 import { clampWidth, materializeAuto, newItemId, nextRot, type SheetItem } from "@/lib/imagefix/sheet-layout"
 import { bitmapFromUrl, renderSheetBlob } from "@/lib/imagefix/sheet-compose"
-import { kernelClient } from "@/lib/kernel-client"
+import { displayFailure, kernelClient } from "@/lib/kernel-client"
 import { blobToDataUrl, buildPrintDocument, printInBrowser } from "@/lib/imagefix/print-document"
 import { artifactHandleOf, resultFullUrlOf } from "@/lib/imagefix/use-imagefix-workspace"
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
@@ -829,7 +829,7 @@ export function PrintPage() {
                 </div>
               ) : null}
               {printError || outputError || ws.exportError ? (
-                <p className="print-error">{printError || outputError || ws.exportError?.message}</p>
+                <p className="print-error">{printError || outputError || (ws.exportError ? displayFailure(ws.exportError) : "")}</p>
               ) : null}
             </>}
           >

@@ -47,6 +47,21 @@ export type KernelResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: KernelFailure };
 
+/**
+ * §14.1：技术性失败（不可达 / 程序内部 / 未知）换成通用人话再上屏；
+ * 内核给出的业务说明（缺什么、该放哪、怎么修）本身已是人话，原样保留。
+ * 原始 `failure.message` 仍在对象上，技术详情折叠区可以展开。
+ * 页面专属措辞（如「这一页需要人工确认四个角」）留在各工作区层，不进这里。
+ */
+export function displayFailure(failure: KernelFailure): string {
+  const code = String(failure.code).toLowerCase()
+  if (code === "kernel_unreachable") return "本地处理服务没有响应，请确认工具箱已启动后再试"
+  if (code === "internal" || code === "unknown" || code === "upstream_error") {
+    return "本地处理服务出了点问题，请稍后重试"
+  }
+  return failure.message
+}
+
 /** 能力引用：`name@version`，例如 `toolbox.imagefix.find_edges@1`。 */
 export type KernelCapabilityRef = string;
 

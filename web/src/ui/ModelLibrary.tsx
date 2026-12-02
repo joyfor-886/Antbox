@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 
-import { kernelClient, type ModelEntry, type ModelsReport } from "@/lib/kernel-client"
+import { displayFailure, kernelClient, type ModelEntry, type ModelsReport } from "@/lib/kernel-client"
 import { Icon } from "./sprite"
 
 function mb(bytes?: number | null) {
@@ -193,7 +193,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
     setError(null)
     const res = await kernelClient.listModels()
     if (res.ok) setReport(res.data)
-    else setError(res.error.message)
+    else setError(displayFailure(res.error))
     setLoading(false)
   }, [])
 
@@ -231,7 +231,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
       await refresh()
       window.dispatchEvent(new Event("ant:models-changed"))
     } else {
-      setError(res.error.message)
+      setError(displayFailure(res.error))
     }
   }
 
@@ -262,7 +262,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
       await refresh()
       window.dispatchEvent(new Event("ant:models-changed"))
     } else {
-      setError(res.error.message)
+      setError(displayFailure(res.error))
     }
   }
 
@@ -275,7 +275,7 @@ export function ModelLibrary({ open, onClose }: { open: boolean; onClose: () => 
       await refresh()
       window.dispatchEvent(new Event("ant:models-changed"))
     } else {
-      setError(res.error.message)
+      setError(displayFailure(res.error))
     }
   }
 

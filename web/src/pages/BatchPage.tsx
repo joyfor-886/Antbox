@@ -32,7 +32,7 @@ import {
 import { FALLBACK_DPI, pxToMm, readImageDpi } from "@/lib/batch/image-meta"
 import { renderTemplateCanvas, renderTemplatePng } from "@/lib/batch/render"
 import { CAP_EXPORT_SHEETS, artifactDownloadUrl, type ExportSheetsResponse } from "@/lib/imagefix/contract"
-import { kernelClient } from "@/lib/kernel-client"
+import { displayFailure, kernelClient } from "@/lib/kernel-client"
 import { takeStagedFiles } from "@/lib/pending-import"
 import { commitEditHistory, createEditHistory, redoEditHistory, resetEditHistory, sameJson, undoEditHistory, type EditHistory } from "@/lib/edit-history"
 import { deleteStoredTemplate, getStoredTemplate, listStoredTemplates, saveStoredTemplate, type StoredTemplateRecord } from "@/lib/batch/template-store"
@@ -1175,7 +1175,7 @@ export function BatchPage() {
     const res = await kernelClient.invokeWithImage<DetectSlotsResponse>(
       CAP_DETECT_SLOTS, background.blob, { columns: dataTable?.columns ?? [] }, { module: "batch" })
     setDetectBusy(false)
-    if (!res.ok) { setStatus(res.error.message); return }
+    if (!res.ok) { setStatus(displayFailure(res.error)); return }
     const slots: LoadCandidate[] = res.data.slots.map((s, i) => ({
       id: `slot-${i}`,
       rect: pxToMmRect(s, res.data.width, template.widthMm),
@@ -1788,7 +1788,7 @@ export function BatchPage() {
         const canvas = composeSheetCanvas(plan, items, cropMarks)
         const blob = await canvasToPngBlob(canvas)
         const up = await kernelClient.uploadImage(new File([blob], `sheet-${s + 1}.png`, { type: "image/png" }), { module: "batch" })
-        if (!up.ok) throw new Error(up.error.message)
+        if (!up.ok) throw new Error(displayFailure(up.error))
         handles.push(up.data.id)
       }
       setStatus("正在写 PDF…")
@@ -1798,7 +1798,7 @@ export function BatchPage() {
         layout: { page_mm: [plan.paperWmm, plan.paperHmm], filename },
         release_inputs: true,
       })
-      if (!res.ok) throw new Error(res.error.message)
+      if (!res.ok) throw new Error(displayFailure(res.error))
       const url = artifactDownloadUrl(res.data.result)
       if (!url) throw new Error("PDF 地址为空")
       const a = document.createElement("a")

@@ -6,7 +6,7 @@ import { useFileDrop } from "@/lib/file-drop"
 import { takeStagedFiles } from "@/lib/pending-import"
 import { originBadgeText } from "@/lib/idphoto/constraints"
 import { type QueueItem } from "@/lib/workbench"
-import { kernelClient, kernelStagedUrl } from "@/lib/kernel-client"
+import { displayFailure, kernelClient, kernelStagedUrl } from "@/lib/kernel-client"
 import { evaluateResult, HEAD_BAND, percent, TOP_BAND, type PreflightData } from "@/lib/idphoto/framing"
 import {
   AUTO_HEAD,
@@ -715,7 +715,7 @@ export function IdPhotoPage() {
         model: model.id,
         outscale: model.scale,
       })
-      if (!out.ok) throw new Error(out.error.message)
+      if (!out.ok) throw new Error(displayFailure(out.error))
       setUpscaleView({
         url: kernelStagedUrl(out.data.image.id),
         width: out.data.width,
