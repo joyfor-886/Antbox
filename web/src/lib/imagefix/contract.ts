@@ -793,7 +793,7 @@ export function describeDeshadow(
     return {
       tone: "warn",
       label: "未装模型 · 走常规去阴影",
-      title: "去「设置 → 本地模型」给 DocShadow 选一份本地 docshadow.onnx（或放到 models/imagefix/）。"
+      title: "去「设置 → 本地模型」给 DocShadow 选一份模型文件（手动放置目录见该页说明）。"
         + "没装时这一档自动回退常规去阴影，不影响导出。",
     }
   }
@@ -807,6 +807,6 @@ export function describeDeshadow(
   return {
     tone: "muted",
     label: enabled ? "已装模型 · 等下一次增强" : "已装模型 · 当前未启用",
-    title: "装好了 docshadow.onnx：勾上并增强后，这一档会用 AI 增益场替换常规去阴影。",
+    title: "装好了去阴影模型：勾上并增强后，这一档会用 AI 增益场替换常规去阴影。",
   }
 }

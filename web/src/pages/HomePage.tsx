@@ -343,7 +343,7 @@ export function HomePage() {
         <Statusbar
           left={<span>{blocked ? "本地处理服务未连接" : "本机图文工具"}</span>}
           center={<><Icon name="i-lock" /><span>本机处理</span><i className="sep" /><span>不上传</span></>}
-          right={<span>{report?.kernel.version ?? "工作台"}</span>}
+          right={<span>{report ? "本地版" : "工作台"}</span>}
         />
       }
     >

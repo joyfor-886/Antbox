@@ -40,6 +40,15 @@ export function collectScannedFiles(rootDir) {
   return out;
 }
 
+/** 技术标识扫描面：.tsx + .ts（不含测试），规则见 scanTechCopyViolations。 */
+export function collectTechScannedFiles(rootDir) {
+  const out = [];
+  for (const file of walk(join(rootDir, 'src'))) {
+    if (/\.(tsx|ts)$/.test(file) && !/\.test\.(tsx|ts)$/.test(file)) out.push(file);
+  }
+  return out;
+}
+
 function relPath(rootDir, file) {
   return relative(rootDir, file).split('\\').join('/');
 }
@@ -116,15 +125,66 @@ export function scanHintCopyViolations(files, rootDir, { checkStaleExceptions = 
   return out;
 }
 
+/**
+ * 技术标识门禁（UIUX §2）：端口/回环地址、模型文件名、内核内部目录、裁定编号
+ * 不许作为可见文案上屏。「可见」的判据：命中点前后 40 字符内出现中文——
+ * 纯标识符（权重名匹配、accept 属性、传输层常量）不在此列。
+ */
+export const techCopyRules = [
+  { id: 'section-mark', re: /§[A-Z]\d+/g, requireCjk: false },
+  { id: 'model-file', re: /\b[\w-]+\.(?:onnx|ort|pkl)\b/g, requireCjk: true },
+  { id: 'internal-dir', re: /\bmodels\/(?:idphoto|imagefix|user)\b/g, requireCjk: true },
+  { id: 'loopback-addr', re: /(?:127\.0\.0\.1|localhost)(?::\d{2,5})?/g, requireCjk: true },
+];
+
+const CJK_RE = /[\u4e00-\u9fff]/;
+
+/** 扫描技术标识上屏；返回错误字符串数组（可测试）。 */
+export function scanTechCopyViolations(files, rootDir) {
+  const hits = [];
+  for (const file of files) {
+    const rel = relPath(rootDir, file);
+    if (!/\.(tsx|ts)$/.test(rel)) continue;
+    readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      const trimmed = line.trim();
+      if (!trimmed || commentStarts.some((prefix) => trimmed.startsWith(prefix))) return;
+      if (/aria-label=|accept=/.test(line)) return;
+      for (const rule of techCopyRules) {
+        rule.re.lastIndex = 0;
+        for (const match of line.matchAll(rule.re)) {
+          const around = line.slice(Math.max(0, (match.index ?? 0) - 40), (match.index ?? 0) + match[0].length + 40);
+          if (rule.requireCjk && !CJK_RE.test(around)) continue;
+          const hitText = match[0];
+          const exception = uiCopyExceptions.find(
+            (entry) => entry.file === rel && (hitText.includes(entry.text) || entry.text.includes(hitText)),
+          );
+          if (exception) continue;
+          hits.push(`${rel}:${i + 1}: [${rule.id}] ${trimmed.slice(0, 140)}`);
+          break;
+        }
+      }
+    });
+  }
+  if (hits.length) {
+    return [`界面禁止技术标识上屏（端口/回环地址/模型文件名/内部目录/裁定编号）：\n  ${hits.join('\n  ')}`];
+  }
+  return [];
+}
+
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const root = cliRoot();
-  const errors = scanHintCopyViolations(collectScannedFiles(root), root, { checkStaleExceptions: true });
+  const tsxFiles = collectScannedFiles(root);
+  const techFiles = collectTechScannedFiles(root);
+  const errors = [
+    ...scanHintCopyViolations(tsxFiles, root, { checkStaleExceptions: true }),
+    ...scanTechCopyViolations(techFiles, root),
+  ];
   if (errors.length) {
     console.error('UI copy check: FAILED');
     for (const e of errors) console.error(`- ${e}`);
     process.exit(1);
   }
   console.log('UI copy check: PASS');
-  console.log(`- 扫描面：${collectScannedFiles(root).length} 个 .tsx 文件`);
+  console.log(`- 扫描面：${tsxFiles.length} 个 .tsx + ${techFiles.length} 个 .ts/.tsx（技术标识）`);
 }

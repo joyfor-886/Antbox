@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { scanHintCopyViolations, collectScannedFiles, uiCopyExceptions } from './check-ui-copy.mjs';
+import { scanHintCopyViolations, collectScannedFiles, collectTechScannedFiles, scanTechCopyViolations, uiCopyExceptions } from './check-ui-copy.mjs';
 
 function fixture(files) {
   const root = mkdtempSync(join(tmpdir(), 'antbox-ui-copy-'));
@@ -86,4 +86,28 @@ test('例外不再命中时报失效', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('tech identifiers: visible copy is rejected, plain identifiers are not', () => {
+  const root = fixture({
+    'src/pages/Oops.tsx': [
+      'export const A = () => <label title="装好了 docshadow.onnx：勾上即可" />;',
+      'export const B = () => <span>可印区四周留白（§F7 区间 0–30mm）</span>;',
+      'export const C = () => <p>去 models/imagefix/ 里放权重</p>;',
+      'export const D = () => <p>服务 127.0.0.1:26791 没有响应</p>;',
+    ].join('\n'),
+    'src/lib/ok.ts': [
+      'const match = report.weights.find((w) => w.weight === "docshadow.onnx");',
+      'const ORIGIN = "http://127.0.0.1:26791";',
+      '// 注释里写 §F7 不算上屏',
+    ].join('\n'),
+  });
+  const errors = scanTechCopyViolations(collectTechScannedFiles(root), root);
+  assert.equal(errors.length, 1, '只允许存在一条汇总错误');
+  const text = errors[0];
+  for (const needle of ['docshadow.onnx', '§F7', 'models/imagefix', '127.0.0.1:26791']) {
+    assert.ok(text.includes(needle), `应命中 ${needle}`);
+  }
+  assert.ok(!/ok\.ts/.test(text), '纯标识符与注释不该命中');
+  rmSync(root, { recursive: true, force: true });
 });

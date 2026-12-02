@@ -909,7 +909,7 @@ export function PrintPage() {
               {mode === "print" ? (
                 <label className="field"><span>双面</span><select value={duplex} onChange={(e) => setDuplex(e.target.value as Duplex)}><option value="simplex">单面</option><option value="longEdge">长边翻转</option><option value="shortEdge">短边翻转</option></select></label>
               ) : null}
-              <label className="field" title="可印区四周留白（§F7 区间 0–30mm）；骨架红框就是这条边距，自由排版拖动时也会吸附到它">
+              <label className="field" title="可印区四周留白（0–30mm）；骨架红框就是这条边距，自由排版拖动时也会吸附到它">
                 <span>边距</span>
                 <span className="ab-param-slider">
                   <input
