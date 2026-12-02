@@ -17,6 +17,21 @@ test("初始历史没有可撤销/可重做步骤", () => {
   assert.equal(redoEditHistory(history), null)
 })
 
+test("历史值是 0/空串等假值时仍可撤销与重做（!prev 判空会静默丢步）", () => {
+  const num = createEditHistory<number>(0)
+  num.current = 1
+  assert.equal(commitEditHistory(num, 0), true)
+  assert.equal(undoEditHistory(num), 0)          // 修复前把 0 当「没有可撤销」
+  assert.equal(num.current, 0)
+  assert.equal(redoEditHistory(num), 1)
+
+  const str = createEditHistory<string>("")
+  str.current = "x"
+  assert.equal(commitEditHistory(str, ""), true)
+  assert.equal(undoEditHistory(str), "")
+  assert.equal(redoEditHistory(str), "x")
+})
+
 test("提交后能撤销，再重做回最新状态", () => {
   const history = createEditHistory(["a"])
   history.current = ["b"]

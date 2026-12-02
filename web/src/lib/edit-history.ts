@@ -47,8 +47,9 @@ export function commitEditHistory<T>(
 
 /** 撤销一步；没有可撤销时返回 null。 */
 export function undoEditHistory<T>(history: EditHistory<T>): T | null {
-  const prev = history.past.pop()
-  if (!prev) return null
+  // 空栈用 length 判：历史值可能是 0/""/false，!prev 会把合法状态当成「没有」
+  if (history.past.length === 0) return null
+  const prev = history.past.pop() as T
   if (history.current !== null) {
     history.future.push(history.current)
     if (history.future.length > history.limit) history.future.shift()
@@ -59,8 +60,8 @@ export function undoEditHistory<T>(history: EditHistory<T>): T | null {
 
 /** 重做一步；没有可重做时返回 null。 */
 export function redoEditHistory<T>(history: EditHistory<T>): T | null {
-  const next = history.future.pop()
-  if (!next) return null
+  if (history.future.length === 0) return null
+  const next = history.future.pop() as T
   if (history.current !== null) {
     history.past.push(history.current)
     if (history.past.length > history.limit) history.past.shift()
