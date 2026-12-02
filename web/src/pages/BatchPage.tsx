@@ -2248,7 +2248,7 @@ export function BatchPage() {
               </>
             ) : (
               <span className="ab-batch-hint">
-                {plan?.error ?? `自动排 ${plan?.rows ?? 0}×${plan?.cols ?? 0} · ${plan?.perSheet ?? 0} 张/版`}
+                {plan?.error ? "无法拼版" : `自动排 ${plan?.rows ?? 0}×${plan?.cols ?? 0} · ${plan?.perSheet ?? 0} 张/版`}
               </span>
             )}
           </div>
