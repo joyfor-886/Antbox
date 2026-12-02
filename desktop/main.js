@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Menu, dialog, shell, ipcMain } = require('electron');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 
@@ -75,6 +76,13 @@ ipcMain.handle('list-printers', async (event) => {
       name: printer.name,
       displayName: printer.displayName || printer.name,
       description: printer.description || '',
+      // 驱动给的纸张/方向原样带出去（Windows=CUPS 风格键名因驱动而异，macOS=CUPS）。
+      // 解析放在渲染层（web/src/lib/print-paper.ts），这里只做"有几项就报几项"，
+      // 读不到就是空串 —— 界面据此如实显示"这台打印机没报纸张"，不猜。
+      media: String((printer.options && (printer.options.media || printer.options.PageSize
+        || printer.options['media-size'] || printer.options['printer-paper'])) || ''),
+      orientation: String((printer.options && (printer.options['orientation-requested']
+        || printer.options.dmOrientation)) || ''),
     }));
     const hit = printers.find((printer) => printer.name === systemDefault || printer.displayName === systemDefault);
     return { printers, defaultName: hit ? hit.name : '' };
@@ -83,6 +91,21 @@ ipcMain.handle('list-printers', async (event) => {
     return { printers: [], defaultName: '' };
   }
 });
+
+/**
+ * 送印纸张：已知预设用 Electron 认的名字（驱动兼容最好），
+ * B5/16K/自定义走 {width,height} 微米对象（Chromium 文档单位就是 micron）。
+ */
+var PAGE_SIZE_NAMES = { a3: 'A3', a4: 'A4', a5: 'A5', a6: 'A6', letter: 'Letter', legal: 'Legal' };
+function electronPageSize(options) {
+  const key = typeof options.paper === 'string' ? options.paper : '';
+  if (PAGE_SIZE_NAMES[key]) return PAGE_SIZE_NAMES[key];
+  const w = Number(options.paperWmm), h = Number(options.paperHmm);
+  if (Number.isFinite(w) && Number.isFinite(h) && w >= 10 && h >= 10 && w <= 2000 && h <= 2000) {
+    return { width: Math.round(w * 1000), height: Math.round(h * 1000) };
+  }
+  return 'A4';
+}
 
 /** 等打印文档里的每一张成品图真正解码完成，再提交打印；有图挂掉就拒绝打印。 */
 function waitForPrintRender(contents) {
@@ -100,6 +123,11 @@ function waitForPrintRender(contents) {
 /**
  * 桌面打印：渲染层给的是与 PDF 导出同版面的完整 HTML（每页一张校正成品图）。
  * 这里只负责把 Chromium 的打印参数如实传下去，并把失败原因回给界面。
+ *
+ * 文档落临时文件再 loadFile，而不是 loadURL('data:text/html,…')：
+ * data: 文档是 opaque origin，读不到应用源的 blob: 图（自由排版合成图曾是这种），
+ * 图片全挂时 waitForPrintRender 会报「图片没有加载成功」并把打印停掉；
+ * 文件源 + data:/http: 图片没有这个跨源问题，也不受 data: URL 长度上限约束。
  */
 ipcMain.handle('print-document', async (event, payload) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) {
@@ -111,6 +139,7 @@ ipcMain.handle('print-document', async (event, payload) => {
   const silent = !!options.silent;
 
   let printWindow = null;
+  let tmpDir = '';
   try {
     printWindow = new BrowserWindow({
       width: 820,
@@ -127,7 +156,10 @@ ipcMain.handle('print-document', async (event, payload) => {
         backgroundThrottling: false,
       },
     });
-    await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antbox-print-'));
+    const tmpFile = path.join(tmpDir, 'print.html');
+    fs.writeFileSync(tmpFile, html, 'utf8');
+    await printWindow.loadFile(tmpFile);
     const rendered = await waitForPrintRender(printWindow.webContents);
     if (!rendered || rendered.images === 0) return { ok: false, error: '打印文档里没有可打印的页面' };
     if (rendered.failed.length > 0) {
@@ -141,7 +173,7 @@ ipcMain.handle('print-document', async (event, payload) => {
       color: options.color !== false,
       margins: { marginType: 'none' },
       landscape: !!options.landscape,
-      pageSize: options.paper === 'letter' ? 'Letter' : 'A4',
+      pageSize: electronPageSize(options),
       copies,
       collate: copies > 1,
       duplexMode: ['simplex', 'shortEdge', 'longEdge'].includes(options.duplexMode) ? options.duplexMode : 'simplex',
@@ -170,6 +202,7 @@ ipcMain.handle('print-document', async (event, payload) => {
   } catch (error) {
     return { ok: false, error: `打印失败：${error && error.message ? error.message : error}` };
   } finally {
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     if (printWindow && !printWindow.isDestroyed()) printWindow.destroy();
   }
 });
