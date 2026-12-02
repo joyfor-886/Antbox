@@ -30,6 +30,8 @@ export type RecentBatch = {
 
 const KEY = "ant:toolbox:recent-batches:v1"
 const LIMIT = 10
+const QUOTA_NOTE = "本机存储已满：新批次只在本次打开期间有效，关掉就会丢"
+
 
 // ── 存储（坏 JSON / 字段对不上整条丢弃，沿用 storage.ts 风格）────────────────
 function sanitizeRecord(value: unknown): RecentBatch | null {
@@ -72,20 +74,25 @@ function load(): RecentBatch[] {
   }
 }
 
-function save(list: RecentBatch[]): void {
+function save(list: RecentBatch[]): string | null {
   try {
     window.localStorage.setItem(KEY, JSON.stringify(list))
+    return null
   } catch {
-    // 存储不可用：本轮会话内记录仍有效。
+    // 存储不可用：本轮会话内记录仍有效，但必须让用户看见「这次没存上」。
+    return QUOTA_NOTE
   }
 }
 
 // ── 极简外部 store（BatchRecorder 写，侧栏订阅）─────────────────────────────
-let records: RecentBatch[] = load()
+// 快照形状 { records, storageNote }：storageNote 让「配额写失败」能驱动重渲染
+// （只靠 records 同一引用的话 React 会 bail out，失败提示永远不出现）。
+type RecentState = { records: RecentBatch[]; storageNote: string | null }
+let state: RecentState = { records: load(), storageNote: null }
 const listeners = new Set<() => void>()
 
 function emit(): void {
-  save(records)
+  state = { records: state.records, storageNote: save(state.records) }
   listeners.forEach((l) => l())
 }
 
@@ -95,14 +102,18 @@ export function subscribeRecentBatches(cb: () => void): () => void {
 }
 
 export function getRecentBatches(): RecentBatch[] {
-  return records
+  return state.records
+}
+
+function getRecentState(): RecentState {
+  return state
 }
 
 /** 删除一条最近批次记录（只删记录，不动当前工作区）。越界/重复删是幂等的。 */
 export function removeRecentBatch(id: string): void {
-  const next = records.filter((r) => r.id !== id)
-  if (next.length === records.length) return
-  records = next
+  const next = state.records.filter((r) => r.id !== id)
+  if (next.length === state.records.length) return
+  state = { ...state, records: next }
   emit()
 }
 
@@ -120,16 +131,14 @@ function itemCountOf(payload: IdphotoBatchSnapshot | ImageFixBatchSnapshot): num
 function upsertRecord(batch: RecentBatch): void {
   const firstUid = firstUidOf(batch.payload)
   const same = firstUid != null
-    ? records.find((r) => r.module === batch.module && firstUidOf(r.payload) === firstUid)
+    ? state.records.find((r) => r.module === batch.module && firstUidOf(r.payload) === firstUid)
     : undefined
-  if (same) {
-    records = records.map((r) => (r === same
+  const records = same
+    ? state.records.map((r) => (r === same
       ? { ...batch, id: same.id, startedAt: same.startedAt }
       : r))
-  } else {
-    records.unshift(batch)
-  }
-  records = records.slice(0, LIMIT)
+    : [batch, ...state.records]
+  state = { ...state, records: records.slice(0, LIMIT) }
   emit()
 }
 
@@ -205,7 +214,7 @@ function relativeTime(ts: number): string {
 
 /** 侧栏「最近批次」数据 + 恢复动作。 */
 export function useRecentBatches() {
-  const recordsNow = useSyncExternalStore(subscribeRecentBatches, getRecentBatches)
+  const stateNow = useSyncExternalStore(subscribeRecentBatches, getRecentState)
   const navigate = useNavigate()
   const idphoto = useIdphotoWorkspaceContext()
   const imagefix = useImageFixWorkspaceContext()
@@ -225,7 +234,8 @@ export function useRecentBatches() {
   }, [])
 
   return {
-    records: recordsNow.slice(0, 6),
+    records: stateNow.records.slice(0, 6),
+    storageNote: stateNow.storageNote,
     relativeTime,
     restore,
     remove,

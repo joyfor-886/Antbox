@@ -135,7 +135,7 @@ function LaunchButton({
 
 export function HomePage() {
   const navigate = useNavigate()
-  const { records, relativeTime, restore } = useRecentBatches()
+  const { records, storageNote, relativeTime, restore } = useRecentBatches()
   const [online, setOnline] = useState<boolean | null>(null)
   const [probing, setProbing] = useState(false)
   const [report, setReport] = useState<HomeStatusReport | null>(null)
@@ -464,6 +464,7 @@ export function HomePage() {
         </section>
 
         <section className="ab-home-recent" aria-label="最近批次">
+          {storageNote ? <p className="recent-storage-note" role="status">{storageNote}</p> : null}
           <header className="ab-home-recent-head">
             <h2>最近批次</h2>
             <span>{records.length ? `${records.length} 条` : ""}</span>

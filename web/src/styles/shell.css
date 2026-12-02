@@ -2672,6 +2672,12 @@ html.is-antbox-desktop .ab-scope .sidebar .side-brand button {
 .ab-scope .ab-id-upload-note { color: var(--muted); }
 .ab-scope .side-label,
 .ab-scope .statusbar { font-size: 12px; }
+/* 最近批次写不进 localStorage 时的可见提示（配额满不静默） */
+.ab-scope .recent-storage-note {
+  margin: 0 2px 6px;
+  font-size: 12px;
+  color: var(--coral-text);
+}
 .ab-scope .hello { font-size: var(--ui-text-2xs); }
 .ab-scope .side-count { font-size: var(--ui-text-2xs); }
 .ab-scope .insp-kicker { font-size: 12px; }

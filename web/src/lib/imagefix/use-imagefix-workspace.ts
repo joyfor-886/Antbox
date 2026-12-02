@@ -1835,6 +1835,24 @@ export function useImageFixWorkspace() {
   }, [discardRemovalHistory])
 
   // ── 最近批次快照（清空与路由切走共用）─────────────────────────────────────
+/**
+ * 最近批次快照只存句柄与设置：剥掉各层的预览（previewUrl 是 data URL）与
+ * beforeUrl（objectURL）。留着它们会把 localStorage 配额吃掉，写失败还会被
+ * 静默吞掉——历史整条消失。恢复时列表用 `localUrl`/句柄出的底图回显，
+ * 成品叠层在重新处理后自然回来。
+ */
+function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
+  const strip = <T extends { previewUrl?: string; beforeUrl?: string }>(layer: T): T =>
+    ({ ...layer, previewUrl: undefined, beforeUrl: undefined })
+  return {
+    ...art,
+    previewUrl: undefined,
+    dewarped: art.dewarped ? strip(art.dewarped) : art.dewarped,
+    enhanced: art.enhanced ? strip(art.enhanced) : art.enhanced,
+    erased: art.erased ? strip(art.erased) : art.erased,
+  }
+}
+
   const buildSnapshot = useCallback((): ImageFixBatchSnapshot => {
     const list = orderedPages()
     const signature = [
@@ -1866,7 +1884,7 @@ export function useImageFixWorkspace() {
         flags: p.flags,
         reason: p.reason,
         needsReview: p.needsReview,
-        rectified: p.rectified ?? null,
+        rectified: p.rectified ? snapshotArtifact(p.rectified) : null,
         blank: p.blank ?? null,
         flipped: p.flipped,
         orientation: p.orientation ?? null,

@@ -96,13 +96,14 @@ function CompactHistory() {
 }
 
 function RecentBatches() {
-  const { records, relativeTime, restore, remove } = useRecentBatches()
+  const { records, storageNote, relativeTime, restore, remove } = useRecentBatches()
   return (
     <>
       <div className="side-head">
         <span className="side-label">最近批次</span>
         <span className="side-count">{records.length}</span>
       </div>
+      {storageNote ? <p className="recent-storage-note" role="status">{storageNote}</p> : null}
       <div className="recent-list">
         {records.length === 0 ? (
           <div className="recent-empty">还没有最近批次</div>
