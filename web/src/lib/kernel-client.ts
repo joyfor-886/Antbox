@@ -103,6 +103,8 @@ export type KernelWeightRow = {
 
 export type KernelStatusReport = {
   ok: boolean;
+  /** 内核自检无故障**且**必装权重齐全（缺件不算故障但也不算齐活；旧内核无此字段）。 */
+  ready?: boolean;
   kernel: { version: string; python?: string; frozen?: boolean };
   weights: KernelWeightRow[];
   /** inference.status().plan —— provider 探测与降级说明。 */

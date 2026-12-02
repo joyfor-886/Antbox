@@ -105,6 +105,9 @@ def status_report(prefer: str | None = None, *, serving: dict | None = None,
     plan = (inference_status.get("plan") or {})
     return {
         "ok": not problems,
+        # ok 只表达「内核自检没报故障」（兼容既有消费方）；必装权重缺失属于
+        # 「装机没配全」——不是故障，但也不能算齐活，由 ready 单独如实回答。
+        "ready": not problems and not missing,
         "kernel": {"version": KERNEL_VERSION, "python": sys.version.split()[0],
                    "machine": platform.platform(), "frozen": paths.IS_FROZEN,
                    "process": "anttoolbox-kernel"},

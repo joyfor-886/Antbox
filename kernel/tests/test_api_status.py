@@ -44,6 +44,25 @@ def test_missing_weight_names_the_place_not_an_exception(report):
         assert "traceback" not in json.dumps(row)
 
 
+def test_ready_distinguishes_broken_kernel_from_incomplete_install(tmp_path, monkeypatch):
+    """`ok` 只说「自检没报故障」，必装权重缺失也要体现在 `ready` 上。
+
+    原实现里 missing 只算出来、从不影响 ok —— 一台连 modnet 都没装的机器
+    也回 ok:true，把「装机没配全」报成健康（与 §4.3 意图相反）。
+    兼容策略：ok 语义不动（既有消费方），新增 ready = ok 且无缺件。
+    """
+    from kernel.shared import paths as paths_mod
+
+    fake = [{"module": "idphoto", "weight": "modnet.onnx", "ready": False,
+             "optional": False, "put_it_at": "kernel/models/idphoto", "why": "test"}]
+    monkeypatch.setattr(paths_mod, "weights_status", lambda: fake)
+    rep = handlers.status_report(staging=Staging(tmp_path))
+    assert rep["ok"] is True, "缺件不是故障，ok 不应翻转（兼容既有消费方）"
+    assert rep["missing"], "必装缺失必须如实进 missing"
+    assert rep["ready"] is False, "缺件时不许说齐活"
+    assert rep["ready"] == (rep["ok"] and not rep["missing"])
+
+
 def test_blocked_cloud_provider_is_not_reported_as_degradation(report):
     """屏蔽 Azure EP 是**正常的安全状态**，不是降级。
 
