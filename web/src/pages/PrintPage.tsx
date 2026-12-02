@@ -354,6 +354,19 @@ export function PrintPage() {
     return false
   }
 
+  /**
+   * 自定义纸张的输入要与应用值一致：越界/清空在失焦时收敛并写回，
+   * 否则输入框显示 5000、版面却按 1000 排（或清空后显示 0、实际 50）——静默背离。
+   */
+  const commitPaperDim = (key: "paperWmm" | "paperHmm") => {
+    const raw = ws.settings[key]
+    const fallback = key === "paperWmm" ? 210 : 297
+    const next = Number.isFinite(raw) && raw > 0
+      ? Math.round(Math.max(CUSTOM_PAPER_MIN_MM, Math.min(CUSTOM_PAPER_MAX_MM, raw)))
+      : fallback
+    if (next !== raw) ws.setSettings({ ...ws.settings, [key]: next })
+  }
+
   const handleExport = () => {
     setOutputError("")
     if (ready === 0) {
@@ -888,6 +901,7 @@ export function PrintPage() {
                       min={CUSTOM_PAPER_MIN_MM} max={CUSTOM_PAPER_MAX_MM} step={1}
                       value={ws.settings.paperWmm}
                       onChange={(e) => ws.setSettings({ ...ws.settings, paperWmm: Number(e.target.value) })}
+                      onBlur={() => commitPaperDim("paperWmm")}
                     />
                     <i>×</i>
                     <input
@@ -895,6 +909,7 @@ export function PrintPage() {
                       min={CUSTOM_PAPER_MIN_MM} max={CUSTOM_PAPER_MAX_MM} step={1}
                       value={ws.settings.paperHmm}
                       onChange={(e) => ws.setSettings({ ...ws.settings, paperHmm: Number(e.target.value) })}
+                      onBlur={() => commitPaperDim("paperHmm")}
                     />
                     <em>mm</em>
                   </span>
