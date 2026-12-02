@@ -261,6 +261,7 @@ class Staging:
         """删过期对象。`all_=True` 是「一键彻底删除」（§7：原图与中间产物必须可彻底删）。"""
         removed = 0
         freed = 0
+        orphans = 0
         now = time.time()
         with self._lock:
             for meta_file in sorted(self.root.glob("*.json")):
@@ -281,8 +282,34 @@ class Staging:
                     meta_file.unlink(missing_ok=True)
                     self._index.pop(digest, None)
                     self._persisted_at.pop(digest, None)
+            # 二遍：无 meta 的数据文件与陈旧 .tmp（写盘后崩溃、旧版本 _drop 的孤儿）。
+            # 这类文件没有任何句柄能指到，留着就是永久残留；不随 all_ 开关，扫到即删。
+            for p in sorted(self.root.iterdir()):
+                if not p.is_file() or p.suffix == ".json":
+                    continue
+                name = p.name
+                if name.startswith(".") and name.endswith(".tmp"):
+                    try:
+                        if now - p.stat().st_mtime > 3600:   # 1h 内可能是别人正在写的临时文件
+                            p.unlink(missing_ok=True)
+                            orphans += 1
+                    except OSError:
+                        pass
+                    continue
+                m = HANDLE_RE.match(name.split(".", 1)[0])
+                if not m:
+                    continue
+                digest = m.group(1)
+                if digest in self._index or self._meta_path(digest).exists():
+                    continue
+                try:
+                    freed += p.stat().st_size
+                except OSError:
+                    pass
+                p.unlink(missing_ok=True)
+                orphans += 1
         self._dropped += removed
-        return {"removed": removed, "freed_bytes": freed, "all": all_, "at": now}
+        return {"removed": removed, "freed_bytes": freed, "orphans": orphans, "all": all_, "at": now}
 
     def purge(self) -> dict:
         return self.sweep(all_=True)
@@ -377,10 +404,11 @@ class Staging:
 
     def _drop(self, digest: str) -> None:
         with self._lock:
-            found = self._locate(digest)
-            if found:
-                found.unlink(missing_ok=True)
-            self._meta_path(digest).unlink(missing_ok=True)
+            # 同一份字节换扩展名再传会落多个数据文件；释放/过期必须删**全后缀**。
+            # 只删 _locate() 返回的第一个，meta 一删，其余文件就成了 sweep（按 *.json
+            # 遍历）永远看不到的孤儿 —— §7「一键彻底删除」会静默漏删。
+            for p in sorted(self.root.glob(f"{digest}.*")):
+                p.unlink(missing_ok=True)
             self._index.pop(digest, None)
             self._persisted_at.pop(digest, None)
             self._dropped += 1

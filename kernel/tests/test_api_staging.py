@@ -6,6 +6,7 @@ A4@300dpi 单页原始 RGB 24.89MB、base64 ≈1.5MB，20 页内联就是 30MB �
 """
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -246,6 +247,39 @@ def test_sweep_removes_all_files_of_same_digest(tmp_path):
     assert len(list(st.root.iterdir())) >= 3                 # bin + 两个后缀 + 1 meta
     st.sweep(all_=True)
     assert list(st.root.iterdir()) == [], "sweep 后不该有残留文件"
+
+
+def test_release_removes_every_suffix_of_digest(tmp_path):
+    """释放句柄必须删同 digest 的全部后缀。原实现只删 _locate() 的第一个，
+    meta 一删，第二个数据文件就成 sweep 永远看不到的孤儿（§7 彻底删除漏删）。"""
+    st = Staging(tmp_path / "st", ttl=60)
+    data = b"same bytes"
+    stored = st.put(data, filename="a.jpg", mime="image/jpeg", module="imagefix",
+                    kind=staging_mod.KIND_SOURCE)
+    st.put(data, filename="a.png", mime="image/png", module="imagefix",
+           kind=staging_mod.KIND_SOURCE)
+    assert len(list(st.root.iterdir())) >= 3
+    assert st.release(stored.id) is True
+    assert list(st.root.iterdir()) == [], "释放后不该有残留文件"
+
+
+def test_sweep_collects_orphan_data_and_stale_tmp(tmp_path):
+    """崩溃窗口/旧版本留下的无 meta 数据文件与陈旧 .tmp 必须在 sweep 的第二遍清掉。"""
+    st = Staging(tmp_path / "st", ttl=60)
+    digest = "a" * 64
+    orphan = st.root / f"{digest}.jpg"
+    orphan.write_bytes(b"orphan-bytes")
+    stale_tmp = st.root / f".{digest}.x1.tmp"
+    stale_tmp.write_bytes(b"tmp")
+    old = 2 * 3600
+    os.utime(stale_tmp, (time.time() - old, time.time() - old))
+    fresh_tmp = st.root / f".{digest}.x2.tmp"
+    fresh_tmp.write_bytes(b"tmp")                            # 1h 内视作正在写，不清
+    result = st.sweep()                                      # 不必 all_：孤儿没有句柄能指到
+    assert not orphan.exists(), "无 meta 的数据文件必须被清掉"
+    assert not stale_tmp.exists(), "陈旧 .tmp 必须被清掉"
+    assert fresh_tmp.exists(), "新 .tmp 不该被清"
+    assert result["orphans"] >= 2
 
 
 def test_staging_total_objects_capped(tmp_path):
