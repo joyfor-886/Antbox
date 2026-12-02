@@ -9,6 +9,7 @@ onnxruntime。权重目录由内核的 kernel.shared.paths 给：开发态是 ke
 打包版统一是 exe 旁的 models\。
 """
 
+import os
 import shutil
 from pathlib import Path
 
@@ -34,8 +35,21 @@ inference.register_cache_reset(_reset_matting_caches)
 
 # ---------- rembg 系 ----------
 
+def _align_u2net_home(name):
+    """rembg 只认 U2NET_HOME（缺省 ~/.u2net），与内核查找链不是同一套；
+    守卫按内核链放行后，这里把权重实际所在目录交给 rembg，
+    否则开发态会出现「守卫说在位、rembg 却去 HuggingFace 自行下载」（§7 外发红线）。
+    打包态 paths.py 顶层已设 U2NET_HOME，不覆盖。"""
+    if os.environ.get("U2NET_HOME"):
+        return
+    w = paths.weight_path(f"{name}.onnx", "idphoto")
+    if w is not None:
+        os.environ.setdefault("U2NET_HOME", str(w.parent))
+
+
 def _rembg_runner(name):
     from rembg import new_session, remove
+    _align_u2net_home(name)
 
     def run(rgb, post=False):
         sess = _REMBG_CACHE.get(name) or _REMBG_CACHE.setdefault(name, new_session(name))

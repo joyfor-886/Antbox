@@ -19,6 +19,7 @@
 import ast
 import difflib
 import importlib
+import os
 import sys
 from pathlib import Path
 
@@ -34,6 +35,7 @@ MODULE_NAMES = ("matting", "face", "blur_check", "swap_bg")
 ALLOWED_TOP_LEVEL_DEPS = {
     "numpy", "PIL", "cv2", "onnxruntime", "rembg", "shutil", "pathlib", "json",
     "argparse", "sys", "dataclasses", "datetime", "kernel", "itertools", "io",
+    "os",      # matting: 把 U2NET_HOME 指到内核找到的权重目录（rembg 目录对齐，§7）
     "piexif",  # 只在 swap_bg.stamp_exif() 里可选使用，缺了只打印提示、不报错
 }
 UI_MODULES = {"PySide6", "PySide2", "PyQt5", "PyQt6", "qtpy", "tkinter"}
@@ -83,6 +85,19 @@ EXPECTED_DIFF = {
             "_REMBG_CACHE.clear()",
             "_ORT_CACHE.clear()",
             "inference.register_cache_reset(_reset_matting_caches)",
+    # rembg 目录对齐：把内核查找链找到的权重目录交给只认 U2NET_HOME 的 rembg（§7 外发红线）
+            "import os",
+            "def _align_u2net_home(name):",
+            '"""rembg 只认 U2NET_HOME（缺省 ~/.u2net），与内核查找链不是同一套；',
+            "守卫按内核链放行后，这里把权重实际所在目录交给 rembg，",
+            "否则开发态会出现「守卫说在位、rembg 却去 HuggingFace 自行下载」（§7 外发红线）。",
+            '打包态 paths.py 顶层已设 U2NET_HOME，不覆盖。"""',
+            'if os.environ.get("U2NET_HOME"):',
+            "return",
+            'w = paths.weight_path(f"{name}.onnx", "idphoto")',
+            "if w is not None:",
+            'os.environ.setdefault("U2NET_HOME", str(w.parent))',
+            "_align_u2net_home(name)",
         },
     },
     "face.py": {
@@ -182,6 +197,32 @@ def test_module_lives_in_kernel_and_imports_cleanly(name):
     mod = importlib.import_module(f"kernel.engine.idphoto.{name}")
     assert mod.__name__ == f"kernel.engine.idphoto.{name}"
     assert Path(mod.__file__).resolve().parent == ENGINE_DIR.resolve()
+
+
+def test_rembg_home_aligned_to_kernel_weight_dir(tmp_path, monkeypatch):
+    """守卫按内核查找链放行，rembg 却只认 U2NET_HOME；不对齐就会「守卫说在位、
+    rembg 去 HuggingFace 自行下载」（§7 外发红线）。"""
+    w = tmp_path / "birefnet-general-lite.onnx"
+    w.write_bytes(b"x")
+    monkeypatch.delenv("U2NET_HOME", raising=False)
+    monkeypatch.setattr(matting.paths, "weight_path", lambda name, module: w)
+    matting._align_u2net_home("birefnet-general-lite")
+    assert os.environ.get("U2NET_HOME") == str(tmp_path)   # teardown 由 monkeypatch.delenv 还原
+
+
+def test_rembg_home_respects_explicit_env(tmp_path, monkeypatch):
+    custom = str(tmp_path / "custom")
+    monkeypatch.setenv("U2NET_HOME", custom)
+    monkeypatch.setattr(matting.paths, "weight_path", lambda name, module: tmp_path / f"{name}")
+    matting._align_u2net_home("birefnet-general-lite")
+    assert os.environ["U2NET_HOME"] == custom
+
+
+def test_rembg_home_untouched_when_weight_missing(monkeypatch):
+    monkeypatch.delenv("U2NET_HOME", raising=False)
+    monkeypatch.setattr(matting.paths, "weight_path", lambda name, module: None)
+    matting._align_u2net_home("birefnet-general-lite")
+    assert "U2NET_HOME" not in os.environ
 
 
 @pytest.mark.parametrize("name", MODULE_NAMES)
