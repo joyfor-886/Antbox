@@ -44,8 +44,8 @@ UI_MODULES = {"PySide6", "PySide2", "PyQt5", "PyQt6", "qtpy", "tkinter"}
 FROZEN_SRC = Path(__file__).resolve().parent / "baselines" / "source-v9-algo-freeze"
 
 # 「只搬不改」白名单：源侧被删掉的行 / 内核侧新增的行（去掉缩进后比对）。
-# 全部落在两类：import 行、权重目录寻址。算法本体（数值逻辑、阈值、输入尺寸、
-# 量化方式、注释里的实测数据）一行都不在这里。
+# 全部落在三类：import 行、权重目录寻址、会话缓存失效登记（卸载模型前统一清会话）。
+# 算法本体（数值逻辑、阈值、输入尺寸、量化方式、注释里的实测数据）一行都不在这里。
 EXPECTED_DIFF = {
     "matting.py": {
         "removed": {
@@ -78,6 +78,11 @@ EXPECTED_DIFF = {
             'for suffix in (".onnx", ".tflite"):',
             'p = paths.weight_path(f"{model}{suffix}", "idphoto")',
             "if p is not None:",
+    # 会话缓存失效登记：卸载/覆盖模型前统一清空的钩子（model_registry → inference.reset_all_caches）
+            "def _reset_matting_caches() -> None:",
+            "_REMBG_CACHE.clear()",
+            "_ORT_CACHE.clear()",
+            "inference.register_cache_reset(_reset_matting_caches)",
         },
     },
     "face.py": {

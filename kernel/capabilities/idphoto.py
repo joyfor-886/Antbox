@@ -42,6 +42,14 @@ _ONNX_SESSIONS: dict[tuple[str, int, str], object] = {}
 _ONNX_LOCK = threading.Lock()
 _ONNX_VERIFIED: set[tuple[str, int, str]] = set()
 
+
+def _reset_onnx_sessions() -> None:
+    with _ONNX_LOCK:
+        _ONNX_SESSIONS.clear()
+
+
+inference.register_cache_reset(_reset_onnx_sessions)
+
 MODEL_DEFAULT = "modnet"
 
 # 抠图模型 → 权重文件名。birefnet 走 rembg 的 ~/.u2net 目录，**权重不在位时必须当场拒**：

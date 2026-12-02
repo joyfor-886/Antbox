@@ -24,6 +24,14 @@ _REMBG_CACHE = {}
 _ORT_CACHE = {}
 
 
+def _reset_matting_caches() -> None:
+    _REMBG_CACHE.clear()
+    _ORT_CACHE.clear()
+
+
+inference.register_cache_reset(_reset_matting_caches)
+
+
 # ---------- rembg 系 ----------
 
 def _rembg_runner(name):

@@ -200,6 +200,28 @@ def reset_cache() -> None:
         _SESSIONS.clear()
 
 
+# 各引擎自持的会话/模型缓存（idphoto._ONNX_SESSIONS、geometry 的 UVDoc/网格、
+# matting 的 rembg/ORT……）在 import 时把「清空函数」注册到这里。
+# 卸载/覆盖模型前必须统一失效：Windows 上 ORT 会话仍持有 .onnx 时，
+# rmtree / os.replace 会抛 PermissionError（500），顺序反了卸载必挂。
+_RESETTERS: list = []
+
+
+def register_cache_reset(fn) -> None:
+    if fn not in _RESETTERS:
+        _RESETTERS.append(fn)
+
+
+def reset_all_caches() -> None:
+    """清空本模块会话缓存，再下发到每个注册过的引擎缓存。"""
+    reset_cache()
+    for fn in list(_RESETTERS):
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 - 缓存清理失败不该挡住卸载本身
+            pass
+
+
 class WeightMissing(FileNotFoundError):
     """权重不在位。文案里必须带上「放哪儿」，让门店照着补文件就能跑。"""
 

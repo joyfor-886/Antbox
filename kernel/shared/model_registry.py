@@ -244,11 +244,23 @@ def _entry(model_id: str, catalog_file: Path | None = None) -> dict:
     raise KernelError("NOT_FOUND", f"模型目录里没有 {model_id!r}", retryable=False)
 
 
+def _replace_file(tmp: Path, dst: Path) -> None:
+    """落盘替换：Windows 上旧会话还持有目标文件时 os.replace 会抛 PermissionError，
+    归成带人话的错误，而不是一条裸 500。"""
+    try:
+        os.replace(tmp, dst)
+    except PermissionError as ex:
+        raise KernelError(
+            "INTERNAL_ERROR",
+            "模型文件仍被占用，安装没有完成。请重启工具箱后再试（旧的推理会话还没释放权重）",
+            retryable=True) from ex
+
+
 def _write_record(dir_: Path, record: dict) -> None:
     dir_.mkdir(parents=True, exist_ok=True)
     tmp = dir_ / ".model.json.tmp"
     tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2), "utf-8")
-    os.replace(tmp, dir_ / "model.json")
+    _replace_file(tmp, dir_ / "model.json")
 
 
 def install_catalog(model_id: str, filename: str, data: bytes,
@@ -296,7 +308,7 @@ def install_catalog(model_id: str, filename: str, data: bytes,
         stored_name = expected_name
         tmp = dir_ / f".{stored_name}.tmp"
         tmp.write_bytes(data)
-        os.replace(tmp, dir_ / stored_name)
+        _replace_file(tmp, dir_ / stored_name)
         record = {
             "id": model_id,
             "name": entry.get("name") or model_id,
@@ -317,7 +329,7 @@ def install_catalog(model_id: str, filename: str, data: bytes,
         }
         _write_record(dir_, record)
         result = _public(record, dir_)
-    inference.reset_cache()
+    inference.reset_all_caches()   # 新旧文件都可能被旧会话持有，装完统一失效
     return result
 
 
@@ -424,7 +436,7 @@ def install_custom(name: str, filename: str, data: bytes, *, scale: int = 2,
         stored_name = "model.onnx"
         tmp = dir_ / f".{stored_name}.tmp"
         tmp.write_bytes(data)
-        os.replace(tmp, dir_ / stored_name)
+        _replace_file(tmp, dir_ / stored_name)
         record = {
             "id": model_id,
             "name": clean_name,
@@ -452,7 +464,7 @@ def install_custom(name: str, filename: str, data: bytes, *, scale: int = 2,
         }
         _write_record(dir_, record)
         result = _public(record, dir_)
-    inference.reset_cache()
+    inference.reset_all_caches()   # 新旧文件都可能被旧会话持有，装完统一失效
     return result
 
 
@@ -564,6 +576,16 @@ def remove(model_id: str) -> dict:
     if not dir_.is_dir():
         raise KernelError("NOT_FOUND", f"模型 {model_id!r} 还没安装", retryable=False)
     with _LOCK:
-        shutil.rmtree(dir_)
-    inference.reset_cache()
+        # 先让所有引擎会话缓存失效，再删文件。顺序反了在 Windows 上必挂：
+        # ORT 会话仍持有 .onnx 句柄时 rmtree 抛 PermissionError。
+        # 失效口是 inference.register_cache_reset 的注册表（本模块 _SESSIONS +
+        # idphoto._ONNX_SESSIONS + geometry 的 UVDoc/网格 + matting 的 rembg/ORT）。
+        inference.reset_all_caches()
+        try:
+            shutil.rmtree(dir_)
+        except PermissionError as ex:
+            raise KernelError(
+                "INTERNAL_ERROR",
+                "模型文件仍被占用，卸载没有完成。请重启工具箱后再卸载",
+                retryable=True) from ex
     return {"removed": model_id}

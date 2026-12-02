@@ -927,6 +927,15 @@ _UVDOC_LOCK = threading.Lock()
 FLAT_MAX_DISP_PX = 2.5         # 光栅格平均位移（输出像素）低于它 = 平纸，跳过拉直
 
 
+def _reset_geometry_caches() -> None:
+    with _UVDOC_LOCK:
+        _UVDOC_CACHE.clear()
+        _CUSTOM_GRID_CACHE.clear()
+
+
+inference.register_cache_reset(_reset_geometry_caches)
+
+
 def _uvdoc_onnx_path():
     """运行态权重：ONNX 优先；`.pkl` 只在开发机且装了 torch 时兜底。"""
     p = paths.weight_path(UVDOC_WEIGHT, MODULE)
