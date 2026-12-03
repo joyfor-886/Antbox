@@ -15,7 +15,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    strictPort: false,
+    // 与内核同一哲学：绑不上就明确失败，不静默换端口。
+    // 静默漂移会让 README/rules 写的 5173 和 `ui:audit` 的默认地址一起失效。
+    strictPort: true,
   },
   build: {
     target: 'esnext',
