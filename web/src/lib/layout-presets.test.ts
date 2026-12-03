@@ -28,20 +28,32 @@ test("11 种纸 × 7 种用途全矩阵：不抛错，mode 必是四个合法值
   }
 })
 
-test("4×6 + idphoto：impose、8 槽；A3 / SRA3 的大纸规则把槽位翻倍", () => {
+test("4×6 + idphoto：impose、8 槽；槽位不随纸张放大（大纸规则已撤销）", () => {
   assert.deepEqual(resolveLayout("4x6", "idphoto"), {
     mode: "impose", marginMm: 2, gapMm: 2, landscape: false, slots: 8,
   })
+  // 槽位是「新建作业的建议」，不是几何结果：A3 与 A4 给同一个值，
+  // 真几何由 IdPhotoSheet(1|4|8) / impose.ts(cols×rows) 各自决定。
   assert.deepEqual(resolveLayout("a3", "idphoto"), {
-    mode: "impose", marginMm: 2, gapMm: 2, landscape: false, slots: 16,
+    mode: "impose", marginMm: 2, gapMm: 2, landscape: false, slots: 8,
   })
-  // batch 的基准是 4 槽；A3 同样翻倍，A5 不翻。
   assert.deepEqual(resolveLayout("sra3", "batch"), {
-    mode: "impose", marginMm: 3, gapMm: 2, landscape: false, slots: 8,
+    mode: "impose", marginMm: 3, gapMm: 2, landscape: false, slots: 4,
   })
   assert.deepEqual(resolveLayout("a5", "batch"), {
     mode: "impose", marginMm: 3, gapMm: 2, landscape: false, slots: 4,
   })
+})
+
+test("槽位建议必须是 IdPhotoSheet 的合法集合 1 | 4 | 8 的子集", () => {
+  const legal = new Set([1, 4, 8])
+  for (const paper of PAPER_CHOICES) {
+    const slots = resolveLayout(paper, "idphoto").slots
+    assert.ok(
+      slots === undefined || legal.has(slots),
+      `${paper}/idphoto 建议槽位 ${slots} 不是 SheetSlots 的合法值`,
+    )
+  }
 })
 
 test("A4 + pdf：page、3mm 边距、gap 0，且不带 slots 字段", () => {

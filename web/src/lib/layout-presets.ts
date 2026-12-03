@@ -7,6 +7,14 @@
  * 与 `PAPER_LAYOUT_OVERRIDES`（纸相关补丁），改口径只改表，不动函数体。
  *
  * 纯函数：不碰 React / DOM / 内核；未知用途一律兜底 page，绝不抛错。
+ *
+ * **`slots` 的边界（2026-12-03 核实）**：它只表示「新建作业时的槽位建议」，
+ * 不是几何结果，也**不随纸张放大**。两个真实消费方都不吃它：
+ *  - `web/src/ui/IdPhotoSheet.tsx` 的 `SheetSlots = 1 | 4 | 8` 是封闭联合，且画布
+ *    固定在 6 寸（1200×1800），与所选的 A3/SRA3 无关 —— 表里若按大纸翻倍给出 16，
+ *    对它是非法值；
+ *  - `web/src/lib/batch/impose.ts` 的槽位由 `cols × rows` 按纸/成品/边距/间隙实地算。
+ * 所以本表只给 4 / 8 这类合法建议值，消费方必须自行夹到自己的合法集合。
  */
 import type { PaperPreset } from "@/lib/paper-catalog"
 import type { PrintItemSource, PrintJobMode } from "@/lib/print-types"
@@ -54,8 +62,6 @@ const FALLBACK_DEFAULTS: LayoutDefaults = PAGE_DEFAULTS
 type PresetPatch = {
   marginMm?: number
   gapMm?: number
-  /** impose 槽位倍数：大纸一版铺得下双倍。 */
-  slotsMultiplier?: number
 }
 
 /**
@@ -68,8 +74,6 @@ type PresetPatch = {
 export const PAPER_LAYOUT_OVERRIDES: Partial<
   Record<PaperPreset, Partial<Record<PrintJobMode, PresetPatch>>>
 > = {
-  a3: { impose: { slotsMultiplier: 2 } },
-  sra3: { impose: { slotsMultiplier: 2 } },
   a6: { page: { marginMm: 2 } },
   b6: { page: { marginMm: 2 } },
   "4x6": { page: { marginMm: 2 } },
@@ -84,15 +88,13 @@ export const PAPER_LAYOUT_OVERRIDES: Partial<
 export function resolveLayout(paper: PaperPreset, purpose: PrintItemSource): LayoutPreset {
   const base = LAYOUT_DEFAULTS[purpose] ?? FALLBACK_DEFAULTS
   const patch = PAPER_LAYOUT_OVERRIDES[paper]?.[base.mode]
-  const slots =
-    base.slots === undefined ? undefined : base.slots * (patch?.slotsMultiplier ?? 1)
   const preset: LayoutPreset = {
     mode: base.mode,
     marginMm: patch?.marginMm ?? base.marginMm,
     gapMm: patch?.gapMm ?? base.gapMm,
     landscape: false,
   }
-  return slots === undefined ? preset : { ...preset, slots }
+  return base.slots === undefined ? preset : { ...preset, slots: base.slots }
 }
 
 /**
