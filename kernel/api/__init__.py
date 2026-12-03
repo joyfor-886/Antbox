@@ -18,5 +18,6 @@ fastapi/flask/uvicorn 一律不引。内核不得 import 任何 UI 框架。
 """
 
 KERNEL_API_ROUTES = ("GET /api/status", "POST /api/images", "POST /api/v1/tasks",
+                     "POST /api/staging/purge",
                      "GET /api/models", "POST /api/models/install",
                      "POST /api/models/remove", "GET /api/staged/<sha256>")

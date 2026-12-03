@@ -264,6 +264,34 @@ def test_staged_route_is_advertised():
     assert "GET /api/staged/<sha256>" in server.KERNEL_API_ROUTES
 
 
+def test_staging_purge_route_deletes_unexpired_objects(live):
+    """POST /api/staging/purge = 「一键清空今日客户文件」的内核一半（§5.3）。
+
+    不能只清过期对象：用户点清场时，900s 内还活着的客片也必须物理删掉。
+    """
+    base, st, _srv = live
+    stored = _put(st)
+    assert stored.path.exists()
+
+    status, _headers, body = request(f"{base}/api/staging/purge", b"")
+    assert status == 200
+    payload = json.loads(body)
+    assert payload["ok"] is True
+    assert payload["data"]["purged"]["removed"] == 1
+    assert payload["data"]["purged"]["all"] is True
+    assert st.info()["live_objects"] == 0
+    assert not stored.path.exists()
+
+    # 清场后再取同一个句柄：走 200 信封的 HANDLE_NOT_FOUND，页面才知道要重新上传。
+    status, _h, body = get(f"{base}/api/staged/{stored.id}")
+    assert status == 200
+    assert json.loads(body)["error"]["code"] == "HANDLE_NOT_FOUND"
+
+
+def test_staging_purge_is_in_the_advertised_routes():
+    assert "POST /api/staging/purge" in server.KERNEL_API_ROUTES
+
+
 def test_staged_get_returns_the_bytes_verbatim(live):
     base, st, _srv = live
     stored = _put(st)

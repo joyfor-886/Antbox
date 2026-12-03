@@ -202,6 +202,11 @@
 }
 .ab-scope .print-main .print-back { color: var(--ink-2); }
 .ab-scope .print-actions .btn-secondary { color: var(--ink-2); font-weight: 500; }
+.ab-scope .print-actions .btn-secondary.is-armed {
+  border-color: var(--coral);
+  background: var(--coral-bg);
+  color: var(--coral-text);
+}
 .ab-scope .print-warning { flex: none; }
 /* 纸张编辑器 */
 .ab-scope .ab-edit-stage {
@@ -1622,6 +1627,7 @@
 .ab-scope .ab-idle-icon .ic { width: 28px; height: 28px; }
 .ab-scope .ab-idle-card h2 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 600; color: var(--ink); }
 .ab-scope .ab-idle-card p { margin: 0; font-size: var(--ui-text-md); line-height: 1.5; color: var(--muted); }
+.ab-scope .ab-idle-card p.ab-idle-note { font-size: 12px; line-height: 1.45; color: var(--muted); opacity: .82; }
 .ab-scope .ab-idle-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--ui-space-2); margin-top: var(--ui-space-1); }
 .ab-scope .ab-idle-actions .btn-confirm { width: auto; min-width: 132px; height: 40px; padding: 0 20px; font-size: var(--ui-text-md); }
 .ab-scope .ab-idle-folder {

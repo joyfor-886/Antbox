@@ -2,7 +2,7 @@
  * 首页 → 工作面的内存交接：File[] 只在本会话内存里停留一次，
  * 目标页面 mount 后取走并走各自的导入函数；不落 localStorage。
  */
-export type PendingModule = "imagefix" | "idphoto" | "batch"
+export type PendingModule = "imagefix" | "idphoto" | "batch" | "print"
 
 const staged = new Map<PendingModule, File[]>()
 

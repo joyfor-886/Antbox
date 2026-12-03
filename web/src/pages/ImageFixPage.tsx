@@ -807,6 +807,7 @@ export function ImageFixPage() {
             <span className="ab-idle-icon"><Icon name="i-imagefix" /></span>
             <h2>拖入图片或文件夹</h2>
             <p>默认导入后自动找边；不需要矫正时，关掉「自动矫正」直接用原图。</p>
+            <p className="ab-idle-note">PDF 只读首页；多页 PDF 请先拆成图片再导入。</p>
             <div className="ab-idle-actions">
               <button className="btn-confirm" type="button" onClick={pick} disabled={offline}>
                 <Icon name="i-plus" /><span>选择照片</span>

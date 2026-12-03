@@ -11,10 +11,11 @@
  *     BG_GRADIENTS 与页面编辑类型一并迁到这里，避免页面 ↔ 容器互相 import 成环。
  *   - auto-prepare 泵（v2）：startPrepare + 泵 effect 都在容器里跑，切走后整批继续。
  */
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { kernelClient, kernelStagedUrl, probeStagedHandle } from "@/lib/kernel-client"
 import { useWorkface, type QueueItem } from "@/lib/workbench"
+import { registerWorkspaceReset } from "@/lib/workspace-reset"
 import { useSpecPicker } from "@/lib/idphoto/use-spec-picker"
 import { evaluateResult } from "@/lib/idphoto/framing"
 import type { IdphotoBatchSnapshot } from "@/lib/batch-snapshot"
@@ -726,6 +727,50 @@ export function useIdphotoWorkspace() {
     setUpscaleError(null)
     setGenError(null)
   }
+
+  /**
+   * 全局清场：打印中心删除 staging 成功后由登记处调用。
+   * 只清客户输入/产物与选择态；规格、模板、模型选择等用户偏好保留。
+   */
+  const clearWorkspace = useCallback(() => {
+    prepareGenRef.current += 1
+    prepareRunsRef.current.clear()
+    prepareActiveRef.current = 0
+    pendingEditsRef.current = {}
+    undoRef.current = []
+    redoRef.current = []
+    gestureBeforeRef.current = null
+    derivedSeedsRef.current.clear()
+    wb.clear()
+    setResults({})
+    setPreparing({})
+    setItemErrors({})
+    setBatchBusy(false)
+    setBatchDone(0)
+    setBatchTotal(0)
+    setSheetImages([])
+    setSheetView("single")
+    setShowResult(true)
+    setAdjustOpen(false)
+    setGenError(null)
+    setExporting(false)
+    setUpscaleBusy(false)
+    setUpscaleError(null)
+    setUpscaleView(null)
+    setUploadBusy(false)
+    setUploadNote(null)
+    setUploadWarn(false)
+    setSheetBusy(false)
+    setSheetPreviewBusy(false)
+    setDragging(false)
+    setSelectedUids([])
+    setFileFilter("all")
+    setClearArmed(false)
+    setDraggingUid(null)
+    setDropUid(null)
+  }, [wb.clear])
+
+  useEffect(() => registerWorkspaceReset(clearWorkspace), [clearWorkspace])
 
   return {
     // 容器本身

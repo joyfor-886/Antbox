@@ -4,7 +4,8 @@
  * 约定（用户已拍板）：
  *   - 会话内状态保持靠 App 级 workspace（use-idphoto-workspace / use-imagefix-workspace）；
  *     这里只做「显式可找回」的批次记录（清空找回、换规格找回、跨模块长会话降级）。
- *   - 快照只存元数据 + 句柄 + 设置（JSON 可序列化），不存像素/objectURL。
+ *   - localStorage 只存元数据白名单：文件名、句柄、rectified 一律不落盘；
+ *     内存态保留完整快照，刷新后只能显示「仅元数据，不可恢复」。
  *   - 句柄 900s TTL 过期后恢复降级：行保留元数据，提示重新导入。
  *   - 刷新后不自动恢复（需求边界），但记录本身在 localStorage 里留存。
  */
@@ -14,6 +15,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
 import { useIdphotoWorkspaceContext } from "@/lib/idphoto/idphoto-workspace-context"
 import type { ImageFixBatchSnapshot, IdphotoBatchSnapshot } from "@/lib/batch-snapshot"
+import { metadataTitle, sanitizePersistedPayload } from "@/lib/recent-batch-sanitize"
 
 export type { ImageFixBatchSnapshot, IdphotoBatchSnapshot }
 
@@ -26,6 +28,8 @@ export type RecentBatch = {
   recordedAt: number
   signature: string
   payload: IdphotoBatchSnapshot | ImageFixBatchSnapshot
+  /** 从 localStorage 读出的清洗记录：没有句柄/文件名，只能看元数据。 */
+  metadataOnly?: boolean
 }
 
 const KEY = "ant:toolbox:recent-batches:v1"
@@ -41,17 +45,39 @@ function sanitizeRecord(value: unknown): RecentBatch | null {
   // 旧记录把图片矫正记为 docscan；读取时迁移，不丢历史。
   const moduleRaw = v.module === "docscan" ? "imagefix" : v.module
   if (moduleRaw !== "idphoto" && moduleRaw !== "imagefix") return null
-  if (typeof v.title !== "string" || typeof v.signature !== "string") return null
-  const itemCount = typeof v.itemCount === "number" ? v.itemCount : 0
+  if (typeof v.signature !== "string") return null
   const startedAt = typeof v.startedAt === "number" ? v.startedAt : 0
   const recordedAt = typeof v.recordedAt === "number" ? v.recordedAt : 0
   const payload = typeof v.payload === "object" && v.payload !== null ? v.payload : null
   if (!payload) return null
+  const clean = sanitizePersistedPayload(moduleRaw, payload as IdphotoBatchSnapshot | ImageFixBatchSnapshot)
   return {
-    id: v.id, module: moduleRaw, title: v.title.startsWith("试卷扫描") ? `图片矫正${v.title.slice(4)}` : v.title, itemCount,
-    startedAt, recordedAt, signature: v.signature,
-    payload: payload as RecentBatch["payload"],
+    id: v.id,
+    module: moduleRaw,
+    title: metadataTitle(moduleRaw, clean),
+    itemCount: itemCountOf(clean),
+    startedAt,
+    recordedAt,
+    signature: v.signature,
+    payload: clean,
+    metadataOnly: true,
   }
+}
+
+function persisted(record: RecentBatch): RecentBatch {
+  const payload = sanitizePersistedPayload(record.module, record.payload)
+  return {
+    ...record,
+    title: metadataTitle(record.module, payload),
+    itemCount: itemCountOf(payload),
+    payload,
+    metadataOnly: true,
+  }
+}
+
+/** 只暴露给测试和存储层：真正写进 localStorage 的字符串必须经过白名单清洗。 */
+export function serializeRecentBatchesForStorage(list: RecentBatch[]): string {
+  return JSON.stringify(list.map(persisted))
 }
 
 function load(): RecentBatch[] {
@@ -76,7 +102,7 @@ function load(): RecentBatch[] {
 
 function save(list: RecentBatch[]): string | null {
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(list))
+    window.localStorage.setItem(KEY, serializeRecentBatchesForStorage(list))
     return null
   } catch {
     // 存储不可用：本轮会话内记录仍有效，但必须让用户看见「这次没存上」。
@@ -114,6 +140,12 @@ export function removeRecentBatch(id: string): void {
   const next = state.records.filter((r) => r.id !== id)
   if (next.length === state.records.length) return
   state = { ...state, records: next }
+  emit()
+}
+
+/** 全局清场：连最近一批一起清，避免「清了文件却还留着一批可恢复元数据」。 */
+export function clearRecentBatches(): void {
+  state = { records: [], storageNote: null }
   emit()
 }
 
@@ -220,10 +252,17 @@ export function useRecentBatches() {
   const imagefix = useImageFixWorkspaceContext()
 
   const restore = useCallback((record: RecentBatch) => {
+    // 刷新后读到的是清洗记录：没有句柄/文件名，不能假装还能恢复。
+    if (record.metadataOnly) return
+    // REVIEW-2026-12-03 P0-2：restoreBatch 是「就地替换」当前工作区，不是打开另一批。
+    // 覆写前先把当前非空工作区落成最近批次（recordBatchNow 按首项 uid 幂等去重），
+    // 否则店员点一下旧批就丢掉刚拖的四角/增强/擦除结果。
     if (record.module === "idphoto") {
+      if (idphoto.wb.items.length > 0) recordBatchNow("idphoto", idphoto.buildSnapshot())
       navigate("/toolbox/idphoto")
       void idphoto.restoreBatch(record.payload as IdphotoBatchSnapshot)
     } else {
+      if (imagefix.pages.length > 0) recordBatchNow("imagefix", imagefix.buildSnapshot())
       navigate("/toolbox/imagefix")
       void imagefix.restoreBatch(record.payload as ImageFixBatchSnapshot)
     }

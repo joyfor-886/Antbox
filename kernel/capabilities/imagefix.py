@@ -1182,8 +1182,20 @@ def _layout(input: dict) -> dict:
             f"scale 要在 {pdf.SCALE_MIN}–{pdf.SCALE_MAX} 之间（1 = 适应可印区，"
             f">1 是放大并裁边），收到 {scale}",
             retryable=False, details={"allowed": [pdf.SCALE_MIN, pdf.SCALE_MAX]})
+    orientation_raw = raw.get("orientation")
+    if orientation_raw is None:
+        # 兼容前端只发布尔值；缺省仍是 A4 竖版（旧行为）。
+        orientation_raw = "landscape" if raw.get("landscape") is True else "keep"
+    orientation = str(orientation_raw).strip().lower()
+    if orientation not in ("keep", "auto", "portrait", "landscape"):
+        raise KernelError(
+            "BAD_REQUEST",
+            "orientation 只能是 keep/auto/portrait/landscape，"
+            f"收到 {orientation_raw!r}",
+            retryable=False,
+            details={"allowed": ["keep", "auto", "portrait", "landscape"]})
     return {"paper": paper, "margin_mm": margin, "fit": fit, "scale": scale,
-            "filename": _safe_filename(raw.get("filename"))}
+            "orientation": orientation, "filename": _safe_filename(raw.get("filename"))}
 
 
 def _safe_filename(raw) -> str:
@@ -1218,6 +1230,7 @@ def export_pdf(ctx, input: dict) -> dict:
     layout = _layout(input)
     paper, margin_mm, fit = layout["paper"], layout["margin_mm"], layout["fit"]
     scale = layout["scale"]
+    orientation = layout["orientation"]
     filename = layout["filename"] or pdf.out_name("试卷", index=1)
 
     # dpi 按**源内容**算：stretch 只是把像素插值铺满，分辨率不会因为拉伸而变高。
@@ -1229,10 +1242,12 @@ def export_pdf(ctx, input: dict) -> dict:
         if fit == "stretch":
             import cv2 as _cv2
             cv2 = _cv2
-            box_w = pdf.page_px(paper, imageio.TARGET_DPI)[0] - 2 * pdf.margin_px(margin_mm,
-                                                                                 imageio.TARGET_DPI)
-            box_h = pdf.page_px(paper, imageio.TARGET_DPI)[1] - 2 * pdf.margin_px(margin_mm,
-                                                                                 imageio.TARGET_DPI)
+            # 横版导出必须用横版可印框；否则 stretch 先按竖版铺满、再被横版裁掉一圈。
+            landscape_box = orientation == "landscape"
+            box_w = pdf.page_px(paper, imageio.TARGET_DPI, landscape=landscape_box)[0] - 2 * pdf.margin_px(
+                margin_mm, imageio.TARGET_DPI)
+            box_h = pdf.page_px(paper, imageio.TARGET_DPI, landscape=landscape_box)[1] - 2 * pdf.margin_px(
+                margin_mm, imageio.TARGET_DPI)
         for i, stored in enumerate(stored_list):
             try:
                 r = imageio.open_image(stored.path)
@@ -1256,7 +1271,7 @@ def export_pdf(ctx, input: dict) -> dict:
     out_file = _tmp_path(".pdf")
     try:
         made = pdf.export(_iter_pages(), out_file, page=paper, dpi=imageio.TARGET_DPI,
-                          margin_mm=margin_mm, orientation="keep", title=filename,
+                          margin_mm=margin_mm, orientation=orientation, title=filename,
                           scale=scale)
         handle = ctx.put_artifact(out_file, filename=filename, mime="application/pdf",
                                   module=MODULE)
@@ -1274,7 +1289,7 @@ def export_pdf(ctx, input: dict) -> dict:
         "conservative_dpi": worst["conservative_dpi"],
         "printable_dpi": worst["printable_dpi"],
         "layout": {"paper": paper, "margin_mm": margin_mm, "fit": fit,
-                   "scale": scale, "dpi": imageio.TARGET_DPI},
+                   "scale": scale, "orientation": orientation, "dpi": imageio.TARGET_DPI},
         "limited_by_page": worst["page"],
         "pages_detail": per_page,
         "placements": made["placements"],
@@ -1293,11 +1308,81 @@ def export_pdf(ctx, input: dict) -> dict:
     return out
 
 
+# 产物上限是 128MiB（staging.MAX_ARTIFACT_BYTES）。PDF 壳还有 xref/对象字典等开销，
+# 所以给编码流留 8MiB 余量；超过就先尝试把线稿页转成照片编码，而不是等 put_artifact
+# 在最后一步才报「减少页数」——20 页实拍/扫描件正好会撞上这个边界（2026-12-03 实测
+# 20 页 A4@300dpi 真实图片无损输出 142.6MiB）。
+PDF_STREAM_SOFT_LIMIT = 120 * 1024 * 1024
+
+
+def _sheet_looks_photo(arr) -> bool:
+    """粗判整版图更像照片/扫描件，还是更像纯线稿套打。
+
+    只抽样看色度、墨量、量化后的灰阶数，不追求语义分类；真正兜底的是
+    `_encode_sheet_pages` 的体积回退。宁可把带纹理的文档判成照片（q95 仍可读），
+    也不把彩色照片硬塞 FlateDecode 撞 128MiB。
+    """
+    if arr is None or getattr(arr, "size", 0) == 0:
+        return False
+    step_y = max(1, arr.shape[0] // 256)
+    step_x = max(1, arr.shape[1] // 256)
+    sub = arr[::step_y, ::step_x]
+    if sub.ndim == 3 and sub.shape[2] >= 3:
+        rgb = sub[:, :, :3].astype(np.int16)
+        chroma = rgb.max(axis=2) - rgb.min(axis=2)
+        if float((chroma > 16).mean()) > 0.02:
+            return True
+        gray = rgb.mean(axis=2)
+    else:
+        gray = sub.astype(np.float32)
+    ink = float((gray < 240).mean())
+    if ink > 0.35:
+        return True
+    tones = int(np.unique((gray // 16).astype(np.uint8)).size)
+    return tones >= 32 and ink > 0.01
+
+
+def _encode_sheet_pages(stored_list, target_ratio: float, *, photo: bool,
+                        quality: int = imageio.JPEG_QUALITY) -> list[tuple[bytes, int, int, str, str]]:
+    """逐页校验比例并编码；不在内存里同时保留 20 张 RGB 画布。"""
+    from kernel.shared import pdf
+
+    pages: list[tuple[bytes, int, int, str, str]] = []
+    for i, stored in enumerate(stored_list):
+        try:
+            r = imageio.open_image(stored.path)
+        except imageio.ImageReadError as ex:
+            raise KernelError.from_exception(ex) from ex
+        try:
+            if r.width <= 0 or r.height <= 0:
+                raise KernelError("BAD_REQUEST", f"第 {i + 1} 张整版图是空的", retryable=False)
+            ratio = r.width / r.height
+            if abs(ratio - target_ratio) > 0.01:
+                raise KernelError(
+                    "BAD_REQUEST",
+                    f"第 {i + 1} 张整版图比例 {ratio:.4f} 与纸张 {target_ratio:.4f} 不一致；"
+                    "浏览器拼版要按 page_mm@300dpi 出图，内核不做拉伸",
+                    retryable=False)
+            pages.append(
+                pdf.page_image(r.array, dpi=imageio.TARGET_DPI, quality=quality,
+                               lossless=not photo)
+            )
+        finally:
+            del r
+    return pages
+
+
 def export_sheets(ctx, input: dict) -> dict:
     """`toolbox.imagefix.export_sheets@1.0`：已拼好的整版图 → 自定义纸张多页 PDF。
 
     拼版在浏览器侧完成（按 `page_mm` @300dpi 出整版图）；这里**只写 PDF 壳**，
     不再缩放/加边距。整版图比例与纸张不一致时直接拒收，绝不静默拉伸。
+
+    `compression`：
+      - `auto`（默认）：按每页内容粗判；线稿走 FlateDecode，照片/扫描件走 DCTDecode q95；
+        若总量超过 120MiB，再整批回退到照片编码，避免 20 页实拍撞 128MiB 产物上限。
+      - `photo`：全部 DCTDecode q95。
+      - `lossless`：全部 FlateDecode（纯线稿套打）；超过产物上限时如实报错，不偷偷降质。
     """
     from kernel.shared import pdf
 
@@ -1307,6 +1392,10 @@ def export_sheets(ctx, input: dict) -> dict:
     if not isinstance(layout, dict):
         raise KernelError("BAD_REQUEST", "layout 必须是对象 {page_mm:[宽mm,高mm], filename?}",
                           retryable=False)
+    compression = input.get("compression", layout.get("compression", "auto"))
+    if compression not in ("auto", "photo", "lossless"):
+        raise KernelError("BAD_REQUEST", "compression 必须是 auto | photo | lossless",
+                          retryable=False, details={"got": str(compression)[:40]})
     page_mm = layout.get("page_mm")
     if not (isinstance(page_mm, (list, tuple)) and len(page_mm) == 2):
         raise KernelError("BAD_REQUEST", "layout.page_mm 必须是 [宽mm, 高mm]", retryable=False,
@@ -1320,33 +1409,59 @@ def export_sheets(ctx, input: dict) -> dict:
                           retryable=False)
 
     target_ratio = w_mm / h_mm
-    encoded_pages: list[tuple[bytes, int, int, str, str]] = []
-    for i, stored in enumerate(stored_list):
-        try:
-            r = imageio.open_image(stored.path)
-        except imageio.ImageReadError as ex:
-            raise KernelError.from_exception(ex) from ex
-        if r.width <= 0 or r.height <= 0:
-            raise KernelError("BAD_REQUEST", f"第 {i + 1} 张整版图是空的", retryable=False)
-        ratio = r.width / r.height
-        if abs(ratio - target_ratio) > 0.01:
-            raise KernelError(
-                "BAD_REQUEST",
-                f"第 {i + 1} 张整版图比例 {ratio:.4f} 与纸张 {target_ratio:.4f} 不一致；"
-                "浏览器拼版要按 page_mm@300dpi 出图，内核不做拉伸",
-                retryable=False)
-        encoded_pages.append(
-            pdf.page_image(r.array, dpi=imageio.TARGET_DPI, quality=imageio.JPEG_QUALITY,
-                           lossless=True)
-        )
-        del r
+    page_modes: list[str] = []
+    used_fallback = False
+    if compression == "auto":
+        # 先按每页内容分别判；这里只读一遍像素，不缓存 20 份 RGB。
+        encoded_pages: list[tuple[bytes, int, int, str, str]] = []
+        for i, stored in enumerate(stored_list):
+            try:
+                r = imageio.open_image(stored.path)
+            except imageio.ImageReadError as ex:
+                raise KernelError.from_exception(ex) from ex
+            try:
+                if r.width <= 0 or r.height <= 0:
+                    raise KernelError("BAD_REQUEST", f"第 {i + 1} 张整版图是空的", retryable=False)
+                ratio = r.width / r.height
+                if abs(ratio - target_ratio) > 0.01:
+                    raise KernelError(
+                        "BAD_REQUEST",
+                        f"第 {i + 1} 张整版图比例 {ratio:.4f} 与纸张 {target_ratio:.4f} 不一致；"
+                        "浏览器拼版要按 page_mm@300dpi 出图，内核不做拉伸",
+                        retryable=False)
+                photo = _sheet_looks_photo(r.array)
+                page_modes.append("photo" if photo else "lossless")
+                encoded_pages.append(
+                    pdf.page_image(r.array, dpi=imageio.TARGET_DPI,
+                                   quality=imageio.JPEG_QUALITY, lossless=not photo)
+                )
+            finally:
+                del r
+        if sum(len(p[0]) for p in encoded_pages) > PDF_STREAM_SOFT_LIMIT:
+            # 实拍/扫描件哪怕被判成线稿，也不能让 PDF 直接撞 128MiB；整批换照片编码。
+            encoded_pages.clear()
+            encoded_pages = _encode_sheet_pages(stored_list, target_ratio, photo=True)
+            page_modes = ["photo"] * len(stored_list)
+            used_fallback = True
+            if sum(len(p[0]) for p in encoded_pages) > PDF_STREAM_SOFT_LIMIT:
+                # 极端噪点页：q95 仍超限时再降一档，仍保住 300dpi 几何。
+                encoded_pages.clear()
+                encoded_pages = _encode_sheet_pages(stored_list, target_ratio, photo=True,
+                                                    quality=90)
+                page_modes = ["photo-q90"] * len(stored_list)
+                used_fallback = "photo-q90"
+    else:
+        encoded_pages = _encode_sheet_pages(stored_list, target_ratio,
+                                            photo=(compression == "photo"))
+        page_modes = [compression] * len(stored_list)
 
     filename = _safe_filename(layout.get("filename")) or pdf.out_name("套打", index=1)
     release_inputs = bool(input.get("release_inputs"))
     out_file = _tmp_path(".pdf")
     try:
+        # encoded_pages 已经是带 /Filter 的元组；这里再传 lossless 不会二次编码。
         pdf.to_pdf(encoded_pages, out_file, dpi=imageio.TARGET_DPI,
-                   page_mm=(w_mm, h_mm), title=filename, lossless=True)
+                   page_mm=(w_mm, h_mm), title=filename, lossless=False)
         handle = ctx.put_artifact(out_file, filename=filename, mime="application/pdf",
                                   module=MODULE)
     except Exception:
@@ -1364,6 +1479,11 @@ def export_sheets(ctx, input: dict) -> dict:
         "pages": len(encoded_pages),
         "page_mm": [round(w_mm, 2), round(h_mm, 2)],
         "bytes": int(handle["bytes"]),
+        "compression": {
+            "requested": compression,
+            "pages": page_modes,
+            "fallback": used_fallback,
+        },
     }
 
 
@@ -1419,9 +1539,12 @@ def register(reg: Registry) -> None:
     reg.add(name="toolbox.imagefix.export_sheets", version="1.0", module=MODULE,
             title="自定义纸张整版 PDF（拼版后入）", handler=export_sheets, weights=(),
             input={"images": "[整版图句柄, …]（按 page_mm@300dpi 预先拼好）",
-                   "layout": "{page_mm: [宽mm, 高mm], filename: 可选}"},
+                   "layout": "{page_mm: [宽mm, 高mm], filename: 可选}",
+                   "compression": "auto（默认，线稿 Flate / 照片 DCT，超软限回退）| photo | lossless"},
             note="shared/pdf 只写 PDF 壳；拼版在浏览器侧完成，不缩放/不加边距；"
-                 "整版图比例与纸张不一致直接拒收，不静默拉伸")
+                 "整版图比例与纸张不一致直接拒收，不静默拉伸；"
+                 "auto 会按内容选 DCTDecode/FlateDecode，并在 120MiB 软限回退到照片编码，"
+                 "避免 20 页 A4@300dpi 实拍撞 128MiB 产物上限")
 
     reg.add(name="toolbox.imagefix.dewarp", version="1.0", module=MODULE,
             title="弯曲拉直（文本行 / UVDoc）", handler=dewarp, weights=(),

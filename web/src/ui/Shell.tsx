@@ -8,7 +8,7 @@ import { useTheme } from "./theme"
 import { ModelLibrary } from "./ModelLibrary"
 import { FeedbackSheet, SettingsSheet } from "./SettingsSheets"
 import { useRecentBatches } from "@/lib/recent-batches"
-import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
+import { usePrintQueue } from "@/lib/print/queue-context"
 
 function CompactHistory() {
   const { records, relativeTime, restore, remove } = useRecentBatches()
@@ -69,13 +69,14 @@ function CompactHistory() {
               <button
                 type="button"
                 className="recent-main"
+                disabled={rec.metadataOnly}
                 onClick={() => { setOpen(false); restore(rec) }}
-                title={`恢复：${rec.title}`}
+                title={rec.metadataOnly ? "仅元数据，不可恢复；请重新导入原图" : `恢复：${rec.title}`}
               >
                 <span className={`recent-dot${rec.module === "imagefix" ? " is-idle" : ""}`} />
                 <span className="recent-name">
                   <b>{rec.module === "idphoto" ? "证件照" : "图片矫正"}</b>
-                  <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
+                  <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}{rec.metadataOnly ? " · 仅元数据" : ""}</em>
                 </span>
                 <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
               </button>
@@ -114,13 +115,14 @@ function RecentBatches() {
               <button
                 type="button"
                 className="recent-main"
+                disabled={rec.metadataOnly}
                 onClick={() => restore(rec)}
-                title={`恢复：${rec.title}`}
+                title={rec.metadataOnly ? "仅元数据，不可恢复；请重新导入原图" : `恢复：${rec.title}`}
               >
                 <span className={`recent-dot${rec.module === "imagefix" ? " is-idle" : ""}`} />
                 <span className="recent-name">
                   <b>{rec.module === "idphoto" ? "证件照" : "图片矫正"}</b>
-                  <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}</em>
+                  <em>{rec.itemCount} 项 · {rec.title.split(" · ").slice(1).join(" · ")}{rec.metadataOnly ? " · 仅元数据" : ""}</em>
                 </span>
                 <span className="recent-time">{relativeTime(rec.recordedAt)}</span>
               </button>
@@ -164,7 +166,7 @@ export function Sidebar({ active = "imagefix", onSettings, onFeedback }: {
   onSettings?: () => void
   onFeedback?: () => void
 }) {
-  const readyPrintable = useImageFixWorkspaceContext().outputPlan.ready.length
+  const { printablePages, pendingSync } = usePrintQueue()
   return (
     <aside className="sidebar" aria-label="工作区导航">
       <div className="side-brand">
@@ -193,10 +195,10 @@ export function Sidebar({ active = "imagefix", onSettings, onFeedback }: {
           <span className="ws-ico"><Icon name="i-batch" /></span>
           <span className="ws-text"><b>批量套打</b><em>模板 · 名单 · 拼版</em></span>
         </Link>
-        <Link className={`ws-tag${active === "print" ? " is-on" : ""}`} to="/toolbox/print" aria-label={`打印 / 导出，可输出 ${readyPrintable} 页`} title="打印 / 导出 · 送印与 PDF（完成判据在纸上）" aria-current={active === "print" ? "page" : undefined}>
+        <Link className={`ws-tag${active === "print" ? " is-on" : ""}`} to="/toolbox/print" aria-label={`打印 / 导出，队列 ${printablePages} 页${pendingSync > 0 ? `，${pendingSync} 页待同步` : ""}`} title={`打印 / 导出 · 送印与 PDF${pendingSync > 0 ? ` · ${pendingSync} 页待同步` : ""}`} aria-current={active === "print" ? "page" : undefined}>
           <span className="ws-ico"><Icon name="i-print" /></span>
           <span className="ws-text"><b>打印 / 导出</b><em>送印 · PDF</em></span>
-          <span className={`ws-badge${readyPrintable === 0 ? " is-zero" : ""}`}>{readyPrintable}</span>
+          <span className={`ws-badge${printablePages === 0 ? " is-zero" : ""}`}>{printablePages}</span>
         </Link>
       </div>
 

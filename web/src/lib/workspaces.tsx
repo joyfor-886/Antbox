@@ -9,15 +9,20 @@ import type { ReactNode } from "react"
 
 import { ImageFixWorkspaceProvider } from "@/lib/imagefix/workspace-context"
 import { IdphotoWorkspaceProvider } from "@/lib/idphoto/idphoto-workspace-context"
+import { ImageFixQueueBridge } from "@/lib/print/imagefix-bridge"
+import { PrintQueueProvider } from "@/lib/print/queue-context"
 import { BatchRecorder } from "@/lib/recent-batches"
 
 export function WorkspaceProviders({ children }: { children: ReactNode }) {
   return (
-    <IdphotoWorkspaceProvider>
-      <ImageFixWorkspaceProvider>
-        <BatchRecorder />
-        {children}
-      </ImageFixWorkspaceProvider>
-    </IdphotoWorkspaceProvider>
+    <PrintQueueProvider>
+      <IdphotoWorkspaceProvider>
+        <ImageFixWorkspaceProvider>
+          <ImageFixQueueBridge />
+          <BatchRecorder />
+          {children}
+        </ImageFixWorkspaceProvider>
+      </IdphotoWorkspaceProvider>
+    </PrintQueueProvider>
   )
 }

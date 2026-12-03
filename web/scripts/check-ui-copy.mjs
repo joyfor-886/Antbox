@@ -57,7 +57,7 @@ function relPath(rootDir, file) {
 export const uiCopyExceptions = [
   {
     file: 'src/pages/PrintPage.tsx',
-    text: '打印会打开系统打印对话框。',
+    text: '网页版会打开系统打印对话框。',
     reason: '网页版没有「直接送印」时说明打印入口的实际行为，属于可用性约束，不是实现解释',
   },
   {

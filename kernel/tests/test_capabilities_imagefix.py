@@ -528,6 +528,7 @@ def test_export_pdf_accepts_custom_paper_size(ctx):
 
 @pytest.mark.parametrize("layout,msg", [({"paper": "a7"}, "paper"),
                                         ({"fit": "squish"}, "fit"),
+                                        ({"orientation": "sideways"}, "orientation"),
                                         ({"margin_mm": "宽"}, "margin_mm")])
 def test_export_pdf_bad_layout_fields_are_bad_request(ctx, layout, msg):
     h = _rectified_handle(ctx)
@@ -577,6 +578,19 @@ def test_export_pdf_letter_paper_changes_the_page_size(ctx):
     h = _rectified_handle(ctx)
     out = call(ctx, EXPORT, {"images": [h], "layout": {"paper": "letter"}})
     assert out["placements"][0][0]["canvas"] == list(pdf.page_px("letter", imageio.TARGET_DPI))
+
+
+def test_export_pdf_landscape_uses_the_same_physical_page_as_print(ctx):
+    """P1-4：导出 PDF 的 orientation 必须真正作用到内核版面，不能永远 keep 竖版。"""
+    h = _rectified_handle(ctx)
+    out = call(ctx, EXPORT, {
+        "images": [h],
+        "layout": {"paper": "a4", "orientation": "landscape", "margin_mm": 3},
+    })
+    placement = out["placements"][0][0]
+    assert placement["canvas"] == [3508, 2480]
+    assert placement["landscape"] is True
+    assert out["layout"]["orientation"] == "landscape"
 
 
 # ═══════════════════════ export_sheets（批量套打拼版） ═══════════════════
@@ -642,6 +656,60 @@ def test_export_sheets_filename_is_sanitized_and_never_a_path(ctx):
     assert "/" not in out["filename"] and ".." not in out["filename"]
     assert out["filename"].endswith(".pdf") and "passwd" in out["filename"]
     assert out["result"]["name"] == out["filename"]
+
+
+def _noise_sheet_handle(ctx, w, h):
+    rng = np.random.default_rng(11)
+    arr = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+    buf = BytesIO()
+    Image.fromarray(arr).save(buf, format="PNG")
+    return upload(ctx, buf.getvalue(), f"noise-{w}x{h}.png").id
+
+
+def test_export_sheets_photo_compression_uses_dctdecode(ctx):
+    """显式 photo：20 页实拍不能再用 FlateDecode 撞 128MiB；PDF 里应是 DCTDecode。"""
+    h = _noise_sheet_handle(ctx, 1200, 600)
+    out = call(ctx, EXPORT_SHEETS, {
+        "images": [h], "layout": {"page_mm": [200, 100]}, "compression": "photo",
+    })
+    raw = ctx.staging.resolve(out["result"]["id"]).path.read_bytes()
+    assert b"/Filter /DCTDecode" in raw
+    assert b"/Filter /FlateDecode" not in raw
+    assert out["compression"] == {"requested": "photo", "pages": ["photo"], "fallback": False}
+
+
+def test_export_sheets_auto_detects_photo_and_keeps_lineart_lossless(ctx):
+    """auto 按内容分：纯白线稿仍 Flate，彩色噪点照片走 DCT。"""
+    white = _sheet_handle(ctx, 1200, 600)
+    out_white = call(ctx, EXPORT_SHEETS, {"images": [white], "layout": {"page_mm": [200, 100]}})
+    raw_white = ctx.staging.resolve(out_white["result"]["id"]).path.read_bytes()
+    assert b"/Filter /FlateDecode" in raw_white
+    assert out_white["compression"]["pages"] == ["lossless"]
+
+    photo = _noise_sheet_handle(ctx, 1200, 600)
+    out_photo = call(ctx, EXPORT_SHEETS, {"images": [photo], "layout": {"page_mm": [200, 100]}})
+    raw_photo = ctx.staging.resolve(out_photo["result"]["id"]).path.read_bytes()
+    assert b"/Filter /DCTDecode" in raw_photo
+    assert out_photo["compression"]["pages"] == ["photo"]
+
+
+def test_export_sheets_auto_falls_back_to_photo_when_lossless_would_exceed(ctx, monkeypatch):
+    """体积兜底：线稿判成 lossless 但总量过软限，整批换 photo，绝不能到 put_artifact 才报错。"""
+    monkeypatch.setattr("kernel.capabilities.imagefix.PDF_STREAM_SOFT_LIMIT", 1024)
+    h = _sheet_handle(ctx, 1200, 600)
+    out = call(ctx, EXPORT_SHEETS, {"images": [h], "layout": {"page_mm": [200, 100]}})
+    raw = ctx.staging.resolve(out["result"]["id"]).path.read_bytes()
+    assert b"/Filter /DCTDecode" in raw
+    assert out["compression"]["fallback"] in (True, "photo-q90")
+    assert out["compression"]["pages"][0].startswith("photo")
+
+
+def test_export_sheets_rejects_unknown_compression(ctx):
+    h = _sheet_handle(ctx, 1200, 600)
+    err = expect_error(ctx, EXPORT_SHEETS, {
+        "images": [h], "layout": {"page_mm": [200, 100]}, "compression": "zip",
+    })
+    assert err.code == "BAD_REQUEST" and "auto | photo | lossless" in err.message
 
 
 def test_export_sheets_release_inputs_frees_staging_objects(ctx):

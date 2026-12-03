@@ -1,0 +1,43 @@
+{
+  "note": "打印中心物理尺寸合同（PRINT-CENTER-PLAN Phase 0 验收）。打印文档(web)与内核 PDF(kernel)两条路径都以此为准：A4 竖版、3mm 边距、300dpi、fit=contain、scale=1。rect 是 300dpi 像素，mm 是同一矩形的物理尺寸（px / 300 × 25.4，保留 4 位）。landscapeSample 是 2026-12-03 新增的 A4 横版合同，不改动上面三张竖版样张。",
+  "paper": "a4",
+  "paperMm": [210, 297],
+  "marginMm": 3,
+  "dpi": 300,
+  "pagePx": [2480, 3508],
+  "pagePt": [595.28, 841.89],
+  "samples": [
+    {
+      "name": "500x700",
+      "widthPx": 500,
+      "heightPx": 700,
+      "rectPx": [990, 1404, 500, 700],
+      "rectMm": [83.82, 118.872, 42.3333, 59.2667]
+    },
+    {
+      "name": "1080x2400",
+      "widthPx": 1080,
+      "heightPx": 2400,
+      "rectPx": [700, 554, 1080, 2400],
+      "rectMm": [59.2667, 46.9053, 91.44, 203.2]
+    },
+    {
+      "name": "2480x3508",
+      "widthPx": 2480,
+      "heightPx": 3508,
+      "rectPx": [35, 49, 2410, 3409],
+      "rectMm": [2.9633, 4.1487, 204.0467, 288.6287]
+    }
+  ],
+  "landscapeSample": {
+    "name": "a4-landscape-2480x3508",
+    "paperMm": [297, 210],
+    "dpi": 300,
+    "pagePx": [3508, 2480],
+    "pagePt": [841.89, 595.28],
+    "widthPx": 2480,
+    "heightPx": 3508,
+    "rectPx": [902, 35, 1704, 2410],
+    "rectMm": [76.3693, 2.9633, 144.272, 204.0467]
+  }
+}

@@ -54,7 +54,7 @@ web/src/
 pack/            PyInstaller 与 assemble.py
 desktop/         Electron 本地演示壳
 samples/         可溯源样张与批量套打夹具
-docs/            UIUX.md、THIRD_PARTY_NOTICES.md、MODEL-LIBRARY.md
+docs/            UIUX.md、THIRD_PARTY_NOTICES.md、MODEL-LIBRARY.md、PRINT-CENTER-PLAN.md
 ```
 
 ## 文档

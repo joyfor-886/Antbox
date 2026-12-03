@@ -21,12 +21,11 @@ export type DesktopPrintOptions = {
   color?: boolean
   duplexMode?: "simplex" | "shortEdge" | "longEdge"
   landscape?: boolean
-  /** 预设 id（a3…16k/letter/legal）或 "custom"；壳里按名字/微米换算成 Chromium 的 pageSize */
+  /** 预设 id（a3…16k/letter/legal/4x6/sra3）或 "custom"；壳里按名字/微米换算成 Chromium 的 pageSize */
   paper?: string
+  /** 纸张的竖版物理尺寸（mm）；横向只由 landscape 控制，绝不在这里互换 */
   paperWmm?: number
   paperHmm?: number
-  /** 与打印文档/内核同一语义：1 = 适应可印区 */
-  scale?: number
 }
 
 export type DesktopPrintResult = {

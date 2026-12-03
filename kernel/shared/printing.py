@@ -35,7 +35,12 @@ _LP_ORIENT = {"portrait": "3", "landscape": "4", "reverse-portrait": "6",
               "reverse-landscape": "5", "auto": "3"}
 _LP_DUPLEX = {"simple": "one-sided", "long": "two-sided-long-edge",
               "short": "two-sided-short-edge"}
-_MEDIA = {"a4": "a4", "letter": "letter", "A4": "a4", "Letter": "letter"}
+_MEDIA = {"a4": "a4", "letter": "letter", "A4": "a4", "Letter": "letter",
+          # 6 寸照片纸与 SRA3 用 CUPS/IPP 标准 media 名。其余预设（b5/16k…）
+          # 仍故意不收：没有通用 media 名的值发给驱动只会静默失败，
+          # 与其「看起来送印成功」，不如在 validate 里明确拒绝（§3.2.1）。
+          "4x6": "na_index-4x6_4x6in",
+          "sra3": "sra3"}
 
 
 @dataclass

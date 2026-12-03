@@ -81,8 +81,8 @@ export type ImageHandle = {
 };
 
 export type UploadImageOptions = {
-  /** 业务模块，内核据此选权重/校验（idphoto | imagefix | batch）。 */
-  module?: 'idphoto' | 'imagefix' | 'batch';
+  /** 业务模块，内核据此选权重/校验（idphoto | imagefix | batch | print）。 */
+  module?: 'idphoto' | 'imagefix' | 'batch' | 'print';
   signal?: AbortSignal;
 };
 
@@ -197,6 +197,8 @@ export interface KernelTransport {
     signal?: AbortSignal,
   ): Promise<KernelResult<TResponse>>;
   uploadImage(source: Blob, opts?: UploadImageOptions): Promise<KernelResult<ImageHandle>>;
+  /** 一键清场的内核一半：物理删除全部暂存对象（含未过期的 900s 句柄）。 */
+  purgeStaging(): Promise<KernelResult<{ purged: unknown }>>;
   listModels(signal?: AbortSignal): Promise<KernelResult<ModelsReport>>;
   installModel(form: FormData, signal?: AbortSignal): Promise<KernelResult<InstalledModel>>;
   removeModel(id: string, signal?: AbortSignal): Promise<KernelResult<{ removed: string }>>;
@@ -292,6 +294,7 @@ export async function probeStagedHandle(handleId: string): Promise<boolean> {
 const DEV_STATUS_PATH = '/api/status';
 const DEV_TASK_PATH = '/api/v1/tasks';
 const DEV_UPLOAD_PATH = '/api/images';
+const DEV_STAGING_PURGE_PATH = '/api/staging/purge';
 const DEV_MODELS_PATH = '/api/models';
 const DEV_MODEL_INSTALL_PATH = '/api/models/install';
 const DEV_MODEL_REMOVE_PATH = '/api/models/remove';
@@ -427,6 +430,13 @@ class DevHttpTransport implements KernelTransport {
     return this.requestJson<ImageHandle>(DEV_UPLOAD_PATH, { method: 'POST', body: form }, opts?.signal);
   }
 
+  purgeStaging(): Promise<KernelResult<{ purged: unknown }>> {
+    return this.requestJson<{ purged: unknown }>(
+      DEV_STAGING_PURGE_PATH,
+      { method: 'POST', headers: { Accept: 'application/json' } },
+    );
+  }
+
   listModels(signal?: AbortSignal): Promise<KernelResult<ModelsReport>> {
     return this.requestJson<ModelsReport>(
       DEV_MODELS_PATH,
@@ -502,6 +512,10 @@ class AntMateHostTransport implements KernelTransport {
     });
   }
 
+  purgeStaging(): Promise<KernelResult<{ purged: unknown }>> {
+    return this.invoke<{ purged: unknown }>('toolbox.staging.purge@1', {});
+  }
+
   listModels(): Promise<KernelResult<ModelsReport>> {
     return this.unsupported('宿主模式暂未接入本地模型库；开发态请直连内核。');
   }
@@ -571,6 +585,11 @@ export const kernelClient = {
    */
   uploadImage(source: Blob, opts?: UploadImageOptions): Promise<KernelResult<ImageHandle>> {
     return selectTransport().uploadImage(source, opts);
+  },
+
+  /** 「一键清空今日客户文件」的内核侧动作；调用方还要自行 revoke 队列 objectUrl。 */
+  purgeStaging(): Promise<KernelResult<{ purged: unknown }>> {
+    return selectTransport().purgeStaging();
   },
 
   /** 本地模型库：只回元数据/安装态，权重由用户自己安装。 */

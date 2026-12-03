@@ -136,6 +136,19 @@ export function useWorkface(module: WorkfaceModule) {
     })
   }, [])
 
+  /** 全局清场用：撤销本地预览 URL、文件表与选择态；不动内核暂存。 */
+  const clear = useCallback(() => {
+    setItems((prev) => {
+      for (const item of prev) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+      }
+      return []
+    })
+    filesRef.current.clear()
+    setSelectedUid(null)
+    setLastUploadError(null)
+  }, [])
+
   /**
    * 批次恢复（recent-batches）：整队替换队列与文件表，保留原 uid。
    * 没句柄的项（File 还在内存 / 句柄过期）由 uploadOne 重新上传，管线照常接管。
@@ -158,5 +171,5 @@ export function useWorkface(module: WorkfaceModule) {
 
   const selected = items.find((it) => it.uid === selectedUid) ?? null
 
-  return { items, selected, selectedUid, setSelectedUid, addFiles, addDerived, retry, remove, move, restoreQueue, filesRef, lastUploadError }
+  return { items, selected, selectedUid, setSelectedUid, addFiles, addDerived, retry, remove, move, clear, restoreQueue, filesRef, lastUploadError }
 }

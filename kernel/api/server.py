@@ -291,6 +291,13 @@ class KernelHandler(BaseHTTPRequestHandler):
                     self._body(limit=self.staging.max_bytes + staging_mod.MULTIPART_OVERHEAD_BYTES),
                     self.headers.get("Content-Type", "")))))
                 return
+            if path == "/api/staging/purge":
+                # 「一键清空今日客户文件」的内核一半：物理删掉全部暂存对象（含未过期）。
+                # 页面同时 revoke 队列 objectUrl 并清内存队列，两边都清才算清场（§5.3）。
+                purged = self.staging.purge()
+                invalidate_status_cache()      # /api/status 的暂存计数别再报旧值
+                self._write(200, errors.ok({"purged": purged}))
+                return
             if path == "/api/v1/tasks":
                 payload = self._json_body()
                 self._write(200, errors.ok(handlers.run_task(self.staging, payload,

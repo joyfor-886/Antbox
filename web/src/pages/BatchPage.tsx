@@ -34,6 +34,7 @@ import { renderTemplateCanvas, renderTemplatePng } from "@/lib/batch/render"
 import { CAP_EXPORT_SHEETS, artifactDownloadUrl, type ExportSheetsResponse } from "@/lib/imagefix/contract"
 import { displayFailure, kernelClient } from "@/lib/kernel-client"
 import { takeStagedFiles } from "@/lib/pending-import"
+import { registerWorkspaceReset } from "@/lib/workspace-reset"
 import { commitEditHistory, createEditHistory, redoEditHistory, resetEditHistory, sameJson, undoEditHistory, type EditHistory } from "@/lib/edit-history"
 import { deleteStoredTemplate, getStoredTemplate, listStoredTemplates, saveStoredTemplate, type StoredTemplateRecord } from "@/lib/batch/template-store"
 import { Shell, Statusbar } from "@/ui/Shell"
@@ -1472,6 +1473,17 @@ export function BatchPage() {
     setAdvancedOpen(false)
     setStatus("已清空批量数据")
   }
+
+  /** 打印中心全局清场：连模板、底图、样例照片一起清；模板库文件不动。 */
+  const clearBatchWorkspace = useCallback(() => {
+    clearBatchData()
+    setTemplate(createTemplate())
+    setBackground(null)
+    setSamplePhoto(null)
+    setStarted(false)
+  }, [clearBatchData])
+
+  useEffect(() => registerWorkspaceReset(clearBatchWorkspace), [clearBatchWorkspace])
 
   const assignRecordFieldPhoto = (recordId: string, fieldKey: string, photo: PhotoFile) => {
     manualPhotosRef.current.set(`${recordId}:${fieldKey}`, photo)

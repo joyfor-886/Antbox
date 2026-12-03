@@ -221,9 +221,27 @@ def test_status_reports_the_capability_table(tmp_path):
     refs = {c["ref"] for c in report["capabilities"]}
     assert "toolbox.imagefix.detect@1.0" in refs
     assert "toolbox.imagefix.export_pdf@1.0" in refs
+    assert "toolbox.staging.purge@1" in refs
     assert report["capability_count"]["not_implemented"] >= 2
     assert report["capability_count"]["ready"] >= 7
     assert "partial" in report["capability_count"]          # 计数键仍在（未来能力可用）
+
+
+def test_staging_purge_capability_deletes_unexpired_objects(ctx):
+    """M4 宿主没有页面直连 URL 的通道，清场只能按能力名转发。
+
+    这条能力必须与 POST /api/staging/purge 一样：清掉**未过期**对象，而不是只清 TTL。
+    """
+    stored = ctx.staging.put(b"real customer sheet", filename="sheet.jpg",
+                             mime="image/jpeg", module="print")
+    assert stored.path.exists()
+    assert ctx.staging.info()["live_objects"] == 1
+
+    data, _resolved = REGISTRY.invoke("toolbox.staging.purge@1", {}, ctx)
+    assert data["purged"]["removed"] == 1
+    assert data["purged"]["all"] is True
+    assert ctx.staging.info()["live_objects"] == 0
+    assert not stored.path.exists()
 
 
 def test_registry_semaphore_returns_server_busy_on_timeout(ctx, monkeypatch):

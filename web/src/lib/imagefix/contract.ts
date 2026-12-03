@@ -4,6 +4,13 @@
  */
 import { kernelStagedUrl } from "@/lib/kernel-client"
 import type { KernelFailure, KernelStatusReport } from "@/lib/kernel-client"
+import {
+  CUSTOM_PAPER_MAX_MM,
+  CUSTOM_PAPER_MIN_MM,
+  PAPER_CHOICES,
+  PAPER_MM,
+  type PaperPreset,
+} from "@/lib/paper-catalog"
 
 export const CAP_DETECT = "toolbox.imagefix.detect@1.0"
 export const CAP_BLANK = "toolbox.imagefix.detect_blank@1.0"
@@ -523,7 +530,7 @@ export type ImageFixStatusReport = KernelStatusReport & {
   routes?: string[]
 }
 
-export type PaperPreset = "a3" | "a4" | "a5" | "a6" | "b5" | "b6" | "16k" | "letter" | "legal"
+export type { PaperPreset } from "@/lib/paper-catalog"
 export type Paper = PaperPreset | "custom"
 export type Fit = "contain" | "stretch"
 
@@ -533,22 +540,8 @@ export const MARGIN_MIN_MM = 0
 export const MARGIN_MAX_MM = 30
 export const MARGIN_DEFAULT_MM = 3
 
-/** 与内核 `imageio.PAGE_MM` 同表（mm，竖版）。16K 取中国大 16 开 184×260。 */
-export const PAPER_MM: Record<PaperPreset, { w: number; h: number; label: string }> = {
-  a3: { w: 297, h: 420, label: "A3 297×420mm" },
-  a4: { w: 210, h: 297, label: "A4 210×297mm" },
-  a5: { w: 148, h: 210, label: "A5 148×210mm" },
-  a6: { w: 105, h: 148, label: "A6 105×148mm" },
-  b5: { w: 176, h: 250, label: "B5 176×250mm" },
-  b6: { w: 125, h: 176, label: "B6 125×176mm" },
-  "16k": { w: 184, h: 260, label: "16K 184×260mm" },
-  letter: { w: 215.9, h: 279.4, label: "Letter 216×279mm" },
-  legal: { w: 215.9, h: 355.6, label: "Legal 216×356mm" },
-}
-export const PAPER_CHOICES = Object.keys(PAPER_MM) as PaperPreset[]
-/** 自定义纸的护栏与内核 `imageio.CUSTOM_MM_MIN/MAX` 同值。 */
-export const CUSTOM_PAPER_MIN_MM = 50
-export const CUSTOM_PAPER_MAX_MM = 1000
+/** 与内核 `imageio.PAGE_MM` 同表的再导出；纸的真源在 `lib/paper-catalog.ts`（§3.2.1）。 */
+export { PAPER_MM, PAPER_CHOICES, CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM }
 /** 文件在纸上大小：100% = 适应可印区（在边距内等比缩放到最大）。 */
 export const SCALE_MIN = 0.25
 export const SCALE_MAX = 2

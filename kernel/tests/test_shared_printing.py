@@ -62,6 +62,9 @@ def test_color_and_paper_variants():
     assert "print-color-mode=color" in " ".join(printing.build_lp_args(_opts(color_mode="color")))
     assert "print-color-mode" not in " ".join(printing.build_lp_args(_opts(color_mode="auto")))
     assert "media=letter" in " ".join(printing.build_lp_args(_opts(paper="letter")))
+    # 6 寸照片纸用 CUPS/IPP 标准名送驱动；SRA3 走 PPD 名。
+    assert "media=na_index-4x6_4x6in" in " ".join(printing.build_lp_args(_opts(paper="4x6")))
+    assert "media=sra3" in " ".join(printing.build_lp_args(_opts(paper="sra3")))
     assert "sides=one-sided" in " ".join(printing.build_lp_args(_opts(duplex="simple")))
 
 

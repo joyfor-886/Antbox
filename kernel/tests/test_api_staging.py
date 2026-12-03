@@ -71,6 +71,17 @@ def test_upload_returns_handle_not_pixels(live):
     assert st.root not in [p for p in st.root.parents]
 
 
+def test_upload_accepts_print_module(live):
+    """打印中心合成的整版图走 module=print 进暂存；不能因为白名单没扩被 400 拒掉。"""
+    base, st = live
+    status, payload = post_multipart(f"{base}/api/images", filename="sheet.jpg", data=PNG_1PX,
+                                     extra={"module": "print"}, content_type="image/jpeg")
+    assert status == 200
+    assert payload["data"]["id"].startswith("sha256:")
+    stored = st.resolve(payload["data"]["id"])
+    assert stored.meta["module"] == "print"
+
+
 def test_preview_is_a_small_thumb_only(live):
     """回显只允许是 ≤256px 的缩略；原图像素绝不回给页面（合同：大图传引用）。"""
     base, _st = live

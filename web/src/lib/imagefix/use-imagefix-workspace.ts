@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createTaskQueue, type TaskQueue } from "@/lib/imagefix/task-queue"
 import { kernelClient, kernelStagedUrl, probeStagedHandle, type KernelFailure, type KernelResult, type ModelEntry } from "@/lib/kernel-client"
 import type { ImageFixBatchSnapshot } from "@/lib/batch-snapshot"
-import { recordBatchNow } from "@/lib/recent-batches"
+import { registerWorkspaceReset } from "@/lib/workspace-reset"
 async function rotateFile180(file: File): Promise<File> {
   const url = URL.createObjectURL(file)
   try {
@@ -427,6 +427,14 @@ export function artifactHandleOf(page: ScanPage): string | null {
   const erased = page.rectified?.erased?.applied ? page.rectified.erased.handleId : null
   const dewarp = page.rectified?.dewarped?.applied ? page.rectified.dewarped.handleId : null
   return erased ?? page.rectified?.enhanced?.handleId ?? dewarp ?? page.rectified?.handleId ?? null
+}
+
+/** 成品图的像素尺寸（与 artifactHandleOf 同一优先级口径）；没有就返回 null。 */
+export function artifactPixelSize(page: ScanPage): { width: number; height: number } | null {
+  const width = page.rectified?.width ?? page.imageSize?.width
+  const height = page.rectified?.height ?? page.imageSize?.height
+  if (!(width && height)) return null
+  return { width, height }
 }
 
 /** 界面缩略图/结果预览用的回显图；成品大图另走 `artifactDownloadUrl`。 */
@@ -1679,7 +1687,10 @@ export function useImageFixWorkspace() {
   const addFiles = useCallback(
     (incoming: FileList | File[]) => {
       const { keep, rejected } = filterImages(incoming)
-      setImportNotes(rejected)
+      const pdfNotes = keep
+        .filter((file) => /\.pdf$/i.test(file.name))
+        .map((file) => `${file.name}：PDF 只读首页；多页 PDF 请先拆成图片再导入`)
+      setImportNotes([...rejected, ...pdfNotes])
       if (keep.length === 0) return
       const created: ScanPage[] = keep.map((file) => {
         const uid = nextUid()
@@ -1872,8 +1883,7 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
 
   const clearAll = useCallback(() => {
     discardRemovalHistory()
-    // 先记后清：清空前快照 = 可找回的旧批（方案 B2 触发点 B）。
-    if (pagesRef.current.length > 0) recordBatchNow("imagefix", buildSnapshot())
+    // P0-2：清场不再写「最近批次」——那条记录注定没有句柄，且会把客户文件名带进 localStorage。
     pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
     dataRef.current.clear()
     storeRef.current.clear()
@@ -1882,7 +1892,10 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
     setLastExport(null)
     setExportError(null)
     setImportNotes([])
-  }, [buildSnapshot, discardRemovalHistory])
+  }, [discardRemovalHistory])
+
+  // 打印中心的全局清场通过登记处调用；不在 PrintPage 里直接持有本工作区。
+  useEffect(() => registerWorkspaceReset(clearAll), [clearAll])
 
   /** 整批重排页序（两遍扫描配对用）；只接受同一批 uid 的完整排列，长度不符原样不动。 */
   const setPageOrder = useCallback((order: string[]) => {
@@ -2271,11 +2284,27 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
   )
 
   /**
+   * 打印中心专用：按页配方重建一批过期成品（900s TTL）。
+   * 与导出路径的 `rebuildAll` 同一管线，少一页就抛错并点名，绝不让打印静默少页。
+   */
+  const rebuildPages = useCallback(async (uids: string[]): Promise<ScanPage[]> => {
+    const rebuilt: ScanPage[] = []
+    for (const uid of uids) {
+      const page = snapshot(uid)
+      if (!page) throw new OpError({ code: "unknown", message: "这一页已不在队列里", retryable: false })
+      const recipe = derivePageRecipe(page, enhanceRef.current, enhanceParamsRef.current, dewarpModeRef.current, dewarpModelIdRef.current)
+      if (!recipe) throw new OpError({ code: "unknown", message: "这一页缺少校正配方，无法重建", retryable: false })
+      rebuilt.push(await replayPageRecipe(uid, recipe))
+    }
+    return rebuilt
+  }, [replayPageRecipe, snapshot])
+
+  /**
    * 导出 PDF。**不再静默跳过页**：
    * - 有页没有成品时，必须由调用方先确认（`allowSkip`）；
    * - 内核返回的页数必须等于送进去的页数，否则不给成品，直接报错。
    */
-  const exportPdf = useCallback((options?: { allowSkip?: boolean }) => {
+  const exportPdf = useCallback((options?: { allowSkip?: boolean; landscape?: boolean }) => {
     if (exportingRef.current) return
     const list = orderedPages()
     if (list.length === 0) {
@@ -2314,6 +2343,7 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
             margin_mm: settings.marginMm,
             fit: settings.fit,
             scale: settings.scale,
+            orientation: options?.landscape ? "landscape" : "portrait",
             ...(settings.filename.trim() ? { filename: settings.filename.trim() } : {}),
           },
         }),
@@ -2576,6 +2606,7 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
     undoRemove,
     discardRemovalHistory,
     clearAll,
+    rebuildPages,
     movePage,
     setPageOrder,
     setLiveQuad,

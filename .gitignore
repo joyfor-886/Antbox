@@ -28,6 +28,9 @@ _samples/
 kernel/tests/actual/
 *.log
 
+# 会话运行产物（内核/前端日志、pid、临时二维码），不是真源
+.run/
+
 .DS_Store
 
 # Web 壳：依赖与构建产物不进库；过程截图是证据不是真源

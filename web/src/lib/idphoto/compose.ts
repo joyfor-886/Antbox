@@ -222,7 +222,17 @@ export function cropFrame(
   }
 }
 
-/** 母版坐标 → 成品画布内的归一化坐标（0–1）。旋转后同一点在画面里的落位由这个函数统一给出。 */
+/**
+ * 母版坐标 → 成品画布内的归一化坐标（0–1）。
+ *
+ * 落点必须与 drawComposition 的画布变换逐位一致，所以这里照抄它的变换链：
+ *   translate(W/2, H/2) → rotate(rad) → scale(W/fw, H/fh) → translate(-cx, -cy)
+ * 作用到母版点 (mx, my) 上，就是「先取相对取景框中心的偏移、按母版尺度拉伸、再旋转」。
+ * canvas 的 y 轴向下，rotate 的矩阵是 [[cos, -sin], [sin, cos]]（顺时针为正），
+ * 因此 x' = u·cos − v·sin、y' = u·sin + v·cos。sin 项的符号写反等于把旋转方向反过来
+ * （镜像一次），旋转后发顶/下巴的读数就落在画面落点的对称位置上。
+ * 取 W = fw、H = fh 的单位画布，scale 单位化、归一化也只剩除以 fw / fh。
+ */
 export function projectToView(frame: CropFrame, mx: number, my: number): { x: number; y: number } {
   const rad = (frame.rotation * Math.PI) / 180
   const cos = Math.cos(rad)
@@ -230,20 +240,20 @@ export function projectToView(frame: CropFrame, mx: number, my: number): { x: nu
   const u = mx - frame.cx
   const v = my - frame.cy
   return {
-    x: 0.5 + (u * cos + v * sin) / frame.fw,
-    y: 0.5 + (-u * sin + v * cos) / frame.fh,
+    x: 0.5 + (u * cos - v * sin) / frame.fw,
+    y: 0.5 + (u * sin + v * cos) / frame.fh,
   }
 }
 
-/** 成品画布内归一化坐标 → 母版坐标（projectToView 的逆运算）。 */
+/** 成品画布内归一化坐标 → 母版坐标（projectToView 的逆运算：把画布旋转按 −rad 转回去）。 */
 export function unprojectFromView(frame: CropFrame, x: number, y: number): { x: number; y: number } {
   const rad = (frame.rotation * Math.PI) / 180
   const cos = Math.cos(rad)
   const sin = Math.sin(rad)
   const a = (x - 0.5) * frame.fw
   const b = (y - 0.5) * frame.fh
-  const u = a * cos - b * sin
-  const v = a * sin + b * cos
+  const u = a * cos + b * sin
+  const v = -a * sin + b * cos
   return { x: frame.cx + u, y: frame.cy + v }
 }
 

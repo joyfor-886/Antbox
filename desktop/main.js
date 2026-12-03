@@ -93,10 +93,20 @@ ipcMain.handle('list-printers', async (event) => {
 });
 
 /**
- * 送印纸张：已知预设用 Electron 认的名字（驱动兼容最好），
- * B5/16K/自定义走 {width,height} 微米对象（Chromium 文档单位就是 micron）。
+ * 送印纸张：Electron 有名字的预设用名字（驱动兼容最好），没有的用 {width,height}
+ * 微米对象（4×6、SRA3 与自定义；Chromium 文档单位就是 micron）。
+ *
+ * ⚠️ `paperWmm/paperHmm` 必须是**竖版物理尺寸**，横向只由 `landscape` 布尔控制。
+ * 渲染层若传已经互换过的尺寸再带 landscape=true，Chromium 会二次旋转，
+ * 打出来是横纸套竖版（PRINT-CENTER 方案 §3.1.2）。
+ * 纸张真源在 `web/src/lib/paper-catalog.ts`，这里只保留 Electron 认得的名字。
  */
-var PAGE_SIZE_NAMES = { a3: 'A3', a4: 'A4', a5: 'A5', a6: 'A6', letter: 'Letter', legal: 'Legal' };
+var PAGE_SIZE_NAMES = {
+  a3: 'A3', a4: 'A4', a5: 'A5', a6: 'A6', letter: 'Letter', legal: 'Legal',
+  // Electron 没有 4×6 / SRA3 的命名预设，按微米对象给（Chromium Size 的单位是 micron）。
+  '4x6': { width: 101600, height: 152400 },
+  sra3: { width: 320000, height: 450000 },
+};
 function electronPageSize(options) {
   const key = typeof options.paper === 'string' ? options.paper : '';
   if (PAGE_SIZE_NAMES[key]) return PAGE_SIZE_NAMES[key];
@@ -112,8 +122,21 @@ function waitForPrintRender(contents) {
   return contents.executeJavaScript(`(async () => {
     const images = Array.from(document.images);
     const failed = [];
-    await Promise.all(images.map((img) => img.decode().then(() => undefined,
-      () => { failed.push(img.currentSrc || img.src || 'unknown'); })));
+    // 解码并发压到 2：20 页 300dpi 同时 decode 会在弱机上申请多份整页缓冲。
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < images.length) {
+        const index = cursor;
+        const img = images[cursor];
+        cursor += 1;
+        try {
+          await img.decode();
+        } catch {
+          failed.push(index + 1);
+        }
+      }
+    };
+    await Promise.all([worker(), worker()]);
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return { images: images.length, failed };
@@ -163,7 +186,8 @@ ipcMain.handle('print-document', async (event, payload) => {
     const rendered = await waitForPrintRender(printWindow.webContents);
     if (!rendered || rendered.images === 0) return { ok: false, error: '打印文档里没有可打印的页面' };
     if (rendered.failed.length > 0) {
-      return { ok: false, error: `有 ${rendered.failed.length} 页图片没有加载成功，已停止打印` };
+      const pages = [...rendered.failed].sort((a, b) => a - b).join('、');
+      return { ok: false, error: `第 ${pages} 页图片没有加载成功，已停止打印` };
     }
 
     const copies = Number.isFinite(options.copies) ? Math.max(1, Math.min(99, Math.floor(options.copies))) : 1;
@@ -246,61 +270,139 @@ function mimeOf(ext) {
   }[ext] || 'application/octet-stream';
 }
 
-function startStaticServer(root) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      // 请求 URL 可能带照片文件名/学生姓名，不落原始串：只打方法 + 去查询串与文件名的目录前缀。
-      let logPath = '';
-      try {
-        logPath = new URL(req.url, 'http://127.0.0.1').pathname.replace(/[^/]*$/, '');
-      } catch (error) {
-        logPath = '';
+/**
+ * 本地静态服端口：固定优先 26792，已被占用时只在 26793–26799 里有限递增。
+ *
+ * 为什么必须固定：Electron 每次重启若换随机端口，页面 origin 就变一次，
+ * IndexedDB / localStorage（收件箱目录句柄、最近批次元数据）跨启动全部失效，
+ * 旧 origin 的客片缓存也再也清不到（PRINT-CENTER 方案 §5.1）。
+ * 只递增 7 个端口是刻意的：冲突要能被看见，而不是悄悄换到一个没人知道的端口。
+ */
+const STATIC_PORT_FIRST = 26792;
+const STATIC_PORT_LAST = 26799;
+
+function createStaticServer(root) {
+  return http.createServer((req, res) => {
+    // 请求 URL 可能带照片文件名/学生姓名，不落原始串：只打方法 + 去查询串与文件名的目录前缀。
+    let logPath = '';
+    try {
+      logPath = new URL(req.url, 'http://127.0.0.1').pathname.replace(/[^/]*$/, '');
+    } catch (error) {
+      logPath = '';
+    }
+    console.log('[web]', req.method, logPath);
+    try {
+      const pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+      const relative = path.normalize(pathname).replace(/^([/\\]|\.\.([/\\]|$))+/, '');
+      const file = path.join(root, relative);
+      if (!file.startsWith(root)) {
+        res.writeHead(403);
+        res.end('forbidden');
+        return;
       }
-      console.log('[web]', req.method, logPath);
-      try {
-        const pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
-        const relative = path.normalize(pathname).replace(/^([/\\]|\.\.([/\\]|$))+/, '');
-        const file = path.join(root, relative);
-        if (!file.startsWith(root)) {
-          res.writeHead(403);
-          res.end('forbidden');
+      const send = (target) => {
+        const ext = path.extname(target).toLowerCase();
+        res.writeHead(200, {
+          'Content-Type': mimeOf(ext),
+          'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+        });
+        const stream = fs.createReadStream(target);
+        stream.on('error', (error) => {
+          console.error('[web] read error', target, error);
+          if (!res.headersSent) res.writeHead(500);
+          res.end('read error');
+        });
+        stream.pipe(res);
+      };
+      fs.stat(file, (err, stat) => {
+        if (!err && stat.isFile()) {
+          send(file);
           return;
         }
-        const send = (target) => {
-          const ext = path.extname(target).toLowerCase();
-          res.writeHead(200, {
-            'Content-Type': mimeOf(ext),
-            'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
-          });
-          const stream = fs.createReadStream(target);
-          stream.on('error', (error) => {
-            console.error('[web] read error', target, error);
-            if (!res.headersSent) res.writeHead(500);
-            res.end('read error');
-          });
-          stream.pipe(res);
-        };
-        fs.stat(file, (err, stat) => {
-          if (!err && stat.isFile()) {
-            send(file);
-            return;
-          }
-          if (path.extname(pathname)) {
-            res.writeHead(404);
-            res.end('not found');
-            return;
-          }
-          send(path.join(root, 'index.html'));
-        });
-      } catch (error) {
-        res.writeHead(500);
-        res.end(String(error));
-      }
-    });
-    console.log('[web] root', root);
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+        if (path.extname(pathname)) {
+          res.writeHead(404);
+          res.end('not found');
+          return;
+        }
+        send(path.join(root, 'index.html'));
+      });
+    } catch (error) {
+      res.writeHead(500);
+      res.end(String(error));
+    }
   });
+}
+
+function listenServer(server, port) {
+  return new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.removeListener('listening', onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+async function startStaticServer(root) {
+  for (let port = STATIC_PORT_FIRST; port <= STATIC_PORT_LAST; port += 1) {
+    const server = createStaticServer(root);
+    try {
+      await listenServer(server, port);
+      server.on('error', (error) => console.error('[web] server error', error));
+      console.log('[web] root', root);
+      console.log(`[web] http://127.0.0.1:${port}`);
+      return { server, port };
+    } catch (error) {
+      try {
+        server.close();
+      } catch {
+        // 没进入 listening 的 server 关不关都不影响下一次 bind；这里只防抛。
+      }
+      if (error && error.code === 'EADDRINUSE') {
+        console.warn(`[web] 端口 ${port} 被占用，尝试 ${port + 1}`);
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error(
+    `本地页面起不来：${STATIC_PORT_FIRST}–${STATIC_PORT_LAST} 都被占用。`
+    + '请先关掉占用这些端口的程序再启动；端口固定才能保住批次记录与本地缓存。',
+  );
+}
+
+/**
+ * 启动时清扫上一次异常退出遗留的打印临时目录（正常路径在 print-document 的 finally 里自清）。
+ * 只认本应用自己的 `antbox-print-*` 前缀；不碰其它临时文件。
+ */
+function sweepStalePrintTemps() {
+  const base = os.tmpdir();
+  let removed = 0;
+  let names = [];
+  try {
+    names = fs.readdirSync(base);
+  } catch (error) {
+    console.warn('[print] 读不到临时目录，跳过清扫:', error.message);
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith('antbox-print-')) continue;
+    const target = path.join(base, name);
+    try {
+      if (!fs.lstatSync(target).isDirectory()) continue;   // 符号链接一律不跟
+      fs.rmSync(target, { recursive: true, force: true });
+      removed += 1;
+    } catch (error) {
+      console.warn(`[print] 清理遗留目录失败 ${name}:`, error.message);
+    }
+  }
+  if (removed > 0) console.log(`[print] 已清理 ${removed} 个遗留打印临时目录`);
 }
 
 function kernelPaths() {
@@ -556,6 +658,7 @@ if (IS_WIN) app.setAppUserModelId('com.antbox.toolbox');
 
 app.whenReady().then(async () => {
   try {
+    sweepStalePrintTemps();
     if (IS_MAC) installMenu();
     else Menu.setApplicationMenu(null);
     const { server, port } = await startStaticServer(path.join(RESOURCES, 'web'));

@@ -48,7 +48,7 @@ const MODULES: ModuleSpec[] = [
     path: "/toolbox/imagefix",
     icon: "i-imagefix",
     title: "图片矫正",
-    short: "照片 / 截图 / PDF",
+    short: "照片 / 截图 / PDF 首页",
     accept: "image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf",
     rejectNote: "图片矫正只支持图片或 PDF",
     acceptsFile: isDoc,
@@ -71,6 +71,16 @@ const MODULES: ModuleSpec[] = [
     short: "模板底图",
     accept: "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp",
     rejectNote: "批量套打只支持 PNG / JPG 图片",
+    acceptsFile: isImage,
+  },
+  {
+    id: "print",
+    path: "/toolbox/print",
+    icon: "i-print",
+    title: "打印 / 导出",
+    short: "图片",
+    accept: "image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif",
+    rejectNote: "打印 / 导出暂只支持图片；多页 PDF 请先拆成图片，PDF 多页将在后续版本支持",
     acceptsFile: isImage,
   },
 ]
@@ -476,13 +486,14 @@ export function HomePage() {
                   key={record.id}
                   type="button"
                   className={`ab-home-recent-row${index === 0 ? " is-last" : ""}`}
+                  disabled={record.metadataOnly}
                   onClick={() => restore(record)}
-                  title={`继续：${record.title}`}
+                  title={record.metadataOnly ? "仅元数据，不可恢复；请重新导入原图" : `继续：${record.title}`}
                 >
                   <span className="ab-home-recent-icon"><Icon name={recordIcon(record.module)} /></span>
                   <span className="ab-home-recent-text">
                     <b>{record.title}</b>
-                    <em>{index === 0 ? `继续上次 · ${relativeTime(record.recordedAt)}` : relativeTime(record.recordedAt)}</em>
+                    <em>{record.metadataOnly ? "仅元数据 · 不可恢复" : index === 0 ? `继续上次 · ${relativeTime(record.recordedAt)}` : relativeTime(record.recordedAt)}</em>
                   </span>
                   <Icon name="i-chev" />
                 </button>
@@ -499,7 +510,7 @@ export function HomePage() {
             ref={(el) => { if (el) inputs.current[spec.id] = el }}
             type="file"
             accept={spec.accept}
-            multiple={spec.id === "imagefix"}
+            multiple={spec.id === "imagefix" || spec.id === "print"}
             hidden
             onChange={(e) => {
               const files = Array.from(e.target.files ?? [])

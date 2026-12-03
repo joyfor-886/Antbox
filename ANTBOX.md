@@ -1,12 +1,12 @@
 # 蚂蚁工具箱（AntBox）· 产品与内核契约
 
 > 本文是产品、接口与治理的唯一技术契约。**代码是唯一真源**，本文只描述现行行为。
-> 最后校对：2026-11-19。改代码必须同 PR 改对应章节；不要在这里记录历史争论。
+> 最后校对：2026-12-03。改代码必须同 PR 改对应章节；不要在这里记录历史争论。
 > UI/UX 底线见 `docs/UIUX.md`；第三方许可见 `docs/THIRD_PARTY_NOTICES.md`。
 
 ## 1. 产品定位与边界
 
-蚂蚁工具箱是面向图文快印店 / 社区文印店的本地桌面工具，包含三个工作面和一个输出面：
+蚂蚁工具箱是面向图文快印店 / 社区文印店的本地桌面工具，包含四个工作面和一个输出面（5 个侧栏入口）：
 
 | 工作面 | 路由 | 干什么 |
 |---|---|---|
@@ -94,6 +94,8 @@
 | POST | `/api/models/install` | 安装 catalog 模型或自定义 ONNX |
 | POST | `/api/models/remove` | 删除用户模型 |
 | GET | `/api/staged/<sha256>` | 读取暂存图片 |
+| GET | `/api/routes` | 列出内核已注册的 HTTP 路由（与 `/api/status.routes` 同源） |
+| POST | `/api/staging/purge` | 暂存区一键彻底删除（`sweep(all=True)`）；与 `toolbox.staging.purge@1` 同一实现 |
 
 限制：单文件上传 32 MiB；单件模型 512 MiB；暂存 TTL 900s 滑动，总寿命上限 24h，最多 512 件 / 512 MiB；暂存目录默认在系统临时目录，可用 `ANTTOOLBOX_STAGING_DIR` 改。
 
@@ -110,6 +112,8 @@
 - `staging`：暂存目录、TTL、单件上限。
 - `offline`：`outbound_allowed=false` 与云端 provider 黑名单。
 - `error_codes` / `routes` / `problems` / `checked_at`。
+- `layout`（`paths.describe()` 的路径布局自检）与 `ui_free`（内核是否加载了 UI 框架；违反「内核不得 import UI 框架」时为 `false`）。
+- 运维补充字段：`ready` / `serving` / `cors` / `capability_count`；消费方不得依赖上面未列出的字段存在。
 
 ### 4.4 错误码纪律
 
@@ -150,7 +154,7 @@
 | imagefix | `toolbox.imagefix.dewarp_curves@1.0` | ready | 手动曲边拉直（Coons） |
 | imagefix | `toolbox.imagefix.split_spread@1.0` | ready | 书籍双页自动找中缝拆页，两半各自展平 |
 | imagefix | `toolbox.imagefix.erase_handwriting@1.0` | ready | 半自动手写擦除（笔刷 / 恢复 / 指印模式 / NS 填补） |
-| imagefix | `toolbox.imagefix.export_pdf@1.0` | ready | 版面归一 + 标准纸（A3–A6/B5/B6/16K/Letter/Legal）或自定义尺寸 PDF；边距 0–30mm、文件缩放 25–200% |
+| imagefix | `toolbox.imagefix.export_pdf@1.0` | ready | 版面归一 + 标准纸（A3–A6/B5/B6/16K/Letter/Legal/4×6/SRA3）或自定义尺寸 PDF；边距 0–30mm、文件缩放 25–200% |
 | imagefix | `toolbox.imagefix.export_sheets@1.0` | ready | 自定义纸张整版 PDF（拼版后入） |
 | imagefix | `toolbox.imagefix.scan@1` | not_implemented | 整页流水线编排 |
 | idphoto | `toolbox.idphoto.detect_face@1` | ready | YuNet 人脸框 + 5 关键点 |
@@ -164,6 +168,7 @@
 | idphoto | `toolbox.idphoto.upscale@1` | ready | 本地模型高清重绘（ONNX / BYOM） |
 | idphoto | `toolbox.idphoto.generative_repair@1` | not_implemented | 生成式精修实验桩 |
 | kernel | `toolbox.kernel.status@1` | ready | 内核状态；与 `/api/status` 同一份报告 |
+| kernel | `toolbox.staging.purge@1` | ready | 暂存区一键彻底删除；与 `POST /api/staging/purge` 同一实现，供宿主转发 |
 
 核心入参：
 
@@ -272,10 +277,12 @@ anttoolbox/
 ├─ pack/             PyInstaller spec 与 assemble.py
 ├─ desktop/          Electron 演示壳
 ├─ samples/          可溯源样张与批量套打夹具
-└─ docs/             UIUX.md、THIRD_PARTY_NOTICES.md
+└─ docs/             UIUX.md、THIRD_PARTY_NOTICES.md、MODEL-LIBRARY.md、
+                     PRINT-CENTER-PLAN.md、print-size-contract.json、
+                     REVIEW-*.md 与 PRINT-PHASE1-STRESS-*.md（评审记录）
 ```
 
-约定：内核不建 `pyproject.toml`、不建 `kernel/src/`、不建 Makefile、不加 CI；内核不得 import 任何 UI 框架；除根级入口与 `docs/` 外不新增根级专题文档。
+约定：内核不建 `pyproject.toml`、不建 `kernel/src/`、不建 Makefile、不加 CI；内核不得 import 任何 UI 框架；除根级入口（`README.md` / `ANTBOX.md` / `PRODUCT.md` / `DESIGN.md`）与 `docs/` 外不新增根级专题文档。
 
 ## 11. 分阶段实施
 
@@ -304,7 +311,7 @@ anttoolbox/
 
 ## 13. 当前事实与限制
 
-- 三个工作面与打印 / 导出均已落地；内核能力见 §5。
+- 四个工作面与打印 / 导出均已落地；内核能力见 §5。
 - 未实现：`toolbox.imagefix.scan@1`（整页流水线编排）、`toolbox.idphoto.generative_repair@1`（生成式实验桩，默认关闭）。
 - 批量套打标签 OCR 依赖可选 `rapidocr-onnxruntime`：缺包时几何载入点照常，labels 为空并 warning；macOS 可回退系统 Vision，Windows 没有系统 OCR 回退。默认包不随带 OCR 权重。
 - HEIC 默认不支持；PDF 默认支持。缺失时 `/api/status` 的 `image_formats` 会如实说明。
@@ -341,3 +348,5 @@ anttoolbox/
 | Q9 | 测试数 | 文档不写死；以 `pytest` 实跑输出为准 |
 
 维护规则：新增或推翻裁定，先改本节，再改代码；编号只增不改，作废的写“已作废”，不要留两套都没标状态的结论。
+
+**跨文档引用纪律**：引用编号或章节必须带文件名，裸写 `P1-3`、`§12` 视为缺陷。两份评审记录各自维护独立的 `P0/P1` 编号空间（`REVIEW-2026-12-03` 与 `REVIEW-PHASE1-2026-12-03` 的同号条目不是同一件事），引用时写成 `REVIEW-PHASE1-2026-12-03 P1-3` 或 `ANTBOX §4.2`。

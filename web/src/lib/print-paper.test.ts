@@ -33,7 +33,38 @@ test("不认识的尺寸串落到自定义，单位 in 要换算", () => {
   assert.equal(inch?.paper, "custom")
   assert.equal(inch?.paperWmm, 215.9)
   assert.equal(inch?.paperHmm, 330.2)
-  assert.equal(parsePrinterMedia("4x6in")?.paper, "custom", "4×6 英寸是照片纸，也属于合法自定义")
+})
+
+test("6 寸照片纸：CUPS 名、英寸写法与驱动自定义名都认成 4x6，不再当成 4×6mm", () => {
+  for (const raw of [
+    "na_index-4x6_4x6in",
+    "na_index-4x6",
+    "4x6",
+    "4x6in",
+    "Photo 4x6",
+    "photo_4x6_paper",
+  ]) {
+    assert.deepEqual(parsePrinterMedia(raw), {
+      paper: "4x6", paperWmm: 101.6, paperHmm: 152.4, label: "4×6 101.6×152.4mm",
+    }, raw)
+  }
+  // 真·4×6mm 不在相纸护栏内：不能因为字符串里有 4x6 就认成照片纸。
+  assert.equal(parsePrinterMedia("4x6mm"), null)
+})
+
+test("SRA3 的裸名与 IPP 尺寸名都认", () => {
+  assert.equal(parsePrinterMedia("sra3")?.paper, "sra3")
+  assert.deepEqual(parsePrinterMedia("iso_sra3_320x450mm"), {
+    paper: "sra3", paperWmm: 320, paperHmm: 450, label: "SRA3 320×450mm",
+  })
+})
+
+test("无单位尺寸串只接受整串就是 WxH，不吞驱动名里的片段", () => {
+  // 这正是 §3.2.2 的回归点：旧正则会把 "na_index-4x6_4x6in" 里的 4x6 当 4×6mm。
+  assert.equal(parsePrinterMedia("weird_4x6_junk"), null)
+  assert.deepEqual(parsePrinterMedia("182x257"), {
+    paper: "custom", paperWmm: 182, paperHmm: 257, label: "自定义 182×257mm",
+  })
 })
 
 test("尺寸离谱或空串一律 null——界面据此说「没报纸张」，不猜", () => {

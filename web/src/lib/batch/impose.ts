@@ -1,15 +1,19 @@
 /*
  * 自动拼版：给定成品尺寸、纸张、边距/间距，自动选纸张横竖 × 成品旋转，取每版最多。
  * 纯计算，不碰 DOM；浏览器按 plan.slots 拼整版图，内核只写 PDF 壳。
+ *
+ * 纸张 mm 一律取 `lib/paper-catalog.ts` 单真源（§3.2.1）；这里只决定套打提供哪几种纸。
  */
+import { PAPER_MM } from "@/lib/paper-catalog"
+
 export type PaperId = "a4" | "a3" | "sra3" | "letter" | "custom"
 export type PaperOrientation = "auto" | "portrait" | "landscape"
 
 export const PAPER_SIZES: Record<Exclude<PaperId, "custom">, { label: string; widthMm: number; heightMm: number }> = {
-  a4: { label: "A4", widthMm: 210, heightMm: 297 },
-  a3: { label: "A3", widthMm: 297, heightMm: 420 },
-  sra3: { label: "SRA3", widthMm: 320, heightMm: 450 },
-  letter: { label: "Letter", widthMm: 215.9, heightMm: 279.4 },
+  a4: { label: "A4", widthMm: PAPER_MM.a4.w, heightMm: PAPER_MM.a4.h },
+  a3: { label: "A3", widthMm: PAPER_MM.a3.w, heightMm: PAPER_MM.a3.h },
+  sra3: { label: "SRA3", widthMm: PAPER_MM.sra3.w, heightMm: PAPER_MM.sra3.h },
+  letter: { label: "Letter", widthMm: PAPER_MM.letter.w, heightMm: PAPER_MM.letter.h },
 }
 
 export type Paper = { id: PaperId; label: string; widthMm: number; heightMm: number }

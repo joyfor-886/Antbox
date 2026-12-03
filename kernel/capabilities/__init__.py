@@ -43,6 +43,30 @@ REGISTRY.add(name="toolbox.kernel.status", version="1", module="kernel",
              note="与 GET /api/status 同一份报告；HTTP 侧今天就用端点，这条是给 M4 宿主转发的")
 
 
+def _staging_purge(ctx, input: dict) -> dict:
+    """`toolbox.staging.purge@1`：物理删除全部暂存对象（含未过期的 900s 句柄）。
+
+    与 `POST /api/staging/purge` 共用 `Staging.purge()`，是「一键清空今日客户文件」
+    的内核一半。M4 宿主没有页面直连 URL 的通道，只能按能力名转发；名字先在这里钉住，
+    宿主接线时不用再回来改内核。
+    """
+    purged = ctx.staging.purge()
+    # /api/status 有 5s TTL 缓存；宿主清场后若马上读状态，不能还报旧对象数。
+    try:
+        from kernel.api.server import invalidate_status_cache
+        invalidate_status_cache()
+    except Exception:  # noqa: BLE001
+        # 状态缓存失效不是清场失败：对象已经物理删除，计数最迟 5s 后自然刷新。
+        pass
+    return {"purged": purged}
+
+
+REGISTRY.add(name="toolbox.staging.purge", version="1", module="kernel",
+             title="暂存区清场（一键彻底删除）", handler=_staging_purge,
+             weights=(), input={},
+             note="与 POST /api/staging/purge 同一实现；HTTP 侧走端点，这条给 M4 宿主转发")
+
+
 def capability_refs() -> list[str]:
     return [c.ref for c in REGISTRY.list()]
 

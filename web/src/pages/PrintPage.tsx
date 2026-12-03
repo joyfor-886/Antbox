@@ -6,12 +6,20 @@ import { artifactDownloadUrl, humanBytes, MARGIN_MAX_MM, MARGIN_MIN_MM, PAPER_CH
 import { DEFAULT_GUIDES, PrintSheetPreview, type PreviewGuides } from "@/ui/PrintSheetPreview"
 import { printerLayout } from "@/lib/print-paper"
 import { clampWidth, materializeAuto, newItemId, nextRot, type SheetItem } from "@/lib/imagefix/sheet-layout"
-import { bitmapFromUrl, renderSheetBlob } from "@/lib/imagefix/sheet-compose"
-import { displayFailure, kernelClient } from "@/lib/kernel-client"
-import { blobToDataUrl, buildPrintDocument, printInBrowser } from "@/lib/imagefix/print-document"
+import { bitmapFromUrl, renderSheetBlob, sheetPixelSize } from "@/lib/imagefix/sheet-compose"
+import { BitmapPool } from "@/lib/imagefix/bitmap-pool"
+import { loadWithOneRebuild } from "@/lib/print/bitmap-retry"
+import { displayFailure, kernelClient, probeStagedHandle } from "@/lib/kernel-client"
+import { buildPrintDocument, printInBrowser, type PrintDocumentImage } from "@/lib/imagefix/print-document"
 import { artifactHandleOf, resultFullUrlOf } from "@/lib/imagefix/use-imagefix-workspace"
 import type { ScanPage } from "@/lib/imagefix/use-imagefix-workspace"
 import { useImageFixWorkspaceContext } from "@/lib/imagefix/workspace-context"
+import { clearRecentBatches } from "@/lib/recent-batches"
+import { resetAllWorkspaces } from "@/lib/workspace-reset"
+import { clearAllSafely } from "@/lib/print/clear-flow"
+import { takeStagedFiles } from "@/lib/pending-import"
+import { IMAGEFIX_GROUP_ID } from "@/lib/print-types"
+import { usePrintQueue } from "@/lib/print/queue-context"
 import { desktopBridge } from "@/lib/desktop"
 import type { DesktopPrinter } from "@/lib/desktop"
 import { Shell, Statusbar } from "@/ui/Shell"
@@ -45,8 +53,12 @@ function PrintThumb({ page, index }: { page: ScanPage; index: number }) {
   )
 }
 
+/** 自由版面合成页：打印吃 src，导出直接复用已上传的句柄，避免二次上传。 */
+type ComposedPage = PrintDocumentImage & { handleId: string }
+
 export function PrintPage() {
   const ws = useImageFixWorkspaceContext()
+  const printQueue = usePrintQueue()
   const [mode, setMode] = useState<Mode>("print")
   const [copies, setCopies] = useState(1)
   const [landscape, setLandscape] = useState(false)
@@ -86,6 +98,10 @@ export function PrintPage() {
   // 有跳过页时用页内非模态的「再点一次确认」代替 window.confirm —— 既不冻结主线程、
   // 也不把「跳过页」升级成模态阻塞。第一次点只把提示点亮，第二次点真的执行。
   const [skipArmed, setSkipArmed] = useState(false)
+  /** 清空本批同样用页内二次点击：第一下起手，3 秒内再点才真删。 */
+  const [clearArmed, setClearArmed] = useState(false)
+  const clearTimer = useRef<number | null>(null)
+  const pendingTaken = useRef(false)
   const toastTimer = useRef<number | null>(null)
   const dragIndex = useRef<number | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -96,12 +112,32 @@ export function PrintPage() {
   const selectedIndex = selected ? pages.findIndex((p) => p.uid === selected.uid) : -1
   const review = ws.stats.review
   const failed = ws.stats.failed
-  const total = pages.length
-  const ready = ws.outputPlan.ready.length
+  const queueJob = printQueue.jobs.find((job) => job.groupId === IMAGEFIX_GROUP_ID)
+  const queueReadyIds = useMemo(
+    () => new Set((queueJob?.items ?? []).filter((item) => item.status === "ready").map((item) => item.id)),
+    [queueJob],
+  )
+  const queuePendingIds = useMemo(
+    () => new Set((queueJob?.items ?? [])
+      .filter((item) => item.status === "needs_review" || item.needsReview)
+      .map((item) => item.id)),
+    [queueJob],
+  )
+  const queuePending = queuePendingIds.size
+  /** 异步合成/重建期间队列可能被上游再次推成 needs_review；派发前必须读最新值。 */
+  const queuePendingRef = useRef(queuePending)
+  queuePendingRef.current = queuePending
+  const queueLoaded = !!queueJob
+  /** 队列是打印页的总数与可印数真源；桥接首帧未推入时退回工作区，避免闪 0。 */
+  const total = queueJob?.sourceTotal ?? pages.length
+  const ready = queueLoaded ? queueReadyIds.size : ws.outputPlan.ready.length
+  const readyPages = queueLoaded
+    ? pages.filter((page) => queueReadyIds.has(page.uid))
+    : ws.outputPlan.ready
   const skipped = ws.outputPlan.skipped
   const blankSkipped = skipped.filter((row) => row.reason === "空白页").length
   const skippedText = skipped.map((row) => `第 ${row.index} 页（${row.reason}）`).join("、")
-  const selectedReady = !!selected && !!artifactHandleOf(selected)
+  const selectedReady = !!selected && (queueLoaded ? queueReadyIds.has(selected.uid) : !!artifactHandleOf(selected))
   const selectedPreview = selected ? resultFullUrlOf(selected) ?? selected.localUrl : null
 
   // ── 自由排版 ────────────────────────────────────────────────────────────
@@ -208,30 +244,96 @@ export function PrintPage() {
 
   /**
    * 任一页有自由版面时，整批按 300dpi 画布合成 —— 打印与导出吃的是同一批图。
-   * 输出 data URL 而不是 blob URL：Electron 打印窗口是独立源，blob 在那边解码失败。
+   * 逐页流式：画一张 → 编码 → 上传内核暂存 → 只留 sha256 句柄；绝不再把
+   * 20 页 PNG 拼成巨型 data URL 过 IPC（Phase 1 §3.3）。
+   * 返回像素尺寸：打印文档按 300dpi 写死物理尺寸，不能靠浏览器猜。
    */
-  const composePages = async (list: ScanPage[]): Promise<string[]> => {
-    const cache = new Map<string, Promise<Awaited<ReturnType<typeof bitmapFromUrl>>>>()
-    const bitmapFor = (uid: string) => {
-      let hit = cache.get(uid)
-      if (!hit) {
-        hit = bitmapFromUrl(imagesByUid[uid] ?? "")
-        cache.set(uid, hit)
+  const composePages = async (
+    list: ScanPage[],
+    initialUrls: Map<string, string> = new Map(),
+  ): Promise<ComposedPage[]> => {
+    const pool = new BitmapPool()
+    const urlByUid = new Map(initialUrls)
+    const rebuilt = new Set<string>()
+    const pageNoOf = (uid: string) => {
+      const index = pages.findIndex((page) => page.uid === uid)
+      return index >= 0 ? index + 1 : 1
+    }
+
+    /**
+     * 过期重放：第一次取图抛错（404/解码失败）才重建一次，成功后把新 URL
+     * 放进本次合成专用的 urlByUid，不再吃渲染闭包里的旧 imagesByUid。
+     */
+    const loadBitmap = async (uid: string) => {
+      const label = `第 ${pageNoOf(uid)} 页`
+      const acquireUrl = async (url: string) => {
+        try {
+          return await pool.acquire(uid, () => bitmapFromUrl(url, label))
+        } catch (err) {
+          // acquire 已经加过引用；失败要还回去，不能让池里留一个永不归零的条目。
+          pool.release(uid)
+          throw err
+        }
       }
-      return hit
-    }
-    const out: string[] = []
-    for (const page of list) {
-      const items = layouts[page.uid] ?? autoItemsFor(page)
-      const blob = await renderSheetBlob({
-        paperW: oriented.w, paperH: oriented.h, items, bitmapFor,
+
+      return loadWithOneRebuild({
+        initialUrl: urlByUid.get(uid) ?? imagesByUid[uid] ?? "",
+        load: acquireUrl,
+        rebuild: async () => {
+          if (rebuilt.has(uid)) return null
+          rebuilt.add(uid)
+          try {
+            const [page] = await ws.rebuildPages([uid])
+            const fresh = page ? resultFullUrlOf(page) ?? page.localUrl : null
+            if (!fresh) throw new Error("重建没有返回可打印地址")
+            return fresh
+          } catch (rebuildErr) {
+            const reason = rebuildErr instanceof Error ? rebuildErr.message : String(rebuildErr)
+            throw new Error(`${label}的成品已过期，重新校正失败：${reason}`)
+          }
+        },
+        onRebuilt: (fresh) => urlByUid.set(uid, fresh),
       })
-      out.push(await blobToDataUrl(blob))
     }
-    return out
+
+    const size = sheetPixelSize(oriented.w, oriented.h)
+    const out: ComposedPage[] = []
+    try {
+      for (const page of list) {
+        const items = layouts[page.uid] ?? autoItemsFor(page)
+        const pageNo = pageNoOf(page.uid)
+        const label = `第 ${pageNo} 页`
+        const used: string[] = []
+        try {
+          const blob = await renderSheetBlob({
+            paperW: oriented.w,
+            paperH: oriented.h,
+            items,
+            // 每 acquire 一次就记一个引用；整版画完统一 release，池按引用计数 close。
+            bitmapFor: async (uid) => {
+              const bitmap = await loadBitmap(uid)
+              used.push(uid)
+              return bitmap
+            },
+            pageLabel: label,
+          })
+          const uploaded = await kernelClient.uploadImage(blob, { module: "print" })
+          if (!uploaded.ok) throw new Error(`${label}整版图上传失败：${uploaded.error.message}`)
+          const src = artifactDownloadUrl({ id: uploaded.data.id })
+          if (!src) throw new Error(`${label}整版图没有拿到可打印地址`)
+          out.push({ src, widthPx: size.width, heightPx: size.height, handleId: uploaded.data.id })
+        } finally {
+          for (const uid of used) pool.release(uid)
+        }
+      }
+      return out
+    } finally {
+      // 异常兜底：正常情况下引用计数已经把位图关完，这里只关意外遗留项。
+      await pool.closeAll()
+    }
   }
   const printCount = range === "current" ? (selectedReady ? 1 : 0) : ready
-  const busy = ws.isExporting || printBusy
+  const busy = ws.isExporting || printBusy || ws.isBusy
   const exportUrl = ws.lastExport ? artifactDownloadUrl(ws.lastExport.result) : null
 
   const say = (message: string) => {
@@ -243,8 +345,18 @@ export function PrintPage() {
   useEffect(() => {
     return () => {
       if (toastTimer.current) window.clearTimeout(toastTimer.current)
+      if (clearTimer.current) window.clearTimeout(clearTimer.current)
     }
   }, [])
+
+  /** 首页拖入交接：打印中心接住文件后走图片矫正同一个导入/找边入口。 */
+  useEffect(() => {
+    if (pendingTaken.current) return
+    const files = takeStagedFiles("print")
+    if (!files?.length) return
+    pendingTaken.current = true
+    ws.addFiles(files)
+  }, [ws.addFiles])
 
   /** 打印机列表来自 Chromium/系统，默认项跟系统默认打印机走，不再写死型号。 */
   useEffect(() => {
@@ -369,38 +481,42 @@ export function PrintPage() {
 
   const handleExport = () => {
     setOutputError("")
+    if (queuePending > 0) {
+      setOutputError(`队列有 ${queuePending} 页源图已更新，先点「一键刷新」再导出。`)
+      return
+    }
     if (ready === 0) {
       setOutputError("没有任何一页完成校正，无法导出。")
       return
     }
     if (!confirmSkipInline("导出")) return
-    ws.exportPdf({ allowSkip: true })
+    ws.exportPdf({ allowSkip: true, landscape })
   }
 
   /** 自由版面的导出：浏览器合成整版图 → 内核只写 PDF 壳（export_sheets），与打印同源。 */
   const handleLayoutExport = async () => {
     if (busy) return
     setOutputError("")
-    const subset = ws.outputPlan.ready
+    if (queuePending > 0) {
+      setOutputError(`队列有 ${queuePending} 页源图已更新，先点「一键刷新」再导出。`)
+      return
+    }
+    const subset = readyPages
     if (subset.length === 0) {
       setOutputError("没有任何一页完成校正，无法导出。")
       return
     }
     if (!confirmSkipInline("导出")) return
     setPrintBusy(true)
-    const urls = await composePages(subset).catch((err: unknown) => {
-      setOutputError(err instanceof Error ? err.message : String(err))
-      return null
-    })
     try {
-      if (!urls) return
-      const ids: string[] = []
-      for (const url of urls) {
-        const blob = await fetch(url).then((r) => r.blob())
-        const up = await kernelClient.uploadImage(blob, { module: "imagefix" })
-        if (!up.ok) throw new Error(up.error.message)
-        ids.push(up.data.id)
+      const freshUrls = new Map<string, string>()
+      const freshSubset = await rebuildExpiredHandles(subset, freshUrls)
+      const urls = await composePages(freshSubset, freshUrls)
+      if (queuePendingRef.current > 0) {
+        setOutputError(`队列刚刚有 ${queuePendingRef.current} 页源图更新，已停止导出；先点「一键刷新」再导出。`)
+        return
       }
+      const ids = urls.map((page) => page.handleId)
       const res = await kernelClient.invoke<{
         result: { id: string; bytes?: number }
         filename: string
@@ -408,6 +524,9 @@ export function PrintPage() {
         pages: number
       }>(CAP_EXPORT_SHEETS, {
         images: ids,
+        // auto：线稿页 Flate、照片页 DCT；超过 120MiB 软限内核回退照片编码，
+        // 避免 20 页 A4@300dpi 实拍撞 128MiB 产物上限（2026-12-03 真实图复测）。
+        compression: "auto",
         layout: {
           page_mm: [oriented.w, oriented.h],
           ...(ws.settings.filename.trim() ? { filename: ws.settings.filename.trim() } : {}),
@@ -428,10 +547,44 @@ export function PrintPage() {
     }
   }
 
+  /**
+   * 送印前探活：900s 后成品句柄会被内核回收。逐页 HEAD 式探活，
+   * 过期页按原配方重建；重建失败就点名停印，绝不拿坏 URL 硬送。
+   */
+  const rebuildExpiredHandles = async (
+    list: ScanPage[],
+    freshUrls: Map<string, string> = new Map(),
+  ): Promise<ScanPage[]> => {
+    const out: ScanPage[] = []
+    for (const page of list) {
+      const handle = artifactHandleOf(page)
+      if (!handle || await probeStagedHandle(handle)) {
+        out.push(page)
+        continue
+      }
+      try {
+        const [rebuilt] = await ws.rebuildPages([page.uid])
+        if (!rebuilt) throw new Error("重建没有返回成品")
+        const freshUrl = resultFullUrlOf(rebuilt) ?? rebuilt.localUrl
+        if (freshUrl) freshUrls.set(page.uid, freshUrl)
+        out.push(rebuilt)
+      } catch (err) {
+        const pageNo = pages.findIndex((candidate) => candidate.uid === page.uid) + 1
+        const reason = err instanceof Error ? err.message : String(err)
+        throw new Error(`第 ${pageNo > 0 ? pageNo : 1} 页成品已过期，重新校正失败：${reason}`)
+      }
+    }
+    return out
+  }
+
   const handlePrint = async () => {
     if (busy) return
     setOutputError("")
     setPrintError("")
+    if (queuePending > 0) {
+      setPrintError(`队列有 ${queuePending} 页源图已更新，先点「一键刷新」再打印。`)
+      return
+    }
     if (ready === 0) {
       setPrintError("没有任何一页完成校正，无法打印。")
       return
@@ -445,22 +598,7 @@ export function PrintPage() {
       return
     }
 
-    const subset = range === "current" && selected ? [selected] : ws.outputPlan.ready
-    const images: string[] = []
-    for (let i = 0; i < subset.length; i += 1) {
-      const handle = artifactHandleOf(subset[i])
-      const url = handle ? artifactDownloadUrl({ id: handle }) : null
-      if (!url) {
-        const realIndex = pages.findIndex((page) => page.uid === subset[i].uid) + 1
-        setPrintError(`第 ${realIndex} 页缺少可打印的成品图，已停止打印。`)
-        return
-      }
-      images.push(url)
-    }
-    if (images.length === 0) {
-      setPrintError("没有可打印的页面。")
-      return
-    }
+    const subset = range === "current" && selected ? [selected] : readyPages
     if (printApi && submitMode === "direct" && printers.length === 0) {
       setPrintError("没有检测到可用打印机，无法直接送印。")
       return
@@ -468,10 +606,29 @@ export function PrintPage() {
 
     setPrintBusy(true)
     try {
+      const freshUrls = new Map<string, string>()
+      const freshSubset = await rebuildExpiredHandles(subset, freshUrls)
+      const images: PrintDocumentImage[] = []
+      for (let i = 0; i < freshSubset.length; i += 1) {
+        const handle = artifactHandleOf(freshSubset[i])
+        const url = handle ? artifactDownloadUrl({ id: handle }) : null
+        if (!url) {
+          const realIndex = pages.findIndex((page) => page.uid === freshSubset[i].uid) + 1
+          setPrintError(`第 ${realIndex} 页缺少可打印的成品图，已停止打印。`)
+          return
+        }
+        const dims = dimsOf(freshSubset[i])
+        images.push({ src: url, widthPx: dims.width, heightPx: dims.height })
+      }
+      if (images.length === 0) {
+        setPrintError("没有可打印的页面。")
+        return
+      }
+
       const paper = paperSpec(ws.settings)
       const title = ws.settings.filename.trim() || "打印"
       // 有自由版面时整批按 300dpi 画布合成（与导出同一批图），否则沿用 HTML 直排
-      const composed = anyFree ? await composePages(subset) : null
+      const composed = anyFree ? await composePages(freshSubset, freshUrls) : null
       const html = composed
         ? buildPrintDocument({
             images: composed, widthMm: oriented.w, heightMm: oriented.h,
@@ -482,6 +639,10 @@ export function PrintPage() {
             marginMm: ws.settings.marginMm, fit: ws.settings.fit,
             scale: ws.settings.scale, landscape, title,
           })
+      if (queuePendingRef.current > 0) {
+        setPrintError(`队列刚刚有 ${queuePendingRef.current} 页源图更新，已停止派发；先点「一键刷新」再打印。`)
+        return
+      }
       if (printApi) {
         const result = await printApi.printDocument(html, {
           silent: submitMode === "direct",
@@ -491,9 +652,11 @@ export function PrintPage() {
           duplexMode: duplex,
           landscape,
           paper: ws.settings.paper,
-          paperWmm: oriented.w,
-          paperHmm: oriented.h,
-          scale: anyFree ? 1 : ws.settings.scale,
+          // 宿主只收**未互换**的竖版物理尺寸：横向由 landscape 一个布尔控制。
+          // 以前这里传 oriented（已互换）+ landscape=true，Chromium 又转 90°，
+          // 打印出来是横纸套竖版、四边被缩掉一圈（§3.1.2）。
+          paperWmm: paper.w,
+          paperHmm: paper.h,
         })
         if (!result.ok) {
           setPrintError(result.error || "打印失败")
@@ -510,6 +673,56 @@ export function PrintPage() {
       }
     } catch (err) {
       setPrintError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPrintBusy(false)
+    }
+  }
+
+  /**
+   * 全局清场：内核 staging 成功后才清所有工作区、打印队列与最近批次。
+   * 第一下只起手，3 秒内再点才执行；失败时页面/队列原样保留，按钮可再次重试。
+   */
+  const handleClearAll = async () => {
+    if (busy) return
+    if (!clearArmed) {
+      setClearArmed(true)
+      if (clearTimer.current) window.clearTimeout(clearTimer.current)
+      clearTimer.current = window.setTimeout(() => setClearArmed(false), 3000)
+      say("再点一次「确定清空」会删除所有工作区、打印队列、最近批次与内核暂存；失败时不会清界面。")
+      return
+    }
+    setClearArmed(false)
+    if (clearTimer.current) {
+      window.clearTimeout(clearTimer.current)
+      clearTimer.current = null
+    }
+    setOutputError("")
+    setPrintBusy(true)
+    const clearedTotal = total
+    try {
+      const result = await clearAllSafely({
+        purge: async () => {
+          const purged = await printQueue.purgeAll()
+          return purged.ok ? { ok: true } : { ok: false, error: purged.error ?? "未知原因" }
+        },
+        resetUi: () => {
+          setLayouts({})
+          setLayoutExport(null)
+          setRange("all")
+          setPrintError("")
+        },
+        resetWorkspaces: resetAllWorkspaces,
+        clearRecentBatches,
+      })
+      if (!result.ok) {
+        setOutputError(`清场失败：页面、打印队列与工作区都没有清空；请再点两次「清空今日客户文件」重试。${result.error ? `（${result.error}）` : ""}`)
+        return
+      }
+      say(clearedTotal > 0
+        ? `已清空今日客户文件：${clearedTotal} 页、所有工作区、最近批次与内核暂存均为 0`
+        : "已清空今日客户文件：所有工作区、最近批次与内核暂存均为 0")
+    } catch (err) {
+      setOutputError(`清场失败，页面与队列保留：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setPrintBusy(false)
     }
@@ -587,7 +800,21 @@ export function PrintPage() {
                 <Link className="btn-confirm" to="/toolbox/imagefix">
                   <Icon name="i-imagefix" /><span>回图片矫正导入</span>
                 </Link>
+                <button
+                  className={`btn-secondary${clearArmed ? " is-armed" : ""}`}
+                  type="button"
+                  onClick={() => { void handleClearAll() }}
+                  disabled={busy}
+                  title="清空所有工作区、打印队列、最近批次与内核暂存；内核失败时页面和队列保留，可重试"
+                >
+                  {clearArmed ? "确定清空？" : "清空今日客户文件"}
+                </button>
               </div>
+              {(printError || outputError || ws.exportError) ? (
+                <p className="print-error">
+                  {printError || outputError || (ws.exportError ? displayFailure(ws.exportError) : "")}
+                </p>
+              ) : null}
             </div>
           </section>
         ) : (
@@ -602,7 +829,7 @@ export function PrintPage() {
             ) : (
               <div className="order-list">
                 {pages.map((page, index) => {
-                  const status = statusOf(page)
+                  const status = queuePendingIds.has(page.uid) ? { tone: "warn" as const, label: "待刷新" } : statusOf(page)
                   return (
                     <div
                       key={page.uid}
@@ -666,7 +893,7 @@ export function PrintPage() {
               </div>
               <div className="drawer-list">
                 {pages.map((page, index) => {
-                  const status = statusOf(page)
+                  const status = queuePendingIds.has(page.uid) ? { tone: "warn" as const, label: "待刷新" } : statusOf(page)
                   return (
                     <DrawerRow
                       key={page.uid}
@@ -801,8 +1028,16 @@ export function PrintPage() {
           <Inspector
             className="ab-print-settings"
             action={<>
-              {/* 导出成功后不再保留阻断式警告：结果行本身已经说明导出了几页、跳过了几页。 */}
-              {ws.lastExport ? null : skipped.length > 0 ? (
+              {/* 队列漂移必须始终可见：即便刚导出过，旧成品也不能继续送印。 */}
+              {queuePending > 0 ? (
+                <div className="print-warning">
+                  <Icon name="i-info" />
+                  <div>
+                    <b>{queuePending} 页源图已更新，队列待刷新</b>
+                    <span>先刷新队列再打印 / 导出，不能用旧成品静默出纸。<button type="button" className="text-btn" onClick={() => printQueue.refreshGroup(IMAGEFIX_GROUP_ID)}>一键刷新</button></span>
+                  </div>
+                </div>
+              ) : ws.lastExport ? null : skipped.length > 0 ? (
                 <div className="print-warning">
                   <Icon name="i-info" />
                   <div><b>{skipped.length} 页暂不能输出</b><span>{skippedText}。点一次「打印 / 导出」会先提示一次，再点一次即只输出 {ready} / {total} 页、跳过其余。</span></div>
@@ -819,9 +1054,18 @@ export function PrintPage() {
                   className="btn-primary"
                   type="button"
                   onClick={mode === "print" ? () => { void handlePrint() } : (anyFree ? () => { void handleLayoutExport() } : handleExport)}
-                  disabled={total === 0 || ready === 0 || (mode === "print" && range === "current" && !selectedReady) || busy}
+                  disabled={total === 0 || ready === 0 || queuePending > 0 || (mode === "print" && range === "current" && !selectedReady) || busy}
                 >
                   {mode === "export" ? (ws.isExporting ? "正在导出…" : `导出 ${ready} 页 PDF`) : printBusy ? "正在提交打印…" : `打印 ${printCount} 页`}
+                </button>
+                <button
+                  className={`btn-secondary${clearArmed ? " is-armed" : ""}`}
+                  type="button"
+                  onClick={() => { void handleClearAll() }}
+                  disabled={busy}
+                  title="清空所有工作区、打印队列、最近批次与内核暂存；内核失败时页面和队列保留，可重试"
+                >
+                  {clearArmed ? "确定清空？" : "清空今日客户文件"}
                 </button>
               </div>
 
@@ -849,7 +1093,7 @@ export function PrintPage() {
             <header className="insp-head ab-insp-head">
               <div className="insp-kicker"><span>打印设置</span><span className="pill soft">{mode === "print" ? "打印" : "导出 PDF"}</span></div>
             </header>
-            <div className="mode-seg" role="tablist" aria-label="输出方式" title="网页版打印会打开系统打印对话框：打印机、份数、颜色、双面在对话框里选；纸张、方向、边距、缩放与导出保持同一版面">
+            <div className="mode-seg" role="tablist" aria-label="输出方式" title={printApi ? "直接送印：纸张、方向、边距、缩放按这里设置" : "网页版会打开系统打印对话框：打印机、份数、颜色、双面在对话框里选；纸张、方向、边距、缩放与导出保持同一版面"}>
               <button type="button" className={mode === "print" ? "is-on" : ""} onClick={() => setMode("print")}>打印</button>
               <button type="button" className={mode === "export" ? "is-on" : ""} onClick={() => setMode("export")}>导出 PDF</button>
             </div>
@@ -955,7 +1199,7 @@ export function PrintPage() {
                 <div className="field"><span>方式</span><div className="seg mini"><button type="button" className={submitMode === "dialog" ? "is-on" : ""} onClick={() => setSubmitMode("dialog")}>系统对话框</button><button type="button" className={submitMode === "direct" ? "is-on" : ""} onClick={() => setSubmitMode("direct")}>直接送印</button></div></div>
               ) : null}
               {mode === "print" && !printApi ? (
-                <p className="print-hint">打印会打开系统打印对话框；网页版读不到系统打印机的纸张设置，纸张按这里选的来，实际送印以对话框为准。</p>
+                <p className="print-hint">网页版会打开系统打印对话框；浏览器读不到系统打印机的纸张设置，纸张按这里选的来，实际送印以对话框为准。</p>
               ) : null}
           </Inspector>
         </main>

@@ -35,7 +35,7 @@ function NotFoundPage() {
         <div className="ab-idle-card">
           <span className="ab-idle-icon"><Icon name="i-imagefix" /></span>
           <h2>找不到这个页面</h2>
-          <p>工具箱当前有证件照、图片矫正与送印三个工作面。</p>
+          <p>工具箱当前有证件照、图片矫正、批量套打与打印导出四个工作面。</p>
           <div className="ab-idle-actions">
             <Link className="btn-confirm" to="/toolbox/idphoto">
               <Icon name="i-idphoto" /><span>返回证件照</span>
