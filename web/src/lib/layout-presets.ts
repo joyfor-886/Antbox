@@ -94,3 +94,22 @@ export function resolveLayout(paper: PaperPreset, purpose: PrintItemSource): Lay
   }
   return slots === undefined ? preset : { ...preset, slots }
 }
+
+/**
+ * 换纸时重算默认边距：**只在用户没改过边距时**跟随新纸的默认值。
+ *
+ * 判据是「当前边距是否还等于旧纸的默认边距」——相等视为未自定义，可以跟随；
+ * 不相等说明店员手调过，原样保留，换纸不该悄悄抹掉他的选择。
+ * `custom` 纸没有预设默认值，两端任一是 custom 都保持原样。
+ */
+export function marginAfterPaperChange(
+  prevPaper: PaperPreset | "custom",
+  prevMarginMm: number,
+  nextPaper: PaperPreset | "custom",
+  purpose: PrintItemSource,
+): number {
+  if (prevPaper === "custom" || nextPaper === "custom") return prevMarginMm
+  const prevDefault = resolveLayout(prevPaper, purpose).marginMm
+  if (prevMarginMm !== prevDefault) return prevMarginMm
+  return resolveLayout(nextPaper, purpose).marginMm
+}

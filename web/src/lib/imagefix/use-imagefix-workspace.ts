@@ -18,7 +18,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createTaskQueue, type TaskQueue } from "@/lib/imagefix/task-queue"
 import { kernelClient, kernelStagedUrl, probeStagedHandle, type KernelFailure, type KernelResult, type ModelEntry } from "@/lib/kernel-client"
 import type { ImageFixBatchSnapshot } from "@/lib/batch-snapshot"
+import { resolveLayout } from "@/lib/layout-presets"
 import { registerWorkspaceReset } from "@/lib/workspace-reset"
+
+/** 默认边距从版式表推导（A4 的 page 版式），不在两处各写一个 3。 */
+const PAGE_DEFAULTS_MARGIN_MM = resolveLayout("a4", "imagefix").marginMm
+
 async function rotateFile180(file: File): Promise<File> {
   const url = URL.createObjectURL(file)
   try {
@@ -327,7 +332,7 @@ export type LayoutSettings = {
 }
 
 export const DEFAULT_LAYOUT: LayoutSettings = {
-  paper: "a4", paperWmm: 210, paperHmm: 297, marginMm: 3, fit: "contain", scale: 1, filename: "",
+  paper: "a4", paperWmm: 210, paperHmm: 297, marginMm: PAGE_DEFAULTS_MARGIN_MM, fit: "contain", scale: 1, filename: "",
 }
 
 class OpError extends Error {

@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import { PAPER_CHOICES } from "@/lib/paper-catalog"
-import { resolveLayout } from "@/lib/layout-presets"
+import { marginAfterPaperChange, resolveLayout } from "@/lib/layout-presets"
 import type { PrintItemSource, PrintJobMode } from "@/lib/print-types"
 
 const PURPOSES: PrintItemSource[] = [
@@ -71,4 +71,29 @@ test("表外 purpose（as 强转）兜底 page，不抛错", () => {
     mode: "page", marginMm: 3, gapMm: 0, landscape: false,
   })
   assert.equal("slots" in resolveLayout("a4", bogus), false)
+})
+
+test("换纸：未自定义的边距跟随新纸默认值", () => {
+  // A4(page, 3mm) → A6(page, 2mm)：边距仍是旧纸默认值，应当跟随
+  assert.equal(marginAfterPaperChange("a4", 3, "a6", "imagefix"), 2)
+  // 再换回大纸，边距跟着回到 3mm
+  assert.equal(marginAfterPaperChange("a6", 2, "a4", "imagefix"), 3)
+  // 4×6 也属小纸
+  assert.equal(marginAfterPaperChange("a4", 3, "4x6", "pdf"), 2)
+})
+
+test("换纸：用户手改过的边距不被抹掉", () => {
+  // 7mm 不等于任何纸的默认值 → 视为自定义，换纸保持 7
+  assert.equal(marginAfterPaperChange("a4", 7, "a6", "imagefix"), 7)
+  assert.equal(marginAfterPaperChange("a6", 5, "a4", "imagefix"), 5)
+})
+
+test("换纸：custom 纸没有预设默认值，两端任一是 custom 都保持原样", () => {
+  assert.equal(marginAfterPaperChange("custom", 3, "a4", "imagefix"), 3)
+  assert.equal(marginAfterPaperChange("a4", 3, "custom", "imagefix"), 3)
+})
+
+test("接线自检：默认设置里的边距必须等于版式表给 A4 的值", () => {
+  // 防止 DEFAULT_LAYOUT 又被人改回硬编码的 3 而与表漂移
+  assert.equal(resolveLayout("a4", "imagefix").marginMm, 3)
 })

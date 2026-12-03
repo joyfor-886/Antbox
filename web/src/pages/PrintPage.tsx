@@ -3,6 +3,7 @@ import { Link } from "react-router-dom"
 
 import { artifactDownloadUrl, humanBytes, MARGIN_MAX_MM, MARGIN_MIN_MM, PAPER_CHOICES, PAPER_MM,
   CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM, paperSpec, SCALE_MAX, SCALE_MIN, type Paper } from "@/lib/imagefix/contract"
+import { marginAfterPaperChange } from "@/lib/layout-presets"
 import { DEFAULT_GUIDES, PrintSheetPreview, type PreviewGuides } from "@/ui/PrintSheetPreview"
 import { printerLayout } from "@/lib/print-paper"
 import { clampWidth, materializeAuto, newItemId, nextRot, type SheetItem } from "@/lib/imagefix/sheet-layout"
@@ -390,7 +391,8 @@ export function PrintPage() {
     const paperDiffers = !!paper && (ws.settings.paper !== paper.paper
       || ws.settings.paperWmm !== paper.paperWmm || ws.settings.paperHmm !== paper.paperHmm)
     if (paperDiffers && paper) {
-      ws.setSettings({ ...ws.settings, paper: paper.paper, paperWmm: paper.paperWmm, paperHmm: paper.paperHmm })
+      ws.setSettings({ ...ws.settings, paper: paper.paper, paperWmm: paper.paperWmm, paperHmm: paper.paperHmm,
+        marginMm: marginAfterPaperChange(ws.settings.paper, ws.settings.marginMm, paper.paper, "imagefix") })
     }
     if (orientation) setLandscape(orientation === "landscape")
   }, [printApi, followPrinter, driverHint, ws])
@@ -1133,7 +1135,7 @@ export function PrintPage() {
               {mode === "print" && printApi ? (
                 <div className="field"><span>份数</span><div className="stepper"><button type="button" onClick={() => setCopies((v) => Math.max(1, v - 1))} aria-label="减少份数">−</button><b>{copies}</b><button type="button" onClick={() => setCopies((v) => Math.min(99, v + 1))} aria-label="增加份数">+</button></div></div>
               ) : null}
-              <label className="field"><span>纸张</span><select value={ws.settings.paper} onChange={(e) => { setFollowPrinter(false); ws.setSettings({ ...ws.settings, paper: e.target.value as Paper }) }}>
+              <label className="field"><span>纸张</span><select value={ws.settings.paper} onChange={(e) => { setFollowPrinter(false); const next = e.target.value as Paper; ws.setSettings({ ...ws.settings, paper: next, marginMm: marginAfterPaperChange(ws.settings.paper, ws.settings.marginMm, next, "imagefix") }) }}>
                 {PAPER_CHOICES.map((id) => <option key={id} value={id}>{PAPER_MM[id].label}</option>)}
                 <option value="custom">自定义…</option>
               </select></label>
