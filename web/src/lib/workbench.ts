@@ -8,7 +8,7 @@
  *     队列项落到「失败」态并带原样文案 —— 界面据此显示明确状态，不白屏。
  *   - 预览图用**浏览器本地** URL.createObjectURL(file) 回显，只是 UI 像素，
  *     绝不把大图内联进任何内核请求（合同「传引用不传内联」）。
- * 队列状态沿用合同 §8：待处理 / 处理中 / 已完成 / 需人工确认 / 失败。
+ * 队列状态固定五态（见下方 `QueueStatus`）：待处理 / 处理中 / 已完成 / 需人工确认 / 失败。
  */
 import { useCallback, useRef, useState } from "react"
 import { kernelClient, type KernelFailure } from "@/lib/kernel-client"

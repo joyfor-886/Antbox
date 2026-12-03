@@ -95,7 +95,7 @@ import {
   type SnapRanges,
 } from "@/lib/imagefix/contract"
 
-/** 合同 §8 的五态；`uploading/detecting/rectifying` 都归「处理中」，只把子步骤显示出来。 */
+/** 页面状态七态（见下方 `PageStatus`）；`uploading/detecting/rectifying` 都归「处理中」，只把子步骤显示出来。 */
 export type PageStatus = "queued" | "uploading" | "detecting" | "rectifying" | "ready" | "needs_review" | "failed"
 
 export const STATUS_LABEL: Record<PageStatus, string> = {
@@ -1218,7 +1218,7 @@ export function useImageFixWorkspace() {
           return false
         }
         patch(uid, {
-          // 擦除不等于人工确认：原本「需检查」的页擦完仍要留在待确认里（合同 §3.1）。
+          // 擦除不等于人工确认：原本「需检查」的页擦完仍要留在待确认里（ANTBOX.md §3.1）。
           status: snapshot(uid)?.needsReview ? "needs_review" : "ready",
           notice: null,
           rectified: {
@@ -1883,7 +1883,7 @@ function snapshotArtifact(art: RectifiedArtifact): RectifiedArtifact {
 
   const clearAll = useCallback(() => {
     discardRemovalHistory()
-    // P0-2：清场不再写「最近批次」——那条记录注定没有句柄，且会把客户文件名带进 localStorage。
+    // REVIEW-2026-12-03 P0-2：清场不再写「最近批次」——那条记录注定没有句柄，且会把客户文件名带进 localStorage。
     pagesRef.current.forEach((p) => URL.revokeObjectURL(p.localUrl))
     dataRef.current.clear()
     storeRef.current.clear()

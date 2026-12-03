@@ -69,7 +69,7 @@ def test_photo_and_sra3_paper_are_in_the_shared_table():
 
 
 def test_landscape_pdf_matches_the_landscape_print_document(tmp_path):
-    """P1-4：横向打印与横向导出 PDF 必须是同一个物理矩形（A4 横版）。"""
+    """REVIEW-2026-12-03 P1-4：横向打印与横向导出 PDF 必须是同一个物理矩形（A4 横版）。"""
     c = _contract()["landscapeSample"]
     out = tmp_path / "landscape.pdf"
     made = pdf.export(

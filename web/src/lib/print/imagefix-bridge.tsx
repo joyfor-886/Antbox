@@ -1,5 +1,5 @@
 /**
- * ImageFix → PrintQueue 的同步桥（Phase 1 §2.2）。
+ * ImageFix → PrintQueue 的同步桥（PRINT-CENTER-PLAN §2.2）。
  *
  * ImageFix 仍是矫正源页的唯一 Owner；这里只把「已完成、可打印」的成品
  * 以固定 `groupId="imagefix:active"` 幂等推进打印队列，供 Shell 角标与

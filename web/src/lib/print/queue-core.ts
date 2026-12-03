@@ -1,5 +1,5 @@
 /**
- * 打印队列的纯函数核心（Phase 1 §2.2）。
+ * 打印队列的纯函数核心（PRINT-CENTER-PLAN §2.2）。
  *
  * `PrintQueueProvider` 只做状态容器；增删改序、去重与计数都放这里，
  * 这样 node:test 能直接验，不必起 React。

@@ -52,7 +52,7 @@ export async function renderSheetBlob(input: SheetRenderInput): Promise<Blob> {
           : `${label}的图片读取失败：${reason}`
         throw new Error(`${detail}。已停止合成，不会用白纸顶替。请重新导入这一页后再打印或导出。`)
       }
-      // P0-3：取图失败绝不能 continue —— 那一页会变成纯白废纸，直到上纸才发现。
+      // REVIEW-2026-12-03 P0-3：取图失败绝不能 continue —— 那一页会变成纯白废纸，直到上纸才发现。
       if (!src || !(src.width > 0) || !(src.height > 0)) {
         throw new Error(`${label}的图片没有取到：已停止合成，不会用白纸顶替。请重新导入这一页后再打印或导出。`)
       }

@@ -145,6 +145,8 @@ export type PrintJob = {
 
 ### 3.2 统一拼版引擎 & 单真源纸张表
 
+> 本节第 1–5 条在代码注释里被引用为 `§3.2.1`–`§3.2.5`。这是本节的**条目编号**，不是独立小节；`§3.2.3` 之类的写法只指本节第 3 条。
+
 1. **纸张单真源**：抽出共享纸张规格目录（`web/src/lib/paper-catalog.ts`，同步对齐 `kernel/shared/imageio.py` `PAGE_MM`、`kernel/shared/printing.py` `_MEDIA`、`desktop/main.js` `PAGE_SIZE_NAMES` 与 `web/src/lib/print-paper.ts`），统一纳入 `4x6`（`101.6×152.4mm`）、`sra3`（`320×450mm`）、`a3`、`a4`、`a5`、`a6`、`b5`、`b6`、`16k`、`letter`、`legal`、`custom`。
 2. **修复 6 寸驱动识别**：修复 `print-paper.ts:55` 对 `na_index-4x6_4x6in` 先匹配无单位 `4x6` 成 `4×6mm` 的正则缺陷，补充 `na_index-4x6`、`4x6in` 与常见 Windows 相纸码解析。
 3. **合并 `impose.ts` 与 `IdPhotoSheet.tsx`**：

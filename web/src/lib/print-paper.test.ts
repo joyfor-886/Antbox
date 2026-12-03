@@ -60,7 +60,7 @@ test("SRA3 的裸名与 IPP 尺寸名都认", () => {
 })
 
 test("无单位尺寸串只接受整串就是 WxH，不吞驱动名里的片段", () => {
-  // 这正是 §3.2.2 的回归点：旧正则会把 "na_index-4x6_4x6in" 里的 4x6 当 4×6mm。
+  // 这正是 PRINT-CENTER-PLAN §3.2 第 2 条（6 寸驱动识别）的回归点：旧正则会把 "na_index-4x6_4x6in" 里的 4x6 当 4×6mm。
   assert.equal(parsePrinterMedia("weird_4x6_junk"), null)
   assert.deepEqual(parsePrinterMedia("182x257"), {
     paper: "custom", paperWmm: 182, paperHmm: 257, label: "自定义 182×257mm",

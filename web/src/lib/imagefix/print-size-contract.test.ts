@@ -95,7 +95,7 @@ test("合同页尺寸与 A4@300dpi 一致（防止合同文件被改成别的纸
   assert.deepEqual(contract.pagePt, [595.28, 841.89])
 })
 
-test("横向打印文档与 A4 横版合同一致（P1-4）", () => {
+test("横向打印文档与 A4 横版合同一致（REVIEW-2026-12-03 P1-4）", () => {
   const sample = contract.landscapeSample
   const [paperW, paperH] = sample.paperMm
   const rect = printPlacementMm(

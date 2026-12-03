@@ -80,7 +80,7 @@
 - [ ] 破坏性操作可撤销或二次确认。
 - [ ] 没有新增低于 11px 的文案。
 - [ ] `npm --prefix web run verify` 通过（含 `test`、`check:copy`、`typecheck` 与 `build`）。
-- [ ] `npm --prefix web run ui:audit` 通过（需 dev server；查未主题化控件 / 可见 <11px 文本 / 常驻条溢出 / pageerror，截图落 `web/evidence/ui-shots/`）。
+- [ ] 若本机具备条件，`npm --prefix web run ui:audit` 无新增问题（需先起 dev server、本机 Chrome 与 `playwright-core` 自备；脚本缺依赖时会提示并退出，**它不是 CI 门禁**）。
 
 ## 9. 修复类改动检查
 

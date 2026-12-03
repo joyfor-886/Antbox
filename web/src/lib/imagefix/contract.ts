@@ -86,7 +86,7 @@ export type DewarpMethod = "auto" | "text" | "uvdoc"
 export const DEWARP_LABEL: Record<DewarpMethod, string> = {
   auto: "自动",
   text: "文本行",
-  // §14.1：界面不出现模型名（UVDoc）。店员只需要知道「走模型」这一档。
+  // ANTBOX.md §14.1：界面不出现模型名（UVDoc）。店员只需要知道「走模型」这一档。
   uvdoc: "模型拉直",
 }
 
@@ -540,7 +540,7 @@ export const MARGIN_MIN_MM = 0
 export const MARGIN_MAX_MM = 30
 export const MARGIN_DEFAULT_MM = 3
 
-/** 与内核 `imageio.PAGE_MM` 同表的再导出；纸的真源在 `lib/paper-catalog.ts`（§3.2.1）。 */
+/** 与内核 `imageio.PAGE_MM` 同表的再导出；纸的真源在 `lib/paper-catalog.ts`（PRINT-CENTER-PLAN §3.2.1）。 */
 export { PAPER_MM, PAPER_CHOICES, CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM }
 /** 文件在纸上大小：100% = 适应可印区（在边距内等比缩放到最大）。 */
 export const SCALE_MIN = 0.25
@@ -680,7 +680,7 @@ export const REASON_HINT: Record<Exclude<DetectReason, null>, string> = {
 export const NON_DOCUMENT_FLAG = "non_document_target"
 
 /**
- * §14.1：内核的 `reason_detail` 会带 `degenerate_quad` / `page_out_of_frame` / `MAD` 这类
+ * ANTBOX.md §14.1：内核的 `reason_detail` 会带 `degenerate_quad` / `page_out_of_frame` / `MAD` 这类
  * 下划线内部标识，**不能直接上屏**。这里把已知的几何自检 flag 翻成人话；没登记的新码
  * 一律回退到一句通用说明，绝不把原始码抛给店员。
  */

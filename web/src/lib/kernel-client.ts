@@ -17,7 +17,7 @@
  *   3. 内核未启动 / 不可达 → 返回结构化 `KernelResult`（ok:false, code:
  *      `kernel_unreachable`），**不抛异常**，让界面渲染明确的「内核没起来」态。
  *
- * 错误码沿用合同 §4.4 的语义子集：kernel_unreachable / capability_not_registered /
+ * 错误码沿用 ANTBOX.md §4.4 的语义子集：kernel_unreachable / capability_not_registered /
  *   weight_missing / provider_fallback / needs_review / print_blocked。
  */
 

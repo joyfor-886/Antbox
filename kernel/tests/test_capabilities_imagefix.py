@@ -581,7 +581,7 @@ def test_export_pdf_letter_paper_changes_the_page_size(ctx):
 
 
 def test_export_pdf_landscape_uses_the_same_physical_page_as_print(ctx):
-    """P1-4：导出 PDF 的 orientation 必须真正作用到内核版面，不能永远 keep 竖版。"""
+    """REVIEW-2026-12-03 P1-4：导出 PDF 的 orientation 必须真正作用到内核版面，不能永远 keep 竖版。"""
     h = _rectified_handle(ctx)
     out = call(ctx, EXPORT, {
         "images": [h],

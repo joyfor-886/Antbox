@@ -2,7 +2,7 @@
  * 自动拼版：给定成品尺寸、纸张、边距/间距，自动选纸张横竖 × 成品旋转，取每版最多。
  * 纯计算，不碰 DOM；浏览器按 plan.slots 拼整版图，内核只写 PDF 壳。
  *
- * 纸张 mm 一律取 `lib/paper-catalog.ts` 单真源（§3.2.1）；这里只决定套打提供哪几种纸。
+ * 纸张 mm 一律取 `lib/paper-catalog.ts` 单真源（PRINT-CENTER-PLAN §3.2.1）；这里只决定套打提供哪几种纸。
  */
 import { PAPER_MM } from "@/lib/paper-catalog"
 
