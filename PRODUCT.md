@@ -49,7 +49,7 @@ web
 
 - `samples/real/docunet_12_1.png`、`samples/real/dewarpnet_1_1.png`：可溯源的试卷样张（版本库内）。
 - `demo-portrait-man.webp` / `demo-portrait-woman.webp`：本地演示人像（已在 `.gitignore`，不入库、不外发）。
-- 回归资产：内核 581 项 / Web 73 项测试、`web/evidence/ui-shots/` UI 截图矩阵、`desktop/scripts/print-doc-probe.js` 打印解码探针。
+- 回归资产：内核与 Web 两套测试（数量以实跑为准，见 `README.md` 的验证命令）、`web/evidence/ui-shots/` UI 截图矩阵、`desktop/scripts/print-doc-probe.js` 打印解码探针。
 - **缺席声明**：门店真实试卷与未成年人照片不在仓内，未来任何文档、演示、截图不得虚构这类素材或数据。
 
 ## Product Principles

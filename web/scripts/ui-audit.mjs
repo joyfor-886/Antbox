@@ -11,7 +11,7 @@
  */
 import { writeFileSync, mkdirSync } from "node:fs"
 
-const BASE = process.env.UI_AUDIT_BASE || "http://127.0.0.1:5174"
+const BASE = process.env.UI_AUDIT_BASE || "http://127.0.0.1:5173"
 const OUT = process.env.UI_AUDIT_OUT || "evidence/ui-shots"
 
 let chromium

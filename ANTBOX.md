@@ -342,7 +342,7 @@ anttoolbox/
 | Q3 | Electron 地位 | 本地演示壳；生产目标仍是 AntMate 宿主，M4 再议接入 |
 | Q4 | 生成式精修 | 未批准；能力保持 `not_implemented` 桩，不装 torch / diffusers |
 | Q5 | UVDoc 与 torch | ONNX 随包即可拉直；torch 只服务 `.pkl` 开发回退 |
-| Q6 | 前端门禁 | 本仓是手写 CSS 壳，没有 `check:ui` / `check:ui-layer`；文案门禁为 `npm --prefix web run check:copy`，前端整体验证用 `npm --prefix web run verify`；接入 AntMate 时再遵守宿主规范 |
+| Q6 | 前端门禁 | 本仓是手写 CSS 壳，没有 `check:ui` / `check:ui-layer`；文案门禁为 `npm --prefix web run check:copy`，前端整体验证用 `npm --prefix web run verify`；另有需 dev server 的人工审计 `npm --prefix web run ui:audit`（查未主题化控件 / <11px 文本 / 常驻条溢出 / pageerror，截图落 `web/evidence/ui-shots/`，该目录已被忽略、不入库）；它要求先起 `npm --prefix web run dev`（默认 5173）、本机有 Chrome 且 `playwright-core` 本机自备，地址可用 `UI_AUDIT_BASE` 覆盖；接入 AntMate 时再遵守宿主规范 |
 | Q7 | 擦除能力状态 | `erase_handwriting@1.0` 为 ready；C-2 五件配套已齐，质量验收线另算 |
 | Q8 | 样张入库 | 仓库只留可溯源样张；不可溯源 12 张在本机 `_samples/untraceable/`，不对外分发 |
 | Q9 | 测试数 | 文档不写死；以 `pytest` 实跑输出为准 |
