@@ -71,6 +71,14 @@ BANNED = {
     "big-lama.pt": "LaMa / IOPaint 的 big-lama.pt 与 LaMa-ONNX 权重均无授权声明，法务未闭环"
                    "（ANTBOX.md §8）—— 闭环之前不进包",
     "lama-fp32.onnx": "同上：LaMa 系 ONNX 转换件同样没有授权声明",
+    # DocAligner 三枚（2026-10-17 出局）：台账 §3 与 ANTBOX §8.3 都写「不得找回或下载等价替代」，
+    # 但此前只靠注释 + 文件缺失，没有机械闸门。补进来让「写进清单会中止构建」真正覆盖它们。
+    "fastvit_sa24_h_e_bifpn_256_fp32.onnx":
+        "DocAligner 找边权重，权重许可未闭环，2026-10-17 出局 —— 不得找回，也不得下载等价替代",
+    "lcnet050_p_multi_decoder_l3_d64_256_fp32.onnx":
+        "同上：DocAligner 找边权重，许可未闭环，不得找回",
+    "lcnet100_h_e_bifpn_256_fp32.onnx":
+        "同上：DocAligner 找边权重，许可未闭环，不得找回",
 }
 
 # 判定「这是个权重文件」的扩展名集合，与 shared/inference.py `_resolve_weight`

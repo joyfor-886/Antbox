@@ -1,7 +1,7 @@
 {
   "meta": {
     "purpose": "证件照算法层回归基线（M-1 第 1 步）。迁移后逐位对齐，不等即回归。",
-    "source_repo": "/Users/joyfor/Documents/chajian/idphoto",
+    "source_repo": "（原 idphoto 仓库已于 2026-12-03 删除；历史锚点见 source_commit / source_tag）",
     "source_commit": "71bd49f68f23e198125cce3be231ab7b0c717f5e",
     "source_tag": "v9-algo-freeze",
     "recorded_at": "2026-10-16T18:54:30+00:00",
@@ -9,7 +9,7 @@
       "modnet"
     ],
     "weights": {
-      "modnet": "/Users/joyfor/Documents/chajian/idphoto/models/modnet.onnx"
+      "modnet": "kernel/models/idphoto/modnet.onnx"
     },
     "weight_sha256": {
       "modnet": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9"

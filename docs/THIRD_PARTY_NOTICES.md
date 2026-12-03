@@ -1,7 +1,7 @@
 # 第三方组件与许可台账
 
 > 适用范围：随包权重、直接依赖、用户安装模型、测试样张。
-> 最后校对：2026-11-19。
+> 最后校对：2026-12-03。
 > 原则：**代码许可与权重许可分开核实**；只写读到的原文；`UNVERIFIED` 不等于可用，`VETOED` 永久禁用。
 > 新增权重必须同时补 `<文件>.provenance.json`，并更新本文与 `pack/assemble.py`。
 
@@ -14,19 +14,27 @@
 | idphoto | `birefnet-general-lite.onnx` | 待核实 | 可选 | 默认包不带；`pack/assemble.py` 标 optional。**出货前必须补 `.provenance.json` 并核许可** |
 | imagefix | `docquadnet256.ort` | Apache-2.0 | 可选 | `egdels/OSS-DocumentScanner` 的 `.ort`；缺失回退经典找边 |
 | imagefix | `uvdoc_best_model.onnx` | MIT | 可选 | `tanguymagne/UVDoc` 的 `best_model.pkl` 等价导出；ONNX Runtime 推理，不依赖 torch |
+| imagefix | `docshadow.onnx` | **待核实**（导出件 MIT，权重许可未闭环） | 可选 | `fabio-sim/DocShadow-ONNX-TensorRT` release `v1.0.0` 的 sd7k 导出件；派生自 `CXH-Research/DocShadow-SD7K` 研究件。MANIFEST 里 `required: False`，缺失回退经典去阴影。`catalog.json` 已绑 `bytes=120041674` + `sha256=8c09b932…b049`，`commercialUse` 保持 `unknown` |
 | imagefix | `uvdoc_best_model.pkl` | MIT | 不发货 | 只给开发机 pkl 回退；不进绿色包，也不进 Electron 资源 |
 
 ## 2. 用户安装模型（`kernel/models/catalog.json`）
 
 只登记元数据，不镜像权重；用户在本机安装，安装前校验大小与 SHA256。
 
+> **字段口径（两套 schema，别混读）**
+> - `kernel/models/catalog.json`：`license` 是许可**名称**（如 `MIT`、`Research / Check Upstream`），裁决看 `commercialUse`（`allowed` / `unknown` / `forbidden`）。`commercialUse=unknown` 仍可安装，但界面必须如实提示商用风险。
+> - `<文件>.provenance.json`：`license` 才是三值裁决（`CLEAN` / `UNVERIFIED` / `VETOED`），见 §6 第 3 条。
+> 把 catalog 的许可名当成 CLEAN/VETOED 裁决，或把 provenance 的裁决当成许可名，都会得出相反结论。
+
 | 模型 | 许可 | 商用 | 可安装 | 备注 |
 |---|---|---|---|---|
-| Real-ESRGAN x2 / x4plus / general-x4v3 | BSD-3-Clause | 允许 | 是 | SceneWorks / Heliosoph 的 ONNX 导出 |
-| DocQuadNet-256 | Apache-2.0 | 允许 | 是 | 与随包权重同一来源 |
-| UVDoc | MIT | 允许 | 是 | 与随包权重同一来源 |
-| GFPGAN v1.4 | Apache-2.0 + third-party restrictions | 未知 | 否 | 含 DFDNet（CC BY-NC-SA）等三方组件，商用前须法务确认 |
-| CodeFormer | S-Lab License 1.0 | 禁止 | 否 | 不得随产品分发 |
+| Real-ESRGAN x2 / x4plus / general-x4v3（`realesrgan-x2-onnx` / `realesrgan-x4plus-onnx` / `realesr-general-x4v3-onnx`） | BSD-3-Clause | 允许 | 是 | SceneWorks / Heliosoph 的 ONNX 导出 |
+| DocQuadNet-256（`docquadnet-256-ort`） | Apache-2.0 | 允许 | 是 | 与随包权重同一来源 |
+| UVDoc（`uvdoc-best-onnx`） | MIT | 允许 | 是 | 与随包权重同一来源 |
+| HandWritingEraser（`handwriting-eraser-onnx`） | MIT | 允许 | 否 | `AndSonder/HandWritingEraser-Pytorch`，DeepLabV3+ 三分类；**当前无文件、无哈希**，走经典 `inpaint` 档；开 BYOM 前需先确认一枚许可与出处都干净的 ONNX |
+| DocShadow（`docshadow-onnx`） | Research / Check Upstream | 未知 | 是 | 权重派生自 `CXH-Research/DocShadow-SD7K` 研究件，商用授权原文未见；已绑体积与 SHA256，只作可选档，`commercialUse` 保持 `unknown` |
+| GFPGAN v1.4（`gfpgan-v1.4-community`） | Apache-2.0 + third-party restrictions | 未知 | 否 | 含 DFDNet（CC BY-NC-SA）等三方组件，商用前须法务确认 |
+| CodeFormer（`codeformer-v0.1.0`） | S-Lab License 1.0 | 禁止 | 否 | 不得随产品分发 |
 
 ## 3. 禁止 / 不得随包
 

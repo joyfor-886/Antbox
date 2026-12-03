@@ -209,7 +209,7 @@
 ### 8.2 判定口径
 
 - 代码许可与权重许可**分开**核实，读 LICENSE / 模型卡正文，不认 README 徽章，不认第三方转述。
-- 只允许三值：`CLEAN`（授予明确）、`UNVERIFIED`（读不到授权）、`VETOED`（明确禁止）。`UNVERIFIED` 不等于可用。
+- 只允许三值：`CLEAN`（授予明确）、`UNVERIFIED`（读不到授权）、`VETOED`（明确禁止）。`UNVERIFIED` 不等于可用。该三值口径适用于 `<文件>.provenance.json` 的 `license`；`kernel/models/catalog.json` 是另一套字段——`license` 记许可名、`commercialUse` 才是裁决，两者不可混读（见 `docs/THIRD_PARTY_NOTICES.md` §2）。
 - 新增权重先补溯源，再进 `pack/assemble.py` 的 `MANIFEST`；不要先装上再补手续。
 
 ### 8.3 禁止清单
