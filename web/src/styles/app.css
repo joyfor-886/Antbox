@@ -3741,6 +3741,8 @@
 }
 .ab-scope .btn-secondary:hover { background: var(--surface-control-hover, rgba(255, 255, 255, 0.6)); color: var(--ink); }
 .ab-scope .print-hint { margin: 2px 0 6px; padding: 0 2px; font-size: 8.5px; line-height: 1.5; color: var(--muted); }
+/* 驱动纸张与作业纸张不一致的提示：新增文案一律 11px 起（DESIGN.md 11px Floor Rule） */
+.ab-scope .print-hint.is-warn { color: var(--coral-text); font-size: var(--ui-text-2xs, 11px); }
 /* toast */
 .ab-scope .toast {
   position: fixed;

@@ -5,7 +5,7 @@ import { artifactDownloadUrl, humanBytes, MARGIN_MAX_MM, MARGIN_MIN_MM, PAPER_CH
   CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM, paperSpec, SCALE_MAX, SCALE_MIN, type Paper } from "@/lib/imagefix/contract"
 import { marginAfterPaperChange } from "@/lib/layout-presets"
 import { DEFAULT_GUIDES, PrintSheetPreview, type PreviewGuides } from "@/ui/PrintSheetPreview"
-import { printerLayout } from "@/lib/print-paper"
+import { paperMismatch, printerLayout } from "@/lib/print-paper"
 import { clampWidth, materializeAuto, newItemId, nextRot, type SheetItem } from "@/lib/imagefix/sheet-layout"
 import { bitmapFromUrl, renderSheetBlob, sheetPixelSize } from "@/lib/imagefix/sheet-compose"
 import { BitmapPool } from "@/lib/imagefix/bitmap-pool"
@@ -383,6 +383,11 @@ export function PrintPage() {
     [printers, printerName, defaultPrinter],
   )
   const driverHint = useMemo(() => printerLayout(activePrinter), [activePrinter])
+  // 只提示、不自动改：跟随打印机时本就不会不一致，所以只在手动模式算。
+  const paperMismatchHint = useMemo(
+    () => (followPrinter ? null : paperMismatch(paperSpec(ws.settings), driverHint.paper)),
+    [followPrinter, ws.settings, driverHint],
+  )
 
   /** 跟随打印机：只在读得到纸张/方向时套用；读不到就不动用户当前选择，并在界面上说明。 */
   useEffect(() => {
@@ -1130,6 +1135,11 @@ export function PrintPage() {
                   {driverHint.paper
                     ? `已按打印机读取：${driverHint.paper.label}${driverHint.orientation ? ` · ${driverHint.orientation === "landscape" ? "横向" : "纵向"}` : ""}`
                     : "这台打印机没有报纸张/方向，按下面的选择打印"}
+                </p>
+              ) : null}
+              {mode === "print" && printApi && paperMismatchHint ? (
+                <p className="print-hint is-warn">
+                  打印机当前是 {paperMismatchHint.driverLabel}，这单按 {paperMismatchHint.jobLabel} 排版；直接打印可能被缩放或裁边。
                 </p>
               ) : null}
               {mode === "print" && printApi ? (

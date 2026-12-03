@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 
-import { parsePrinterMedia, parsePrinterOrientation, printerLayout } from "@/lib/print-paper"
+import { paperMismatch, parsePrinterMedia, parsePrinterOrientation, printerLayout } from "@/lib/print-paper"
 
 test("CUPS/IPP 的 media 标准名认出预设纸", () => {
   assert.deepEqual(parsePrinterMedia("iso_a5_148x210mm"), {
@@ -95,4 +95,32 @@ test("printerLayout 一次给出纸与方向；缺项互不牵连", () => {
   assert.equal(partial.orientation, "portrait")
 
   assert.deepEqual(printerLayout(null), { paper: null, orientation: null })
+})
+
+test("驱动纸张比对：同一张纸、横向上报都不算不一致", () => {
+  const a4 = parsePrinterMedia("iso_a4_210x297mm")!
+  assert.equal(paperMismatch({ w: 210, h: 297, label: "A4" }, a4), null)
+  // 驱动用横向尺寸上报（297×210）也应当认成同一张纸
+  assert.equal(paperMismatch({ w: 297, h: 210, label: "A4" }, a4), null)
+})
+
+test("驱动纸张比对：不同纸返回两端标签", () => {
+  const a4 = parsePrinterMedia("iso_a4_210x297mm")!
+  const hit = paperMismatch({ w: 101.6, h: 152.4, label: "4×6 101.6×152.4mm" }, a4)
+  assert.deepEqual(hit, { driverLabel: a4.label, jobLabel: "4×6 101.6×152.4mm" })
+})
+
+test("驱动纸张比对：读不到驱动纸张时不给提示", () => {
+  assert.equal(paperMismatch({ w: 210, h: 297, label: "A4" }, null), null)
+  assert.equal(paperMismatch({ w: 210, h: 297, label: "A4" }, undefined), null)
+})
+
+test("驱动纸张比对：容差内视为同一张纸，容差外报不一致", () => {
+  const a4 = parsePrinterMedia("iso_a4_210x297mm")!
+  // 自定义纸 211×298 与 A4 差 1mm → 在默认 2mm 容差内
+  assert.equal(paperMismatch({ w: 211, h: 298, label: "自定义" }, a4), null)
+  // 差 5mm → 超容差
+  assert.notEqual(paperMismatch({ w: 215, h: 302, label: "自定义" }, a4), null)
+  // 显式收紧容差到 0 时，1mm 也算不一致
+  assert.notEqual(paperMismatch({ w: 211, h: 298, label: "自定义" }, a4, 0), null)
 })

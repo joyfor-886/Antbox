@@ -106,3 +106,28 @@ export function printerLayout(hit: { media?: string; orientation?: string } | nu
     orientation: parsePrinterOrientation(hit?.orientation),
   }
 }
+
+/** 驱动上报的纸与本作业的纸不一致时返回两端标签；一致或读不到驱动纸张时返回 null。 */
+export type PaperMismatch = { driverLabel: string; jobLabel: string }
+
+/**
+ * 比对「打印机驱动上报的纸」与「本作业要用的纸」。
+ *
+ * 只用于提示，**绝不自动改作业参数**：门店里驱动报错、实际纸仓却是另一张纸是常态，
+ * 替用户改版面比不提示更危险。比较前把两轴归一成 (短边, 长边)，避免驱动用横向
+ * 尺寸上报时误报；容差默认 2mm，吸收 A4 与 Letter 这类近似尺寸的舍入差异。
+ */
+export function paperMismatch(
+  job: { w: number; h: number; label: string },
+  driver: PrinterPaper | null | undefined,
+  toleranceMm = 2,
+): PaperMismatch | null {
+  if (!driver) return null
+  const norm = (a: number, b: number): [number, number] => (a <= b ? [a, b] : [b, a])
+  const [jobShort, jobLong] = norm(job.w, job.h)
+  const [drvShort, drvLong] = norm(driver.paperWmm, driver.paperHmm)
+  if (!Number.isFinite(jobShort) || !Number.isFinite(drvShort)) return null
+  const same =
+    Math.abs(jobShort - drvShort) <= toleranceMm && Math.abs(jobLong - drvLong) <= toleranceMm
+  return same ? null : { driverLabel: driver.label, jobLabel: job.label }
+}
